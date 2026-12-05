@@ -1,0 +1,85 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { AlertTriangle, CheckCircle2, Info, Star, X } from "lucide-react";
+import type { GameNotification } from "@/game/types";
+import { useGameStore } from "@/store/useGameStore";
+
+const KIND_STYLES: Record<
+  GameNotification["kind"],
+  { bg: string; iconBg: string; icon: ReactNode }
+> = {
+  star: {
+    bg: "bg-amber-200 text-slate-950",
+    iconBg: "bg-amber-400 text-slate-950",
+    icon: <Star className="w-4 h-4 fill-white" />,
+  },
+  success: {
+    bg: "bg-emerald-100 text-emerald-950",
+    iconBg: "bg-emerald-400 text-slate-950",
+    icon: <CheckCircle2 className="w-4 h-4" />,
+  },
+  warning: {
+    bg: "bg-rose-100 text-rose-950",
+    iconBg: "bg-rose-400 text-white",
+    icon: <AlertTriangle className="w-4 h-4" />,
+  },
+  info: {
+    bg: "bg-sky-100 text-sky-950",
+    iconBg: "bg-sky-400 text-slate-950",
+    icon: <Info className="w-4 h-4" />,
+  },
+};
+
+export function ToastFeed() {
+  const notifications = useGameStore((s) => s.notifications);
+  const language = useGameStore((s) => s.language);
+  const selected = useGameStore((s) => s.selected);
+  const dismissNotification = useGameStore((s) => s.dismissNotification);
+
+  if (notifications.length === 0) return null;
+
+  const visible = [...notifications]
+    .sort((a, b) => b.timestamp - a.timestamp)
+    .slice(0, 4);
+
+  return (
+    <div
+      className={`fixed top-20 z-40 pointer-events-none flex flex-col gap-2 w-72 sm:w-80 transition-all duration-200 ${
+        selected ? "right-3 sm:right-[22rem]" : "right-3"
+      }`}
+    >
+      {visible.map((item) => {
+        const style = KIND_STYLES[item.kind];
+        const msg = language === "zh" ? item.messageZh : item.messageEn;
+
+        return (
+          <div
+            key={item.id}
+            role="status"
+            onClick={() => dismissNotification(item.id)}
+            className={`pointer-events-auto cursor-pointer toon-panel rounded-2xl px-3 py-2 flex items-center gap-2.5 hover:brightness-95 transition ${style.bg}`}
+          >
+            <div
+              className={`w-7 h-7 rounded-xl border-2 border-slate-800 flex items-center justify-center shrink-0 ${style.iconBg}`}
+            >
+              {style.icon}
+            </div>
+            <p className="text-xs font-extrabold leading-snug flex-1">{msg}</p>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={(e) => {
+                e.stopPropagation();
+                dismissNotification(item.id);
+              }}
+              className="p-0.5 rounded-lg hover:bg-black/10 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

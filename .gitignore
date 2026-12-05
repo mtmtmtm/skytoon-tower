@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Next.js & Vercel
+.next/
+.vercel/
+out/
+
+# Testing & logs
+coverage/
+*.log
+
+# Local env & OS files
+.env*.local
+.DS_Store
+Thumbs.db

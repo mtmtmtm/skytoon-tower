@@ -1,0 +1,493 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import {
+  BarChart3,
+  Building2,
+  Car,
+  Check,
+  ChevronDown,
+  Clock,
+  Coins,
+  FastForward,
+  FolderOpen,
+  Frown,
+  HelpCircle,
+  Infinity as InfinityIcon,
+  Languages,
+  Meh,
+  Pause,
+  Play,
+  Save,
+  Smile,
+  Sparkles,
+  Star,
+  Users,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import {
+  formatClock,
+  formatFloorLabel,
+  getRushPhase,
+  STAR_REQUIREMENTS,
+} from "@/game/constants";
+import { formatMoney, getRushPhaseLabel, t } from "@/game/i18n";
+import type { RushPhase } from "@/game/types";
+import { useGameStore } from "@/store/useGameStore";
+
+const RUSH_BADGE_STYLES: Record<RushPhase, string> = {
+  late_night: "bg-slate-700 text-sky-100",
+  morning_rush: "bg-amber-400 text-slate-900",
+  midday: "bg-sky-300 text-slate-900",
+  lunch_rush: "bg-rose-400 text-white",
+  afternoon: "bg-cyan-300 text-slate-900",
+  evening_rush: "bg-violet-500 text-white",
+  nightlife: "bg-indigo-600 text-amber-200",
+};
+
+export function TopBar() {
+  const funds = useGameStore((s) => s.funds);
+  const day = useGameStore((s) => s.day);
+  const timeMinutes = useGameStore((s) => s.timeMinutes);
+  const speed = useGameStore((s) => s.speed);
+  const stars = useGameStore((s) => s.stars);
+  const sandboxMode = useGameStore((s) => s.sandboxMode);
+  const rooms = useGameStore((s) => s.rooms);
+  const metrics = useGameStore((s) => s.metrics);
+  const language = useGameStore((s) => s.language);
+  const muted = useGameStore((s) => s.muted);
+  const showDashboard = useGameStore((s) => s.showDashboard);
+
+  const setSpeed = useGameStore((s) => s.setSpeed);
+  const toggleDashboard = useGameStore((s) => s.toggleDashboard);
+  const toggleSandbox = useGameStore((s) => s.toggleSandbox);
+  const saveToLocalStorage = useGameStore((s) => s.saveToLocalStorage);
+  const loadFromLocalStorage = useGameStore((s) => s.loadFromLocalStorage);
+  const loadDemoTower = useGameStore((s) => s.loadDemoTower);
+  const startFreshTower = useGameStore((s) => s.startFreshTower);
+  const toggleMute = useGameStore((s) => s.toggleMute);
+  const setLanguage = useGameStore((s) => s.setLanguage);
+  const setShowHelp = useGameStore((s) => s.setShowHelp);
+
+  const [towerMenuOpen, setTowerMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!towerMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setTowerMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [towerMenuOpen]);
+
+  const rushPhase = getRushPhase(timeMinutes);
+  const nextStarReq = STAR_REQUIREMENTS.find((r) => r.star === stars + 1) ?? null;
+
+  const hasCarPark = rooms.some((r) => r.type === "carpark");
+  const hasMall = rooms.some((r) => r.type === "mall" || r.type === "foodcourt");
+  const hasCommercial = rooms.some((r) => r.type === "commercial");
+  const hasResidential = rooms.some((r) => r.type === "residential");
+
+  const satRounded = Math.round(metrics.avgSatisfaction);
+  const satTone =
+    satRounded >= 72
+      ? "bg-emerald-100 text-emerald-800 border-emerald-700/30"
+      : satRounded >= 50
+        ? "bg-amber-100 text-amber-800 border-amber-700/30"
+        : "bg-rose-100 text-rose-800 border-rose-700/30";
+
+  const waitTone =
+    metrics.avgLiftWaitSec <= 12
+      ? "bg-emerald-100 text-emerald-800 border-emerald-700/30"
+      : metrics.avgLiftWaitSec <= 20
+        ? "bg-amber-100 text-amber-800 border-amber-700/30"
+        : "bg-rose-100 text-rose-800 border-rose-700/30";
+
+  const netPrefix = metrics.netCashflow >= 0 ? "+" : "";
+  const dayLabel =
+    language === "zh" ? `${t(language, "dayPrefix")}${day}日` : `${t(language, "dayPrefix")} ${day}`;
+
+  return (
+    <header className="fixed top-2.5 left-2.5 right-2.5 z-30 pointer-events-none flex flex-wrap items-start justify-between gap-2">
+      {/* Left Cluster: Brand, Stars, Cash */}
+      <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2.5 py-1.5 flex items-center gap-2.5">
+        {/* Brand Badge */}
+        <div className="flex items-center gap-1.5 pr-1">
+          <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-500 border-2 border-slate-800 flex items-center justify-center text-white shadow-[0_2px_0_#1e293b]">
+            <Building2 className="w-4 h-4" />
+          </div>
+          <span className="font-extrabold text-sm tracking-tight text-slate-900 hidden sm:inline">
+            {t(language, "gameTitle")}
+          </span>
+        </div>
+
+        {/* Star Rating + Hover Goal Tooltip */}
+        <div className="relative group">
+          <div className="flex items-center gap-0.5 bg-amber-100/90 border-2 border-slate-800 rounded-xl px-2 py-1 cursor-help">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <Star
+                key={n}
+                className={`w-3.5 h-3.5 ${
+                  n <= stars
+                    ? "fill-amber-400 text-slate-800"
+                    : "fill-slate-200 text-slate-400"
+                }`}
+              />
+            ))}
+          </div>
+
+          {/* Hover Tooltip */}
+          <div className="invisible opacity-0 group-hover:visible group-hover:opacity-100 transition-opacity duration-150 absolute left-0 top-full mt-2 w-64 toon-panel bg-[#fffdf7] rounded-2xl p-3 z-50 text-xs text-slate-800 pointer-events-none">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="font-extrabold text-slate-900">
+                {t(language, "starRating")} · {stars}★
+              </span>
+              {nextStarReq && (
+                <span className="px-1.5 py-0.5 rounded-lg bg-amber-300 border border-slate-800 font-bold text-[11px]">
+                  → {nextStarReq.star}★
+                </span>
+              )}
+            </div>
+
+            {!nextStarReq ? (
+              <div className="text-emerald-700 font-bold bg-emerald-50 border border-emerald-300 rounded-xl p-2 flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>{t(language, "maxStarReached")}</span>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-slate-600">{t(language, "reqPopulation")}</span>
+                  <span
+                    className={`font-bold ${
+                      metrics.population >= nextStarReq.minPopulation
+                        ? "text-emerald-600"
+                        : "text-slate-900"
+                    }`}
+                  >
+                    {metrics.population} / {nextStarReq.minPopulation}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">{t(language, "reqSatisfaction")}</span>
+                  <span
+                    className={`font-bold ${
+                      satRounded >= nextStarReq.minSatisfaction
+                        ? "text-emerald-600"
+                        : "text-slate-900"
+                    }`}
+                  >
+                    {satRounded}% / {nextStarReq.minSatisfaction}%
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">{t(language, "reqMaxWait")}</span>
+                  <span
+                    className={`font-bold ${
+                      metrics.avgLiftWaitSec <= nextStarReq.maxAvgWait
+                        ? "text-emerald-600"
+                        : "text-rose-600"
+                    }`}
+                  >
+                    {metrics.avgLiftWaitSec.toFixed(1)}s ≤ {nextStarReq.maxAvgWait}s
+                  </span>
+                </div>
+
+                {/* Required Zones */}
+                <div className="pt-1 border-t border-slate-200">
+                  <div className="text-[11px] font-semibold text-slate-500 mb-1">
+                    {t(language, "reqZones")}
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {nextStarReq.requireCarPark && (
+                      <ZoneCheckBadge label={t(language, "zoneCarPark")} ok={hasCarPark} />
+                    )}
+                    {nextStarReq.requireMall && (
+                      <ZoneCheckBadge label={t(language, "zoneMall")} ok={hasMall} />
+                    )}
+                    {nextStarReq.requireCommercial && (
+                      <ZoneCheckBadge label={t(language, "zoneOffice")} ok={hasCommercial} />
+                    )}
+                    {nextStarReq.requireResidential && (
+                      <ZoneCheckBadge label={t(language, "zoneCondo")} ok={hasResidential} />
+                    )}
+                  </div>
+                </div>
+
+                <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between text-[11px]">
+                  <span className="text-slate-600">
+                    {t(language, "unlocksUpTo")}{" "}
+                    <strong className="text-slate-900">
+                      {formatFloorLabel(nextStarReq.maxFloor)}
+                    </strong>
+                  </span>
+                  <span className="font-extrabold text-emerald-700">
+                    {t(language, "rewardBonus")} +{formatMoney(nextStarReq.bonusCash)}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Cash & Daily Net Cashflow */}
+        <div className="flex items-center gap-1.5 bg-emerald-50 border-2 border-slate-800 rounded-xl px-2.5 py-1">
+          <Coins className="w-4 h-4 text-amber-500 shrink-0" />
+          <span className="font-extrabold text-sm text-slate-900 tabular-nums">
+            {sandboxMode ? t(language, "sandboxUnlimited") : formatMoney(funds)}
+          </span>
+          <span
+            className={`text-[11px] font-bold px-1.5 py-0.5 rounded-lg tabular-nums ${
+              metrics.netCashflow >= 0
+                ? "bg-emerald-200/80 text-emerald-900"
+                : "bg-rose-200/80 text-rose-900"
+            }`}
+          >
+            {netPrefix}
+            {formatMoney(metrics.netCashflow)}
+            {t(language, "perDay")}
+          </span>
+        </div>
+      </div>
+
+      {/* Center Cluster: Vitals + Day/Clock/Rush + Speed */}
+      <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-2">
+        {/* Population & Car Park */}
+        <div
+          className="flex items-center gap-2 bg-sky-50 border border-slate-800/20 rounded-xl px-2 py-1 text-xs font-bold text-slate-800"
+          title={`${t(language, "people")} / ${t(language, "parkedCars")}`}
+        >
+          <span className="flex items-center gap-1 tabular-nums">
+            <Users className="w-3.5 h-3.5 text-sky-600" />
+            {metrics.population}
+          </span>
+          <span className="text-slate-300">|</span>
+          <span className="flex items-center gap-1 tabular-nums">
+            <Car className="w-3.5 h-3.5 text-indigo-600" />
+            {metrics.parkedCars}/{metrics.parkingCapacity}
+          </span>
+        </div>
+
+        {/* Happiness Badge */}
+        <div
+          className={`flex items-center gap-1 border rounded-xl px-2 py-1 text-xs font-extrabold tabular-nums ${satTone}`}
+          title={t(language, "happiness")}
+        >
+          {satRounded >= 72 ? (
+            <Smile className="w-3.5 h-3.5" />
+          ) : satRounded >= 50 ? (
+            <Meh className="w-3.5 h-3.5" />
+          ) : (
+            <Frown className="w-3.5 h-3.5" />
+          )}
+          <span>{satRounded}%</span>
+        </div>
+
+        {/* Avg Lift Wait Badge */}
+        <div
+          className={`flex items-center gap-1 border rounded-xl px-2 py-1 text-xs font-extrabold tabular-nums ${waitTone}`}
+          title={t(language, "avgWait")}
+        >
+          <Clock className="w-3.5 h-3.5" />
+          <span>{metrics.avgLiftWaitSec.toFixed(1)}s</span>
+        </div>
+
+        {/* Day, Clock & Rush Phase */}
+        <div className="flex items-center gap-1.5 bg-slate-100 border-2 border-slate-800 rounded-xl px-2 py-0.5">
+          <span className="text-xs font-extrabold text-slate-800 tabular-nums whitespace-nowrap">
+            {dayLabel} · {formatClock(timeMinutes)}
+          </span>
+          <span
+            className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-lg whitespace-nowrap ${RUSH_BADGE_STYLES[rushPhase]}`}
+          >
+            {getRushPhaseLabel(language, rushPhase)}
+          </span>
+        </div>
+
+        {/* Speed Controls */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setSpeed(0)}
+            title={t(language, "pause")}
+            className={`toon-btn rounded-xl px-2 py-1 text-xs font-extrabold flex items-center justify-center ${
+              speed === 0
+                ? "bg-rose-400 text-white"
+                : "bg-white text-slate-800 hover:bg-slate-100"
+            }`}
+          >
+            <Pause className="w-3.5 h-3.5" />
+          </button>
+          {([1, 2, 4] as const).map((sp) => (
+            <button
+              key={sp}
+              type="button"
+              onClick={() => setSpeed(sp)}
+              className={`toon-btn rounded-xl px-2 py-1 text-xs font-extrabold flex items-center gap-0.5 ${
+                speed === sp
+                  ? "bg-amber-300 text-slate-900"
+                  : "bg-white text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              {sp === 1 ? (
+                <Play className="w-3 h-3 fill-current" />
+              ) : (
+                <FastForward className="w-3 h-3" />
+              )}
+              <span>{sp}x</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Right Cluster: Utility Actions */}
+      <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2 py-1.5 flex items-center gap-1.5">
+        {/* Traffic Analytics Toggle */}
+        <button
+          type="button"
+          onClick={toggleDashboard}
+          title={t(language, "analytics")}
+          className={`toon-btn rounded-xl px-2.5 py-1 text-xs font-extrabold flex items-center gap-1 relative ${
+            showDashboard
+              ? "bg-indigo-500 text-white"
+              : "bg-sky-100 text-slate-900 hover:bg-sky-200"
+          }`}
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+          <span className="hidden md:inline">{t(language, "analytics")}</span>
+          {metrics.angryLeaversToday > 0 && (
+            <span className="ml-0.5 px-1 rounded-full bg-rose-500 text-white text-[10px] leading-tight">
+              {metrics.angryLeaversToday}
+            </span>
+          )}
+        </button>
+
+        {/* Sandbox Toggle */}
+        <button
+          type="button"
+          onClick={toggleSandbox}
+          title={t(language, "sandbox")}
+          className={`toon-btn rounded-xl px-2 py-1 text-xs font-extrabold flex items-center gap-1 ${
+            sandboxMode
+              ? "bg-fuchsia-400 text-slate-900"
+              : "bg-white text-slate-700 hover:bg-slate-100"
+          }`}
+        >
+          <InfinityIcon className="w-3.5 h-3.5" />
+          <span className="hidden xl:inline">{t(language, "sandbox")}</span>
+        </button>
+
+        {/* Save / Load */}
+        <button
+          type="button"
+          onClick={() => saveToLocalStorage()}
+          title={t(language, "save")}
+          className="toon-btn rounded-xl p-1.5 bg-white text-slate-800 hover:bg-emerald-100"
+        >
+          <Save className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => loadFromLocalStorage()}
+          title={t(language, "load")}
+          className="toon-btn rounded-xl p-1.5 bg-white text-slate-800 hover:bg-sky-100"
+        >
+          <FolderOpen className="w-3.5 h-3.5" />
+        </button>
+
+        {/* Demo / Fresh Tower Dropdown */}
+        <div className="relative" ref={menuRef}>
+          <button
+            type="button"
+            onClick={() => setTowerMenuOpen((v) => !v)}
+            title={t(language, "towerMenu")}
+            className="toon-btn rounded-xl px-2 py-1 text-xs font-extrabold bg-amber-100 text-slate-900 hover:bg-amber-200 flex items-center gap-0.5"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+            <ChevronDown className="w-3 h-3" />
+          </button>
+
+          {towerMenuOpen && (
+            <div className="absolute right-0 top-full mt-2 w-48 toon-panel bg-[#fffdf7] rounded-2xl p-1.5 z-50 flex flex-col gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  loadDemoTower();
+                  setTowerMenuOpen(false);
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-extrabold text-slate-800 hover:bg-amber-100 flex items-center gap-2 transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                <span>{t(language, "demoTower")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  startFreshTower();
+                  setTowerMenuOpen(false);
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-extrabold text-slate-800 hover:bg-sky-100 flex items-center gap-2 transition-colors"
+              >
+                <Building2 className="w-3.5 h-3.5 text-sky-600" />
+                <span>{t(language, "newTower")}</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Mute / Unmute */}
+        <button
+          type="button"
+          onClick={toggleMute}
+          title={muted ? t(language, "unmute") : t(language, "mute")}
+          className={`toon-btn rounded-xl p-1.5 ${
+            muted
+              ? "bg-slate-200 text-slate-500"
+              : "bg-white text-slate-800 hover:bg-slate-100"
+          }`}
+        >
+          {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+        </button>
+
+        {/* EN / 繁中 Toggle */}
+        <button
+          type="button"
+          onClick={() => setLanguage(language === "en" ? "zh" : "en")}
+          className="toon-btn rounded-xl px-2 py-1 text-xs font-extrabold bg-white text-slate-900 hover:bg-amber-100 flex items-center gap-1"
+        >
+          <Languages className="w-3.5 h-3.5 text-indigo-600" />
+          <span>{language === "en" ? "繁中" : "EN"}</span>
+        </button>
+
+        {/* Help Button */}
+        <button
+          type="button"
+          onClick={() => setShowHelp(true)}
+          title={t(language, "help")}
+          className="toon-btn rounded-xl p-1.5 bg-amber-300 text-slate-900 hover:bg-amber-400"
+        >
+          <HelpCircle className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </header>
+  );
+}
+
+function ZoneCheckBadge({ label, ok }: { label: string; ok: boolean }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg text-[10px] font-bold border ${
+        ok
+          ? "bg-emerald-100 text-emerald-800 border-emerald-400"
+          : "bg-slate-100 text-slate-500 border-slate-300"
+      }`}
+    >
+      {ok && <Check className="w-2.5 h-2.5" />}
+      {label}
+    </span>
+  );
+}

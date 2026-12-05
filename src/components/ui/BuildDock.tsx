@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  CopyPlus,
   DoorOpen,
   Eye,
   Flame,
@@ -20,9 +21,11 @@ import {
   Home,
   Layers,
   MousePointer2,
+  RotateCw,
   Route,
   ShoppingBag,
   Trash2,
+  Undo2,
   Utensils,
   Zap,
 } from "lucide-react";
@@ -128,6 +131,15 @@ const TOOL_ITEMS: ToolItem[] = [
     cost: ROOM_DEFS.residential.cost,
   },
   {
+    tool: "utility",
+    group: "zones",
+    labelKey: "toolUtility",
+    shortcut: "U",
+    swatch: ROOM_DEFS.utility.color,
+    icon: <Zap className="w-4 h-4 text-emerald-950" />,
+    cost: ROOM_DEFS.utility.cost,
+  },
+  {
     tool: "stairs",
     group: "transit",
     labelKey: "toolStairs",
@@ -185,6 +197,8 @@ export function BuildDock() {
   const metrics = useGameStore((s) => s.metrics);
   const activeFloor = useGameStore((s) => s.activeFloor);
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
+  const buildRotation = useGameStore((s) => s.buildRotation);
+  const canUndo = useGameStore((s) => s.canUndo);
   const showDashboard = useGameStore((s) => s.showDashboard);
 
   const setTool = useGameStore((s) => s.setTool);
@@ -193,6 +207,9 @@ export function BuildDock() {
   const setActiveFloor = useGameStore((s) => s.setActiveFloor);
   const stepActiveFloor = useGameStore((s) => s.stepActiveFloor);
   const toggleCutaway = useGameStore((s) => s.toggleCutaway);
+  const toggleBuildRotation = useGameStore((s) => s.toggleBuildRotation);
+  const cloneFloorUp = useGameStore((s) => s.cloneFloorUp);
+  const undo = useGameStore((s) => s.undo);
   const canPlaceAt = useGameStore((s) => s.canPlaceAt);
 
   const [hoveredTool, setHoveredTool] = useState<ToolItem | null>(null);
@@ -466,6 +483,22 @@ export function BuildDock() {
             </span>
           </button>
 
+          {/* Factorio-style Blueprint Clone Floor ↑ Button */}
+          <button
+            type="button"
+            disabled={activeFloor >= maxUnlockedFloor}
+            onClick={cloneFloorUp}
+            title={t(language, "cloneFloorHint")}
+            className={`toon-btn w-full rounded-xl px-1.5 py-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-extrabold ${
+              activeFloor >= maxUnlockedFloor
+                ? "bg-slate-200 text-slate-400 cursor-not-allowed opacity-70"
+                : "bg-emerald-300 hover:bg-emerald-400 text-slate-950"
+            }`}
+          >
+            <CopyPlus className="w-3.5 h-3.5" />
+            <span className="leading-none text-[9px]">{t(language, "cloneFloorUp")}</span>
+          </button>
+
           {/* Scrollable Quick Floor Strip with Live Queue Dots */}
           <div className="w-full max-h-44 overflow-y-auto flex flex-col gap-1 pr-0.5 pt-0.5 border-t border-slate-200">
             {floorList.map((f) => {
@@ -596,6 +629,41 @@ export function BuildDock() {
         <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-3 py-2 max-w-full overflow-x-auto">
           <div className="flex items-end gap-3 w-max">
             {renderGroup("catTools", toolsGroup)}
+            {/* Quick Factorio Authoring Controls: Rotate (R) & Undo (Ctrl+Z) */}
+            <div className="flex flex-col gap-1">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 px-1">
+                {buildRotation === 1 ? "90°" : "0°"}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleBuildRotation}
+                  title={`${t(language, "rotateBtn")} (R)`}
+                  className={`toon-btn rounded-xl px-2 py-1.5 flex flex-col items-center justify-center min-w-[48px] text-[10px] font-extrabold ${
+                    buildRotation === 1
+                      ? "bg-indigo-400 text-white"
+                      : "bg-white text-slate-800 hover:bg-indigo-50"
+                  }`}
+                >
+                  <RotateCw className="w-4 h-4" />
+                  <span className="mt-0.5 leading-none">{t(language, "rotateBtn")}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onClick={() => undo()}
+                  title={`${t(language, "undoBtn")} (Ctrl+Z)`}
+                  className={`toon-btn rounded-xl px-2 py-1.5 flex flex-col items-center justify-center min-w-[48px] text-[10px] font-extrabold ${
+                    canUndo
+                      ? "bg-white text-slate-800 hover:bg-amber-50"
+                      : "bg-slate-100 text-slate-400 cursor-not-allowed opacity-70"
+                  }`}
+                >
+                  <Undo2 className="w-4 h-4" />
+                  <span className="mt-0.5 leading-none">{t(language, "undoBtn")}</span>
+                </button>
+              </div>
+            </div>
             <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
             {renderGroup("catZones", zonesGroup)}
             <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />

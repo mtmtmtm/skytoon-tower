@@ -4,9 +4,12 @@ type AudioContextCtor = typeof AudioContext;
 
 let audioCtx: AudioContext | null = null;
 let lastLiftDingMs = 0;
+let lastLiftFullMs = 0;
 let lastAngryMs = 0;
+let currentVolume = 0.85;
 
 const LIFT_DING_COOLDOWN_MS = 1200;
+const LIFT_FULL_COOLDOWN_MS = 1800;
 const ANGRY_COOLDOWN_MS = 1400;
 
 function getAudioContext(): AudioContext | null {
@@ -84,8 +87,9 @@ function playTone(
     );
   }
 
+  const scaledPeak = Math.max(0.0002, peakGain * currentVolume);
   gain.gain.setValueAtTime(0.0001, startTime);
-  gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.min(attack, duration * 0.4));
+  gain.gain.linearRampToValueAtTime(scaledPeak, startTime + Math.min(attack, duration * 0.4));
   gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
   if (filterFreq) {
@@ -343,8 +347,55 @@ function playError(ctx: AudioContext, now: number): void {
   });
 }
 
-export function playSound(type: SoundEvent["type"], muted: boolean): void {
-  if (muted) return;
+function playLiftFull(ctx: AudioContext, now: number): void {
+  const perfNow = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (perfNow - lastLiftFullMs < LIFT_FULL_COOLDOWN_MS) return;
+  lastLiftFullMs = perfNow;
+
+  // Cartoon full-elevator double beep ("meep-meep!")
+  playTone(ctx, {
+    type: "square",
+    freqStart: 440,
+    freqEnd: 410,
+    startTime: now,
+    duration: 0.08,
+    peakGain: 0.075,
+    attack: 0.005,
+    filterFreq: 1100,
+  });
+  playTone(ctx, {
+    type: "square",
+    freqStart: 370,
+    freqEnd: 330,
+    startTime: now + 0.095,
+    duration: 0.11,
+    peakGain: 0.075,
+    attack: 0.005,
+    filterFreq: 950,
+  });
+}
+
+function playContract(ctx: AudioContext, now: number): void {
+  // Bright 3-note achievement chord (G5 -> B5 -> D6)
+  [783.99, 987.77, 1174.66].forEach((freq, i) => {
+    playTone(ctx, {
+      type: "triangle",
+      freqStart: freq,
+      startTime: now + i * 0.07,
+      duration: 0.24,
+      peakGain: 0.12,
+      attack: 0.006,
+    });
+  });
+}
+
+export function playSound(
+  type: SoundEvent["type"],
+  muted: boolean,
+  volume = 0.85,
+): void {
+  if (muted || volume <= 0.01) return;
+  currentVolume = Math.max(0, Math.min(1, volume));
   const ctx = getAudioContext();
   if (!ctx || ctx.state !== "running") return;
 
@@ -360,11 +411,17 @@ export function playSound(type: SoundEvent["type"], muted: boolean): void {
     case "lift_ding":
       playLiftDing(ctx, now);
       break;
+    case "lift_full":
+      playLiftFull(ctx, now);
+      break;
     case "cash":
       playCash(ctx, now);
       break;
     case "star_up":
       playStarUp(ctx, now);
+      break;
+    case "contract":
+      playContract(ctx, now);
       break;
     case "angry":
       playAngry(ctx, now);

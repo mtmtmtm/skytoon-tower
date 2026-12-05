@@ -10,11 +10,22 @@ export type RoomType =
   | "foodcourt"
   | "commercial"
   | "residential"
-  | "stairs";
+  | "stairs"
+  | "utility";
 
 export type LiftType = "standard" | "express";
 
 export type LiftPolicy = "balanced" | "up_peak" | "down_peak" | "express_mall";
+
+export type LiftZoneMode = "all" | "low" | "high" | "odd" | "even";
+
+export type SynergyTag =
+  | "window_view"
+  | "amenity_boost"
+  | "noise_penalty"
+  | "no_corridor";
+
+export type EfficiencyGrade = "S" | "A" | "B" | "C" | "D";
 
 export type BuildTool =
   | "select"
@@ -55,6 +66,8 @@ export interface RoomDef {
   dailyUpkeep: number;
   baseRentOrFee: number;
   capacity: number;
+  powerDrawKw: number;
+  powerSupplyKw?: number;
   minFloor: number;
   maxFloor: number;
   minStars: number;
@@ -81,6 +94,8 @@ export interface RoomInstance {
   satisfaction: number; // 0..100
   dailyRevenue: number;
   variant: number; // 0..3 visual variety seed
+  synergyBonus?: number; // percentage modifier e.g. -12..+22
+  synergyTags?: SynergyTag[];
 }
 
 export interface LiftCar {
@@ -98,6 +113,7 @@ export interface LiftCar {
 
 /**
  * Strictly ONE lift car per 1x1 lift well (col, row).
+ * Adjacent wells of the same type coordinate as a Lift Bank.
  */
 export interface LiftShaft {
   id: string;
@@ -109,6 +125,10 @@ export interface LiftShaft {
   maxFloor: number;
   car: LiftCar;
   policy: LiftPolicy;
+  zoneMode?: LiftZoneMode;
+  autoSchedule?: boolean;
+  bankId?: string;
+  utilizationPct?: number;
   speedFloorsPerSec: number;
   tripsToday: number;
   fullRejectionsToday: number;
@@ -180,6 +200,26 @@ export interface FloorTrafficStats {
   congestion: number; // 0..1
 }
 
+export interface TelemetrySample {
+  timeMinutes: number;
+  avgWaitSec: number;
+  throughput: number;
+  waitingCount: number;
+  powerPct: number;
+}
+
+export interface ManagementContract {
+  id: string;
+  titleEn: string;
+  titleZh: string;
+  descEn: string;
+  descZh: string;
+  reward: number;
+  progress: number;
+  target: number;
+  completed: boolean;
+}
+
 export interface GameNotification {
   id: string;
   kind: "info" | "success" | "warning" | "star";
@@ -209,12 +249,33 @@ export interface GameMetrics {
   dailyIncome: number;
   dailyExpenses: number;
   netCashflow: number;
+  // Factorio-style efficiency & utility logistics metrics
+  powerSupplyKw: number;
+  powerDemandKw: number;
+  powerSatisfaction: number; // 0..100%
+  throughputPaxPerMin: number;
+  avgSynergyBonus: number; // e.g. +8%
+  efficiencyScore: number; // 0..100
+  efficiencyGrade: EfficiencyGrade;
+  disconnectedRooms: number;
+  bottleneckLiftId: string | null;
+  bottleneckFloor: number | null;
   floorStats: Record<number, FloorTrafficStats>;
 }
 
 export interface SoundEvent {
   id: number;
-  type: "build" | "demolish" | "lift_ding" | "cash" | "star_up" | "angry" | "click" | "error";
+  type:
+    | "build"
+    | "demolish"
+    | "lift_ding"
+    | "lift_full"
+    | "cash"
+    | "star_up"
+    | "contract"
+    | "angry"
+    | "click"
+    | "error";
 }
 
 export interface SerializedTowerState {
@@ -226,6 +287,7 @@ export interface SerializedTowerState {
   sandboxMode: boolean;
   rooms: RoomInstance[];
   lifts: LiftShaft[];
+  contracts?: ManagementContract[];
 }
 
 export interface GameStoreState {
@@ -246,6 +308,7 @@ export interface GameStoreState {
   // 2D Floor Slice & View
   activeFloor: number;
   cutawayEnabled: boolean;
+  buildRotation: 0 | 1;
 
   // UI & Interaction
   activeTool: BuildTool;
@@ -256,11 +319,15 @@ export interface GameStoreState {
   hoveredCell: { floor: number; col: number; row: number } | null;
   language: Language;
   muted: boolean;
+  masterVolume: number;
   showDashboard: boolean;
   showHelp: boolean;
 
-  // Derived & Feedback
+  // Derived, Telemetry & Feedback
   metrics: GameMetrics;
+  telemetryHistory: TelemetrySample[];
+  contracts: ManagementContract[];
+  canUndo: boolean;
   notifications: GameNotification[];
   lastSoundEvent: SoundEvent | null;
 
@@ -274,10 +341,12 @@ export interface GameStoreState {
   stepActiveFloor: (delta: number) => void;
   toggleCutaway: () => void;
   setCutawayEnabled: (enabled: boolean) => void;
+  toggleBuildRotation: () => void;
   setSelected: (sel: SelectedEntity | null) => void;
   setHoveredCell: (cell: { floor: number; col: number; row: number } | null) => void;
   setLanguage: (lang: Language) => void;
   toggleMute: () => void;
+  setMasterVolume: (volume: number) => void;
   toggleSandbox: () => void;
   toggleDashboard: () => void;
   setShowHelp: (show: boolean) => void;
@@ -287,11 +356,17 @@ export interface GameStoreState {
     tool: BuildTool,
     floor: number,
     col: number,
-    row: number
+    row: number,
   ) => { ok: boolean; reasonEn?: string; reasonZh?: string; cost?: number };
   placeAt: (floor: number, col: number, row: number) => boolean;
   demolishAt: (floor: number, col: number, row: number) => boolean;
+  cloneFloorUp: () => boolean;
+  undo: () => boolean;
+  jumpToBottleneck: () => void;
   setLiftPolicy: (shaftId: string, policy: LiftPolicy) => void;
+  setLiftZoneMode: (shaftId: string, zoneMode: LiftZoneMode) => void;
+  toggleLiftAutoSchedule: (shaftId: string) => void;
+  applyLiftSettingsToBank: (shaftId: string) => void;
   extendLiftShaft: (shaftId: string, direction: "up" | "down") => boolean;
 
   // Persistence & Presets

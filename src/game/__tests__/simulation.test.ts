@@ -879,7 +879,9 @@ describe("SkyToon Tower 2D floorplate simulation store", () => {
     }
 
     // Later arrivals must queue behind the original overflow, even when stored first.
-    const laterArrivals = Array.from({ length: 4 }, (_, i) => ({
+    const lateCount = carCapacity - overflowCount + 1;
+    const lastLateId = `late-person-${lateCount - 1}`;
+    const laterArrivals = Array.from({ length: lateCount }, (_, i) => ({
       ...remainingWaiters[0]!,
       id: `late-person-${i}`,
       col: 4,
@@ -892,7 +894,7 @@ describe("SkyToon Tower 2D floorplate simulation store", () => {
     }));
     useGameStore.setState({ people: [...laterArrivals, ...afterShuffle.people] });
 
-    // Phase C: Continue simulation so the lift delivers the first 6 to 3F and returns to pick up the remaining 3
+    // Phase C: Continue simulation so the lift delivers the first batch to 3F and returns to pick up overflow first
     const overflowPickedUp = new Set<string>();
     for (let step = 0; step < 260; step++) {
       useGameStore.getState().tick(0.1);
@@ -901,7 +903,7 @@ describe("SkyToon Tower 2D floorplate simulation store", () => {
       const returningCar = s.lifts.find((lift) => lift.id === shaftId)!.car;
       if (returningCar.passengerIds.some((id) => overflowIds.includes(id))) {
         expect(returningCar.passengerIds).toEqual(expect.arrayContaining(overflowIds));
-        expect(returningCar.passengerIds).not.toContain("late-person-3");
+        expect(returningCar.passengerIds).not.toContain(lastLateId);
       }
 
       for (const id of overflowIds) {

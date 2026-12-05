@@ -45,8 +45,15 @@ const TIMELINE_SEGMENTS: TimelineSegment[] = [
 
 export function TrafficDashboard() {
   const showDashboard = useGameStore((s) => s.showDashboard);
+  if (!showDashboard) return null;
+  return <TrafficDashboardBody />;
+}
+
+function TrafficDashboardBody() {
   const timeMinutes = useGameStore((s) => s.timeMinutes);
   const metrics = useGameStore((s) => s.metrics);
+  const telemetryHistory = useGameStore((s) => s.telemetryHistory);
+  const contracts = useGameStore((s) => s.contracts);
   const lifts = useGameStore((s) => s.lifts);
   const rooms = useGameStore((s) => s.rooms);
   const people = useGameStore((s) => s.people);
@@ -58,8 +65,7 @@ export function TrafficDashboard() {
   const setSelected = useGameStore((s) => s.setSelected);
   const setActiveFloor = useGameStore((s) => s.setActiveFloor);
   const setCutawayEnabled = useGameStore((s) => s.setCutawayEnabled);
-
-  if (!showDashboard) return null;
+  const jumpToBottleneck = useGameStore((s) => s.jumpToBottleneck);
 
   const rushPhase = getRushPhase(timeMinutes);
   const normalizedMin = ((timeMinutes % 1440) + 1440) % 1440;
@@ -105,6 +111,152 @@ export function TrafficDashboard() {
 
       {/* Scrollable Sections */}
       <div className="p-3 space-y-3 overflow-y-auto text-xs text-slate-800">
+        {/* 0. Factorio-Style Efficiency, Power Grid & Bottleneck Triage */}
+        <section className="bg-gradient-to-br from-slate-900 to-indigo-950 text-white border-2 border-slate-800 rounded-xl p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="w-8 h-8 rounded-xl bg-amber-300 text-slate-950 font-black text-lg flex items-center justify-center border-2 border-slate-950">
+                {metrics.efficiencyGrade}
+              </span>
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                  {t(language, "efficiencyGrade")}
+                </div>
+                <div className="font-black text-sm tabular-nums">
+                  {metrics.efficiencyScore}% · {metrics.throughputPaxPerMin}{" "}
+                  <span className="text-[10px] font-bold text-slate-300">
+                    {t(language, "paxPerHr")}
+                  </span>
+                </div>
+              </div>
+            </div>
+            {(metrics.bottleneckFloor !== null || metrics.disconnectedRooms > 0) && (
+              <button
+                type="button"
+                onClick={jumpToBottleneck}
+                className="toon-btn rounded-lg px-2 py-1 bg-rose-500 hover:bg-rose-400 text-white text-[10px] font-extrabold"
+              >
+                {t(language, "jumpBottleneck")}
+              </button>
+            )}
+          </div>
+
+          {/* Power Grid Satisfaction Bar */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[10px] font-extrabold">
+              <span className="text-emerald-300">
+                ⚡ {t(language, "powerGrid")} ({metrics.powerSupplyKw} / {metrics.powerDemandKw} kW)
+              </span>
+              <span
+                className={`tabular-nums ${
+                  metrics.powerSatisfaction < 100 ? "text-rose-300 animate-pulse" : "text-emerald-300"
+                }`}
+              >
+                {metrics.powerSatisfaction}%
+              </span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden border border-slate-700">
+              <div
+                className={`h-full transition-all ${
+                  metrics.powerSatisfaction < 100 ? "bg-rose-400" : "bg-emerald-400"
+                }`}
+                style={{ width: `${Math.min(100, metrics.powerSatisfaction)}%` }}
+              />
+            </div>
+            {metrics.powerSatisfaction < 100 && (
+              <div className="text-[10px] font-bold text-rose-300">
+                {t(language, "powerLowWarn")}
+              </div>
+            )}
+          </div>
+
+          {/* Live SVG Sparkline: Wait Time (amber) & Throughput (cyan) */}
+          {telemetryHistory.length >= 2 && (
+            <div className="pt-1 border-t border-white/10">
+              <div className="flex items-center justify-between text-[9px] font-bold text-slate-300 mb-1">
+                <span>{t(language, "telemetryTitle")}</span>
+                <span className="flex items-center gap-2">
+                  <span className="text-amber-300">● {t(language, "avgWait")}</span>
+                  <span className="text-sky-300">● {t(language, "throughputRate")}</span>
+                </span>
+              </div>
+              <svg viewBox="0 0 240 44" className="w-full h-11 overflow-visible">
+                <polyline
+                  fill="none"
+                  stroke="#fbbf24"
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                  points={telemetryHistory
+                    .map((pt, i) => {
+                      const x = (i / Math.max(1, telemetryHistory.length - 1)) * 240;
+                      const y = 40 - Math.min(1, pt.avgWaitSec / 30) * 36;
+                      return `${x.toFixed(1)},${y.toFixed(1)}`;
+                    })
+                    .join(" ")}
+                />
+                <polyline
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                  points={telemetryHistory
+                    .map((pt, i) => {
+                      const x = (i / Math.max(1, telemetryHistory.length - 1)) * 240;
+                      const y = 40 - Math.min(1, pt.throughput / 60) * 36;
+                      return `${x.toFixed(1)},${y.toFixed(1)}`;
+                    })
+                    .join(" ")}
+                />
+              </svg>
+            </div>
+          )}
+        </section>
+
+        {/* Active Engineering Management Contracts */}
+        {contracts.length > 0 && (
+          <section className="bg-amber-50/70 border-2 border-slate-800 rounded-xl p-2.5 space-y-1.5">
+            <div className="font-extrabold text-[11px] uppercase tracking-wide text-slate-700">
+              {t(language, "contractsTitle")}
+            </div>
+            <div className="space-y-1.5">
+              {contracts.map((c) => {
+                const pct = Math.min(100, Math.round((c.progress / Math.max(1, c.target)) * 100));
+                return (
+                  <div
+                    key={c.id}
+                    className={`rounded-lg border px-2 py-1.5 ${
+                      c.completed
+                        ? "bg-emerald-100/80 border-emerald-500"
+                        : "bg-white border-slate-300"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 font-extrabold text-[11px]">
+                      <span className="truncate">
+                        {c.completed ? "✓ " : ""}
+                        {language === "zh" ? c.titleZh : c.titleEn}
+                      </span>
+                      <span className="text-emerald-700 shrink-0 tabular-nums">
+                        {c.completed ? t(language, "completed") : `+${formatMoney(c.reward)}`}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-600 leading-snug">
+                      {language === "zh" ? c.descZh : c.descEn}
+                    </div>
+                    {!c.completed && (
+                      <div className="mt-1 h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                        <div
+                          className="h-full bg-indigo-500 transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* 1. Rush-Hour Timeline */}
         <section className="bg-white border-2 border-slate-800 rounded-xl p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">

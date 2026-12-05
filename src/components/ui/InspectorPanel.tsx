@@ -24,16 +24,37 @@ import {
   getMaxUnlockedFloor,
   LIFT_DEFS,
   LIFT_POLICY_INFO,
+  LIFT_ZONE_INFO,
   MIN_FLOOR,
   ROOM_DEFS,
 } from "@/game/constants";
 import { formatDirectionLabel, formatMoney, t } from "@/game/i18n";
-import type { LiftPolicy } from "@/game/types";
+import type { LiftPolicy, LiftZoneMode, SynergyTag } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 
 const LIFT_POLICIES: LiftPolicy[] = ["balanced", "up_peak", "down_peak", "express_mall"];
+const LIFT_ZONES: LiftZoneMode[] = ["all", "low", "high", "odd", "even"];
+
+function getSynergyTagLabel(lang: "en" | "zh", tag: SynergyTag): string {
+  switch (tag) {
+    case "window_view":
+      return t(lang, "tagWindowView");
+    case "amenity_boost":
+      return t(lang, "tagAmenityBoost");
+    case "noise_penalty":
+      return t(lang, "tagNoisePenalty");
+    case "no_corridor":
+      return t(lang, "tagNoCorridor");
+  }
+}
 
 export function InspectorPanel() {
+  const hasSelection = useGameStore((s) => s.selected !== null);
+  if (!hasSelection) return null;
+  return <InspectorPanelBody />;
+}
+
+function InspectorPanelBody() {
   const selected = useGameStore((s) => s.selected);
   const rooms = useGameStore((s) => s.rooms);
   const lifts = useGameStore((s) => s.lifts);
@@ -46,6 +67,9 @@ export function InspectorPanel() {
   const setSelected = useGameStore((s) => s.setSelected);
   const demolishAt = useGameStore((s) => s.demolishAt);
   const setLiftPolicy = useGameStore((s) => s.setLiftPolicy);
+  const setLiftZoneMode = useGameStore((s) => s.setLiftZoneMode);
+  const toggleLiftAutoSchedule = useGameStore((s) => s.toggleLiftAutoSchedule);
+  const applyLiftSettingsToBank = useGameStore((s) => s.applyLiftSettingsToBank);
   const extendLiftShaft = useGameStore((s) => s.extendLiftShaft);
   const setActiveFloor = useGameStore((s) => s.setActiveFloor);
   const setCutawayEnabled = useGameStore((s) => s.setCutawayEnabled);
@@ -178,6 +202,50 @@ export function InspectorPanel() {
                 }`}
                 style={{ width: `${Math.max(0, Math.min(100, satRounded))}%` }}
               />
+            </div>
+          </div>
+
+          {/* 2D Spatial Synergy & Power Readout (Factorio Adjacency Modifiers) */}
+          <div className="bg-white border-2 border-slate-800 rounded-xl p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="font-extrabold text-slate-700 flex items-center gap-1">
+                <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                {t(language, "synergyBonus")}
+              </span>
+              <span
+                className={`font-extrabold tabular-nums ${
+                  (room.synergyBonus ?? 0) > 0
+                    ? "text-emerald-700"
+                    : (room.synergyBonus ?? 0) < 0
+                      ? "text-rose-700"
+                      : "text-slate-600"
+                }`}
+              >
+                {(room.synergyBonus ?? 0) > 0 ? "+" : ""}
+                {room.synergyBonus ?? 0}%
+              </span>
+            </div>
+            {(room.synergyTags?.length ?? 0) > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {room.synergyTags!.map((tag) => (
+                  <span
+                    key={tag}
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold ${
+                      tag === "window_view" || tag === "amenity_boost"
+                        ? "bg-emerald-100 text-emerald-900 border border-emerald-400"
+                        : "bg-rose-100 text-rose-900 border border-rose-400"
+                    }`}
+                  >
+                    {getSynergyTagLabel(language, tag)}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 pt-1 border-t border-slate-100">
+              <span>⚡ {t(language, "powerGrid")}</span>
+              <span className={def.powerSupplyKw ? "text-emerald-700 font-extrabold" : "text-slate-700"}>
+                {def.powerSupplyKw ? `+${def.powerSupplyKw} kW` : `-${def.powerDrawKw} kW`}
+              </span>
             </div>
           </div>
 
@@ -432,6 +500,77 @@ export function InspectorPanel() {
             {t(language, "expressStopsNote")}
           </div>
         )}
+
+        {/* Factorio-Style Programmable Lift Bank Schedule & Floor Zone Filter */}
+        <div className="bg-indigo-50/70 border-2 border-slate-800 rounded-xl p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <span className="px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-extrabold">
+                {lift.bankId ?? "Bank A"}
+              </span>
+              <span className="text-[10px] font-extrabold text-slate-600 tabular-nums">
+                {t(language, "utilizationLabel")}: {lift.utilizationPct ?? 0}%
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => applyLiftSettingsToBank(lift.id)}
+              className="toon-btn rounded-lg px-2 py-0.5 bg-amber-300 hover:bg-amber-400 text-slate-950 text-[10px] font-extrabold"
+            >
+              {t(language, "syncBank")}
+            </button>
+          </div>
+
+          {/* Auto Rush Schedule Toggle */}
+          <button
+            type="button"
+            onClick={() => toggleLiftAutoSchedule(lift.id)}
+            aria-pressed={!!lift.autoSchedule}
+            className={`toon-btn w-full rounded-xl px-2.5 py-1.5 flex items-center justify-between text-left ${
+              lift.autoSchedule
+                ? "bg-emerald-300 text-slate-950"
+                : "bg-white text-slate-700 hover:bg-emerald-50"
+            }`}
+          >
+            <div>
+              <div className="font-extrabold text-[11px]">{t(language, "autoSchedule")}</div>
+              <div className="text-[9px] font-semibold opacity-80">
+                {t(language, "autoScheduleHint")}
+              </div>
+            </div>
+            <span className="px-1.5 py-0.5 rounded-md bg-slate-900 text-white text-[9px] font-extrabold uppercase shrink-0">
+              {lift.autoSchedule ? "ON" : "OFF"}
+            </span>
+          </button>
+
+          {/* Served Floor Zone Filter */}
+          <div className="space-y-1">
+            <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-600">
+              {t(language, "zoneFilter")}
+            </div>
+            <div className="grid grid-cols-5 gap-1">
+              {LIFT_ZONES.map((z) => {
+                const active = (lift.zoneMode ?? "all") === z;
+                const info = LIFT_ZONE_INFO[z];
+                return (
+                  <button
+                    key={z}
+                    type="button"
+                    onClick={() => setLiftZoneMode(lift.id, z)}
+                    title={language === "zh" ? info.hintZh : info.hintEn}
+                    className={`toon-btn rounded-lg py-1 px-1 text-[10px] font-extrabold truncate ${
+                      active
+                        ? "bg-sky-400 text-slate-950"
+                        : "bg-white text-slate-700 hover:bg-sky-50"
+                    }`}
+                  >
+                    {language === "zh" ? info.labelZh : info.labelEn}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
 
         {/* Dispatch Policy Selector */}
         <div className="space-y-1.5">

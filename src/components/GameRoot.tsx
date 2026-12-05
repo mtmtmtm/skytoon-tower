@@ -71,6 +71,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 export function GameRoot() {
   const lastSoundEvent = useGameStore((s) => s.lastSoundEvent);
   const muted = useGameStore((s) => s.muted);
+  const masterVolume = useGameStore((s) => s.masterVolume);
   const language = useGameStore((s) => s.language);
   const lastPlayedSoundIdRef = useRef<number | null>(null);
 
@@ -96,8 +97,8 @@ export function GameRoot() {
     if (!lastSoundEvent) return;
     if (lastPlayedSoundIdRef.current === lastSoundEvent.id) return;
     lastPlayedSoundIdRef.current = lastSoundEvent.id;
-    playSound(lastSoundEvent.type, muted);
-  }, [lastSoundEvent, muted]);
+    playSound(lastSoundEvent.type, muted, masterVolume);
+  }, [lastSoundEvent, muted, masterVolume]);
 
   // Main simulation requestAnimationFrame loop (clamped dt <= 0.1s)
   useEffect(() => {
@@ -125,8 +126,13 @@ export function GameRoot() {
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (isEditableElement(e.target)) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        useGameStore.getState().undo();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.repeat) return;
       // Let focused controls keep their normal keyboard activation.
       if (e.code === "Space" && e.target instanceof Element && e.target.closest("button, a, [role='button']")) return;
@@ -208,7 +214,23 @@ export function GameRoot() {
 
       if (lower === "r") {
         e.preventDefault();
-        store.setCameraPreset("iso_right");
+        if (store.activeTool === "select" || store.activeTool === "demolish") {
+          store.setCameraPreset("iso_right");
+        } else {
+          store.toggleBuildRotation();
+        }
+        return;
+      }
+
+      if (lower === "u") {
+        e.preventDefault();
+        store.setTool("utility");
+        return;
+      }
+
+      if (lower === "b") {
+        e.preventDefault();
+        store.jumpToBottleneck();
         return;
       }
 

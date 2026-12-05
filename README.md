@@ -14,9 +14,14 @@ Design, expand, and optimize a bustling miniature skyscraper from underground ba
 - **Interactive Floor-Slice Cutaway (`Q` / `E` / `C`)**
   - Slice straight into any floor (`B2` to `16F`) to inspect interior furniture, corridor layouts, and live elevator queues — or toggle Full Tower cutaway view at any time.
   - Stylized bird's-eye 3D cartoon dollhouse with animated miniature commuters, rolling basement vehicles, dynamic day/night sky lighting, and instant camera presets (`Iso Right`, `Iso Left`, `Front`, `Bird's-Eye`).
-- **Strictly Single-Car Lift Wells & Side-by-Side Lift Banks**
-  - Each `1×1` lift well houses **strictly one lift car** — **Standard Lift Well** (6 pax, all-floor stops) or **Express Lift Well** (10 pax, high-speed service to Basement, Ground Lobby, every 5F Sky Lobby, and top floor).
-  - Build multiple lift wells side-by-side along a corridor to form high-capacity **lift banks**, extend shafts `Up` / `Down`, and configure dispatch policies: **Balanced**, **Morning Up-Peak**, **Evening Down-Peak**, and **Mall & Parking Shuttle**.
+- **Strictly Single-Car 10-Pax Lift Wells, Coordinated Lift Banks & Programmable Schedules**
+  - Each `1×1` lift well houses **strictly one 10-person lift car** — **Standard Lift Well** (10 pax, all-floor stops) or **Express Lift Well** (10 pax, high-speed service to Basement, Ground Lobby, every 5F Sky Lobby, and top floor).
+  - Adjacent wells of the same type automatically coordinate as a **Lift Bank** (`Bank A`, `Bank B`…), sharing hall calls and supporting **True SCAN intermediate pickups**, **Auto Rush-Hour Scheduling**, **Served Floor Zone Filters** (`All` / `Low` / `High` / `Odd` / `Even`), and one-click **Sync to Bank**.
+- **Factorio-Style Tower Efficiency, Power Grid, 2D Synergies & Blueprints**
+  - **Power & HVAC Grid (`utility`, `2×2`, `+60 kW`)**: Keep Power Satisfaction at `100%` to prevent brownouts that slow lifts and reduce rent efficiency.
+  - **2D Spatial Synergies**: Place Offices & Condos along outer walls for `+12%` Window View Bonus, connect Food Courts/Malls within 2 floors of Offices for `+10%` Amenity Synergy, and buffer Residential Condos from noisy retail/power plants.
+  - **Blueprints & Fast Authoring**: Rotate rooms (`R`), Clone an entire 10×10 floor up one story (`Clone ↑`), Undo (`Ctrl+Z`), and jump straight to jammed lifts (`B` or click the bottleneck alert).
+  - **Live Telemetry & Management Contracts**: Track **Tower Efficiency Grade (`S`–`D`)**, live `pax/h` throughput, 24h Wait & Throughput sparkline charts, and bonus-paying Engineering Management Contracts.
 - **Physical FIFO Lift Queues & Full-Car Capacity**
   - When crowds gather at a lift well, commuters form a visible, spaced **FIFO lineup** along the corridor/lobby outside the lift doors.
   - When a lift car hits capacity (`FULL`), it boards strictly up to `car.capacity` in first-in-first-out order, leaves overflow commuters visibly frustrated in line, shuffles remaining waiters forward, and returns on the next trip to pick them up.
@@ -47,11 +52,13 @@ Design, expand, and optimize a bustling miniature skyscraper from underground ba
 | `Esc` | Switch to Select tool & clear selection / close Help |
 | `1` | Select tool |
 | `2` – `9` | Build: Corridor (`2`), Lobby (`3`), Car Park (`4`), Mall (`5`), Food Court (`6`), Commercial (`7`), Residential (`8`), Stairs (`9`) |
-| `0` / `-` | Build: Standard Lift Well (`0`), Express Lift Well (`-`) |
+| `0` / `-` / `U` | Build: Standard Lift Well (`0`), Express Lift Well (`-`), Power & HVAC Plant (`U`) |
 | `X` or `Delete` | Demolish tool |
 | `H` | Cycle Heatmap Overlay (`None` → `Traffic` → `Satisfaction` → `Zones`) |
-| `R` | Reset camera to Isometric Right view |
-| `T` | Toggle Traffic Dashboard |
+| `R` | Rotate room while building (`3×2` ↔ `2×3`) / Reset camera in Select mode |
+| `Ctrl+Z` | Undo last build, demolish, or floor clone |
+| `B` | Jump straight to the worst traffic bottleneck |
+| `T` | Toggle Traffic & Efficiency Dashboard |
 
 ---
 

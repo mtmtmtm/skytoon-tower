@@ -1,4 +1,14 @@
-import type { CardinalDir, LiftPolicy, LiftType, RoomDef, RoomType, RushPhase } from "./types";
+import type {
+  CardinalDir,
+  EfficiencyGrade,
+  LiftPolicy,
+  LiftType,
+  LiftZoneMode,
+  ManagementContract,
+  RoomDef,
+  RoomType,
+  RushPhase,
+} from "./types";
 
 // 2D floorplate dimensions per floor (10 x 10 square skyscraper grid)
 export const GRID_COLS = 10; // X axis: 0..9
@@ -14,6 +24,7 @@ export const TOWER_WIDTH = GRID_COLS * TILE_SIZE; // 22.0
 export const TOWER_DEPTH = GRID_ROWS * TILE_SIZE; // 22.0
 
 export const INITIAL_FUNDS = 55000;
+export const BASE_GRID_POWER_KW = 45;
 export const SAVE_STORAGE_KEY = "skytoon_tower_save_v2";
 
 // Star progression thresholds
@@ -97,6 +108,7 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     dailyUpkeep: 12,
     baseRentOrFee: 0,
     capacity: 12,
+    powerDrawKw: 0,
     minFloor: MIN_FLOOR,
     maxFloor: MAX_FLOOR_CAP,
     minStars: 1,
@@ -116,6 +128,7 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     dailyUpkeep: 28,
     baseRentOrFee: 0,
     capacity: 16,
+    powerDrawKw: 1,
     minFloor: 0,
     maxFloor: MAX_FLOOR_CAP,
     minStars: 1,
@@ -123,8 +136,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     accentColor: "#f59e0b",
     labelEn: "Lobby / Sky Lobby",
     labelZh: "大廳 / 空中大廳",
-    descEn: "Grand entrance & spacious lift-queue transfer zone.",
-    descZh: "寬敞入口與電梯轉乘排隊大廳，支援空中轉乘。",
+    descEn: "High-capacity entrance & lift-queue transfer zone with stress relief.",
+    descZh: "高容量入口與電梯轉乘排隊大廳，可舒緩候梯壓力。",
   },
   carpark: {
     type: "carpark",
@@ -135,6 +148,7 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     dailyUpkeep: 140,
     baseRentOrFee: 180,
     capacity: 4, // 4 parked cars
+    powerDrawKw: 2,
     minFloor: MIN_FLOOR,
     maxFloor: -1,
     minStars: 1,
@@ -142,8 +156,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     accentColor: "#38bdf8",
     labelEn: "Car Park (2×2)",
     labelZh: "地下停車場 (2×2)",
-    descEn: "Basement bay for 4 cars. Connect a corridor to lift wells!",
-    descZh: "地下室專屬，停放4輛車，請連接走廊通往電梯井。",
+    descEn: "Basement bay for 4 cars (-2 kW). Connect a corridor to lift wells!",
+    descZh: "地下室專屬，停放4輛車（耗電2 kW），請連接走廊通往電梯井。",
   },
   mall: {
     type: "mall",
@@ -154,6 +168,7 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     dailyUpkeep: 260,
     baseRentOrFee: 210,
     capacity: 10,
+    powerDrawKw: 3,
     minFloor: 0,
     maxFloor: 8,
     minStars: 1,
@@ -161,8 +176,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     accentColor: "#ec4899",
     labelEn: "Mall Shop (2×2)",
     labelZh: "商場精品店 (2×2)",
-    descEn: "2D boutique shop facing the corridor. Earns per shopper!",
-    descZh: "面向走廊的商場精品店，隨消費人潮賺取收益。",
+    descEn: "2D boutique shop (-3 kW). Boosts nearby offices; keep away from condos.",
+    descZh: "商場精品店（耗電3 kW），可加成附近辦公室，避免緊鄰住宅。",
   },
   foodcourt: {
     type: "foodcourt",
@@ -173,6 +188,7 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     dailyUpkeep: 300,
     baseRentOrFee: 240,
     capacity: 12,
+    powerDrawKw: 4,
     minFloor: 0,
     maxFloor: 12,
     minStars: 1,
@@ -180,8 +196,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     accentColor: "#f97316",
     labelEn: "Cafe & Food (2×2)",
     labelZh: "美食咖啡廳 (2×2)",
-    descEn: "Lunchtime magnet! Boosts office & shopper happiness.",
-    descZh: "午間人潮焦點，大幅提升上班族與顧客滿意度。",
+    descEn: "Lunch magnet (-4 kW)! Gives +10% amenity boost to offices within 2 floors.",
+    descZh: "午間人潮焦點（耗電4 kW）！給予2層內辦公室 +10% 設施加成。",
   },
   commercial: {
     type: "commercial",
@@ -192,6 +208,7 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     dailyUpkeep: 380,
     baseRentOrFee: 1950,
     capacity: 12,
+    powerDrawKw: 5,
     minFloor: 1,
     maxFloor: MAX_FLOOR_CAP,
     minStars: 1,
@@ -199,8 +216,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     accentColor: "#0284c7",
     labelEn: "Office Suite (3×2)",
     labelZh: "商業辦公室 (3×2)",
-    descEn: "High daily rent! Heavy morning & evening lift queues.",
-    descZh: "高租金收益！上下班尖峰會產生真實電梯排隊人潮。",
+    descEn: "High rent (-5 kW)! +12% outer-wall View Bonus & +10% Food/Mall Synergy. Press R to rotate.",
+    descZh: "高租金（耗電5 kW）！靠外牆享 +12% 景觀加成、近餐飲享 +10% 加成（按 R 旋轉）。",
   },
   residential: {
     type: "residential",
@@ -211,6 +228,7 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     dailyUpkeep: 320,
     baseRentOrFee: 2150,
     capacity: 8,
+    powerDrawKw: 3,
     minFloor: 2,
     maxFloor: MAX_FLOOR_CAP,
     minStars: 1,
@@ -218,8 +236,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     accentColor: "#16a34a",
     labelEn: "Condo Apt (3×2)",
     labelZh: "景觀住宅 (3×2)",
-    descEn: "Cozy 2D apartment with bedroom, living room & steady rent.",
-    descZh: "溫馨平面住宅格局，提供穩定租金與晚間消費客源。",
+    descEn: "Steady rent (-3 kW)! +12% View Bonus on outer walls; -12% if touching noisy Mall/Power.",
+    descZh: "穩定租金（耗電3 kW）！靠外牆享 +12% 景觀加成；緊鄰商場或機電房將扣分（按 R 旋轉）。",
   },
   stairs: {
     type: "stairs",
@@ -230,6 +248,7 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     dailyUpkeep: 60,
     baseRentOrFee: 0,
     capacity: 14,
+    powerDrawKw: 1,
     minFloor: MIN_FLOOR,
     maxFloor: MAX_FLOOR_CAP - 1,
     minStars: 1,
@@ -237,8 +256,29 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     accentColor: "#6366f1",
     labelEn: "Escalator / Stairs",
     labelZh: "手扶梯 / 樓梯",
-    descEn: "Zero-wait 1×1 link to the floor above. Great for Mall & B1!",
-    descZh: "連接上下樓層免等電梯，商場與地下室必備！",
+    descEn: "Zero-wait 1×1 link to floor above (-1 kW). Relieves short-hop lift queues!",
+    descZh: "連接上下樓層免等電梯（耗電1 kW），有效分流短程排隊人潮！",
+  },
+  utility: {
+    type: "utility",
+    width: 2,
+    depth: 2,
+    walkable: false,
+    cost: 3800,
+    dailyUpkeep: 210,
+    baseRentOrFee: 0,
+    capacity: 2,
+    powerDrawKw: 0,
+    powerSupplyKw: 60,
+    minFloor: MIN_FLOOR,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 1,
+    color: "#6ee7b7",
+    accentColor: "#059669",
+    labelEn: "Power & HVAC (2×2)",
+    labelZh: "電力機電房 (2×2)",
+    descEn: "Supplies +60 kW to prevent brownouts & keep lifts at 100% speed! Noisy near condos.",
+    descZh: "提供 +60 kW 電力維持電梯滿速運作！請遠離住宅區避免噪音扣分。",
   },
 };
 
@@ -246,9 +286,10 @@ export interface LiftDef {
   type: LiftType;
   baseCost: number;
   extendCost: number;
-  carCapacity: number; // STRICTLY ONE car per lift well!
+  carCapacity: number; // STRICTLY ONE car per lift well! 10 pax capacity!
   speedFloorsPerSec: number;
   dailyUpkeep: number;
+  powerDrawKw: number;
   minStars: number;
   defaultSpan: number;
   color: string;
@@ -263,31 +304,33 @@ export const LIFT_DEFS: Record<LiftType, LiftDef> = {
     type: "standard",
     baseCost: 4800,
     extendCost: 850,
-    carCapacity: 6,
-    speedFloorsPerSec: 3.1,
+    carCapacity: 10,
+    speedFloorsPerSec: 3.2,
     dailyUpkeep: 210,
+    powerDrawKw: 5,
     minStars: 1,
     defaultSpan: 6,
     color: "#fbbf24",
     labelEn: "Standard Lift Well",
     labelZh: "一般電梯井",
-    descEn: "1 lift car per 1×1 well (6 pax). Build multiple wells side-by-side for heavy traffic!",
-    descZh: "單井單梯（載重6人），人潮多時請在走廊旁並排增建電梯井！",
+    descEn: "1 car per 1×1 well (10 pax, -5 kW). Place wells side-by-side to auto-form a Lift Bank!",
+    descZh: "單井單梯（載重10人、耗電5 kW），並排建造會自動組成聯動電梯群組！",
   },
   express: {
     type: "express",
     baseCost: 8800,
     extendCost: 1300,
     carCapacity: 10,
-    speedFloorsPerSec: 5.5,
+    speedFloorsPerSec: 5.8,
     dailyUpkeep: 380,
+    powerDrawKw: 8,
     minStars: 1,
     defaultSpan: 9,
     color: "#38bdf8",
     labelEn: "Express Lift Well",
     labelZh: "特快電梯井",
-    descEn: "1 high-speed car per well (10 pax). Serves Basement, Lobby, every 5F Sky Lobby & top.",
-    descZh: "單井高速大車廂（載重10人），直達地下室、大廳、每5層空中大廳與頂層。",
+    descEn: "1 high-speed car per well (10 pax, -8 kW). Express trunk serving Basement, Lobby, Sky Lobbies & top.",
+    descZh: "單井高速車廂（載重10人、耗電8 kW），直達地下室、大廳、每5層空中大廳與頂層。",
   },
 };
 
@@ -298,8 +341,8 @@ export const LIFT_POLICY_INFO: Record<
   balanced: {
     labelEn: "Balanced",
     labelZh: "均衡調度",
-    hintEn: "Smart SCAN loop serving nearest waiting queues in travel direction.",
-    hintZh: "智慧雙向巡迴，依行進方向順路服務排隊樓層。",
+    hintEn: "True SCAN loop picking up same-direction commuters along the way.",
+    hintZh: "智慧雙向巡迴，行進途中順路載運同方向排隊乘客。",
   },
   up_peak: {
     labelEn: "Morning Up-Peak",
@@ -320,6 +363,108 @@ export const LIFT_POLICY_INFO: Record<
     hintZh: "優先服務地下停車場、一樓大廳與商場樓層排隊人潮。",
   },
 };
+
+export const LIFT_ZONE_INFO: Record<
+  LiftZoneMode,
+  { labelEn: string; labelZh: string; hintEn: string; hintZh: string }
+> = {
+  all: {
+    labelEn: "All Floors",
+    labelZh: "全樓層",
+    hintEn: "Serves every floor in shaft span.",
+    hintZh: "停靠井道範圍內所有樓層。",
+  },
+  low: {
+    labelEn: "Low Zone",
+    labelZh: "低樓層區",
+    hintEn: "Serves basement, lobby, and lower half of shaft.",
+    hintZh: "專責地下室、大廳與下半段樓層，縮短往返週期。",
+  },
+  high: {
+    labelEn: "High Zone",
+    labelZh: "高樓層區",
+    hintEn: "Skips low floors and expresses from Lobby/Basement to upper half.",
+    hintZh: "跳過低樓層，從大廳／地下室直達上半段樓層。",
+  },
+  odd: {
+    labelEn: "Odd Floors",
+    labelZh: "單數樓層",
+    hintEn: "Serves Basement, Lobby, and odd floors (1F, 3F, 5F...).",
+    hintZh: "停靠地下室、大廳與單數樓層（1F、3F、5F…）。",
+  },
+  even: {
+    labelEn: "Even Floors",
+    labelZh: "雙數樓層",
+    hintEn: "Serves Basement, Lobby, and even floors (2F, 4F, 6F...).",
+    hintZh: "停靠地下室、大廳與雙數樓層（2F、4F、6F…）。",
+  },
+};
+
+export function createInitialContracts(): ManagementContract[] {
+  return [
+    {
+      id: "green_grid",
+      titleEn: "Stable Power Grid",
+      titleZh: "穩定電力網路",
+      descEn: "Keep 100% Power Satisfaction with 20+ active people",
+      descZh: "在 20 人以上運作時維持 100% 供電滿足率",
+      reward: 6000,
+      progress: 0,
+      target: 20,
+      completed: false,
+    },
+    {
+      id: "smooth_logistics",
+      titleEn: "Grade A Logistics",
+      titleZh: "A 級垂直物流",
+      descEn: "Reach 82%+ Tower Efficiency Score (Grade A / S)",
+      descZh: "將大樓綜合效率評分提升至 82% 以上（A / S 級）",
+      reward: 10000,
+      progress: 0,
+      target: 82,
+      completed: false,
+    },
+    {
+      id: "throughput_master",
+      titleEn: "High-Throughput Hub",
+      titleZh: "高吞吐量樞紐",
+      descEn: "Deliver 35+ commuters today with Avg Wait ≤ 12s",
+      descZh: "單日疏運 35 人以上且平均候梯 ≤ 12 秒",
+      reward: 14000,
+      progress: 0,
+      target: 35,
+      completed: false,
+    },
+    {
+      id: "synergy_architect",
+      titleEn: "2D Synergy Architect",
+      titleZh: "平面動線大師",
+      descEn: "Achieve +10% avg room synergy bonus across 8+ tenant rooms",
+      descZh: "在 8 間以上租戶房間中達成平均 +10% 空間協同加成",
+      reward: 18000,
+      progress: 0,
+      target: 10,
+      completed: false,
+    },
+  ];
+}
+
+export function getRotatedDimensions(
+  def: Pick<RoomDef, "width" | "depth">,
+  rotation: 0 | 1,
+): { width: number; depth: number } {
+  return rotation === 1
+    ? { width: def.depth, depth: def.width }
+    : { width: def.width, depth: def.depth };
+}
+
+export function getEfficiencyGrade(score: number): EfficiencyGrade {
+  if (score >= 90) return "S";
+  if (score >= 80) return "A";
+  if (score >= 68) return "B";
+  if (score >= 52) return "C";
+  return "D";
+}
 
 export function getMaxUnlockedFloor(stars: number, sandboxMode: boolean): number {
   if (sandboxMode) return MAX_FLOOR_CAP;

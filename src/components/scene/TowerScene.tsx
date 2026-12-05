@@ -125,7 +125,6 @@ function CameraRig() {
   const activeFloor = useGameStore((s) => s.activeFloor);
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
   const activeTool = useGameStore((s) => s.activeTool);
-  const maxBuiltFloor = useGameStore((s) => Math.max(0, ...s.rooms.map(room => room.floor), ...s.lifts.map(lift => lift.maxFloor)));
   const [shiftHeld, setShiftHeld] = useState(false);
 
   const isTransitioningRef = useRef(false);
@@ -147,8 +146,14 @@ function CameraRig() {
     };
   }, []);
 
-  // Trigger camera preset transition
+  // Trigger camera preset transition (reads maxBuiltFloor on demand so building never hijacks camera!)
   useEffect(() => {
+    const { rooms, lifts } = useGameStore.getState();
+    const maxBuiltFloor = Math.max(
+      0,
+      ...rooms.map((room) => room.floor),
+      ...lifts.map((lift) => lift.maxFloor),
+    );
     const preset = CAMERA_PRESETS[cameraPreset] ?? CAMERA_PRESETS.iso_right;
     const fullHeight = (maxBuiltFloor + 1 - MIN_FLOOR) * FLOOR_HEIGHT + 3;
     const focusY = cutawayEnabled ? floorToWorldY(activeFloor) + 1.2 : floorToWorldY(MIN_FLOOR) + fullHeight / 2;
@@ -163,7 +168,7 @@ function CameraRig() {
     floorShiftDeltaRef.current = 0;
     isTransitioningRef.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cameraPreset, cameraPresetNonce, cutawayEnabled, maxBuiltFloor, size.width, size.height, camera]);
+  }, [cameraPreset, cameraPresetNonce, cutawayEnabled, size.width, size.height, camera]);
 
   // Smoothly shift camera elevation when player steps activeFloor up/down in cutaway mode
   useEffect(() => {

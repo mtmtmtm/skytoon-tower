@@ -1,32 +1,38 @@
 import {
+  BASE_GRID_POWER_KW,
   colToWorldX,
-  rowToWorldZ,
   floorToWorldY,
+  getEfficiencyGrade,
   getRushPhase,
   GRID_COLS,
   LIFT_DEFS,
   ROOM_DEFS,
+  rowToWorldZ,
   STAR_REQUIREMENTS,
   TILE_WIDTH,
   TOWER_DEPTH,
 } from "./constants";
 import {
+  cellKey,
   computeRoute,
-  getLiftDoorCell,
-  getQueuePositions,
   doesLiftServeFloor,
+  getLiftDoorCell,
   getLiftServedFloors,
+  getQueuePositions,
 } from "./pathfinding";
 import type {
   CarAgent,
   GameMetrics,
   GameNotification,
   GameStoreState,
+  LiftPolicy,
   LiftShaft,
+  ManagementContract,
   PersonAgent,
   PersonRole,
   RoomInstance,
   SoundEvent,
+  TelemetrySample,
 } from "./types";
 
 export type SimulationInputState = Pick<
@@ -42,27 +48,39 @@ export type SimulationInputState = Pick<
   | "people"
   | "cars"
   | "metrics"
+  | "telemetryHistory"
+  | "contracts"
   | "notifications"
   | "lastSoundEvent"
 >;
+
 export type SimulationStepResult = Omit<
   SimulationInputState,
   "speed" | "sandboxMode"
 >;
+
 export const STREET_IN_Z = TOWER_DEPTH / 2 + 4.2,
   STREET_OUT_Z = TOWER_DEPTH / 2 + 5.4,
   RAMP_X = (-GRID_COLS / 2) * TILE_WIDTH - 2.5,
   STREET_START_X = (GRID_COLS / 2) * TILE_WIDTH + 6,
   STREET_END_X = STREET_START_X + 1.5;
+
+const CAR_COLORS = ["#f59e0b", "#3b82f6", "#ef4444", "#10b981", "#8b5cf6", "#ec4899", "#facc15"];
+const CAR_STYLES: CarAgent["style"][] = ["sedan", "hatch", "van", "taxi"];
+
 let sequence = 1000;
-// Saved towers can outlive this page session; a counter alone can reuse their IDs.
-const entitySession = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+const entitySession =
+  globalThis.crypto?.randomUUID?.() ??
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
 export function nextEntityId(prefix: string): string {
   return `${prefix}-${entitySession}-${++sequence}`;
 }
+
 export function createSoundEvent(type: SoundEvent["type"]): SoundEvent {
   return { id: ++sequence, type };
 }
+
 export function createNotification(
   kind: GameNotification["kind"],
   messageEn: string,
@@ -76,12 +94,15 @@ export function createNotification(
     timestamp: Date.now(),
   };
 }
+
 export function getRoomCenterCol(room: RoomInstance): number {
   return room.col + (room.width - 1) / 2;
 }
+
 export function getRoomCenterRow(room: RoomInstance): number {
   return room.row + (room.depth - 1) / 2;
 }
+
 export function makePersonAppearance(role: PersonRole) {
   return {
     shirtColor:
@@ -89,11 +110,14 @@ export function makePersonAppearance(role: PersonRole) {
         ? "#38bdf8"
         : role === "resident"
           ? "#4ade80"
-          : "#f472b6",
+          : role === "vip"
+            ? "#facc15"
+            : "#f472b6",
     pantsColor: "#334155",
     skinColor: ["#fde6c4", "#e0ac69", "#c68642"][Math.floor(Math.random() * 3)],
   };
 }
+
 export function getCarParkingSlotPos(room: RoomInstance, slotIndex: number) {
   const col = room.col + (slotIndex % 2),
     row = room.row + Math.floor(slotIndex / 2);
@@ -106,6 +130,7 @@ export function getCarParkingSlotPos(room: RoomInstance, slotIndex: number) {
     row,
   };
 }
+
 export function makePerson(
   role: PersonRole,
   start: { floor: number; col: number; row: number },
@@ -113,6 +138,7 @@ export function makePerson(
   rooms: RoomInstance[],
   lifts: LiftShaft[],
   carId: string | null = null,
+  queuePressure?: Map<string, number>,
 ): PersonAgent | null {
   const targetCol = getRoomCenterCol(room),
     targetRow = getRoomCenterRow(room);
@@ -125,6 +151,7 @@ export function makePerson(
     targetRow,
     rooms,
     lifts,
+    queuePressure,
   );
   if (!route) return null;
   return {
@@ -152,14 +179,20 @@ export function makePerson(
     route,
   };
 }
+
 export function computeMetrics(
   rooms: RoomInstance[],
   lifts: LiftShaft[],
   people: PersonAgent[],
   cars: CarAgent[],
   prev?: Pick<GameMetrics, "angryLeaversToday" | "servedToday">,
+  timeMinutes = 480,
 ): GameMetrics {
   const floorStats: GameMetrics["floorStats"] = {};
+  let bottleneckLiftId: string | null = null;
+  let bottleneckFloor: number | null = null;
+  let worstQueue = 0;
+
   for (const f of new Set([
     0,
     ...rooms.map((r) => r.floor),
@@ -168,11 +201,16 @@ export function computeMetrics(
     const here = people.filter((p) => Math.round(p.floor) === f),
       waiters = here.filter((p) => p.state === "waiting_lift");
     const queues = new Map<string, number>();
-    for (const p of waiters)
-      queues.set(
-        p.waitingShaftId ?? "",
-        (queues.get(p.waitingShaftId ?? "") ?? 0) + 1,
-      );
+    for (const p of waiters) {
+      const sid = p.waitingShaftId ?? "";
+      const nextCount = (queues.get(sid) ?? 0) + 1;
+      queues.set(sid, nextCount);
+      if (sid && nextCount > worstQueue) {
+        worstQueue = nextCount;
+        bottleneckLiftId = sid;
+        bottleneckFloor = f;
+      }
+    }
     const maxQueueLength = Math.max(0, ...queues.values()),
       avgWaitSec =
         waiters.reduce((s, p) => s + p.waitSeconds, 0) /
@@ -186,22 +224,103 @@ export function computeMetrics(
       congestion: Math.min(1, waiters.length / 12 + avgWaitSec / 80),
     };
   }
+
+  // Fallback bottleneck: highest avgWaitSec lift if no active queue
+  if (!bottleneckLiftId && lifts.length > 0) {
+    const slowest = [...lifts].sort((a, b) => b.avgWaitSec - a.avgWaitSec)[0];
+    if (slowest && slowest.avgWaitSec > 6) {
+      bottleneckLiftId = slowest.id;
+      bottleneckFloor = Math.max(slowest.minFloor, 0);
+    }
+  }
+
   const workers = people.filter((p) => p.role === "worker").length,
     residents = people.filter((p) => p.role === "resident").length,
     shoppers = people.length - workers - residents;
-  const tenants = rooms.filter((r) => !ROOM_DEFS[r.type].walkable),
-    samples = lifts.reduce((s, l) => s + l.totalWaitSamples, 0);
-  const dailyIncome = rooms.reduce(
-    (s, r) =>
-      s +
-      (r.connected && (r.type === "commercial" || r.type === "residential")
-        ? Math.round((ROOM_DEFS[r.type].baseRentOrFee * r.satisfaction) / 100)
-        : r.dailyRevenue),
-    0,
+
+  // Power supply & demand (Factorio power satisfaction mechanic)
+  const powerSupplyKw =
+    BASE_GRID_POWER_KW +
+    rooms.reduce((sum, r) => sum + (ROOM_DEFS[r.type].powerSupplyKw ?? 0), 0);
+  const powerDemandKw =
+    rooms.reduce((sum, r) => sum + ROOM_DEFS[r.type].powerDrawKw, 0) +
+    lifts.reduce((sum, l) => sum + LIFT_DEFS[l.type].powerDrawKw, 0);
+  const powerSatisfaction =
+    powerDemandKw <= 0
+      ? 100
+      : Math.min(100, Math.round((powerSupplyKw / powerDemandKw) * 100));
+  const powerMultiplier = 0.6 + 0.4 * (powerSatisfaction / 100);
+
+  const tenants = rooms.filter(
+    (r) => !ROOM_DEFS[r.type].walkable && r.type !== "utility",
   );
+  const synergyTenants = tenants.filter((r) => r.type !== "carpark");
+  const avgSynergyBonus = synergyTenants.length
+    ? Math.round(
+        synergyTenants.reduce((s, r) => s + (r.synergyBonus ?? 0), 0) /
+          synergyTenants.length,
+      )
+    : 0;
+  const disconnectedRooms = tenants.filter((r) => !r.connected).length;
+
+  const samples = lifts.reduce((s, l) => s + l.totalWaitSamples, 0);
+  const avgLiftWaitSec = samples
+    ? lifts.reduce((s, l) => s + l.totalWaitTimeSec, 0) / samples
+    : 0;
+  const avgSatisfaction = tenants.length
+    ? tenants.reduce((s, r) => s + r.satisfaction, 0) / tenants.length
+    : 80;
+  const maxQueueLength = Math.max(
+    0,
+    ...Object.values(floorStats).map((f) => f.maxQueueLength),
+  );
+
+  const dailyIncome = rooms.reduce((s, r) => {
+    if (r.connected && (r.type === "commercial" || r.type === "residential")) {
+      const synergyMult = 1 + (r.synergyBonus ?? 0) / 100;
+      return (
+        s +
+        Math.round(
+          ((ROOM_DEFS[r.type].baseRentOrFee * r.satisfaction) / 100) *
+            synergyMult *
+            powerMultiplier,
+        )
+      );
+    }
+    return s + r.dailyRevenue;
+  }, 0);
+
   const dailyExpenses =
     rooms.reduce((s, r) => s + ROOM_DEFS[r.type].dailyUpkeep, 0) +
     lifts.reduce((s, l) => s + LIFT_DEFS[l.type].dailyUpkeep, 0);
+
+  const servedToday = prev?.servedToday ?? 0;
+  const elapsedHours = Math.max(1, (timeMinutes % 1440) / 60);
+  const activeMovers = people.filter(
+    (p) => p.state === "riding_lift" || p.state === "walking",
+  ).length;
+  const throughputPaxPerMin = Math.round(
+    servedToday / elapsedHours + activeMovers * 0.65,
+  );
+
+  // Factorio-style composite Tower Efficiency Score (0..100)
+  const powerPart = 0.25 * powerSatisfaction;
+  const waitPart = 35 * Math.max(0, 1 - avgLiftWaitSec / 30);
+  const synergyPart =
+    25 *
+    Math.min(
+      1,
+      Math.max(
+        0,
+        (avgSatisfaction + avgSynergyBonus - disconnectedRooms * 8) / 100,
+      ),
+    );
+  const flowPart = 15 * Math.max(0, 1 - maxQueueLength / 18);
+  const efficiencyScore = Math.round(
+    Math.max(0, Math.min(100, powerPart + waitPart + synergyPart + flowPart)),
+  );
+  const efficiencyGrade = getEfficiencyGrade(efficiencyScore);
+
   return {
     population: people.length,
     workers,
@@ -211,28 +330,33 @@ export function computeMetrics(
     parkingCapacity: rooms
       .filter((r) => r.type === "carpark")
       .reduce((s, r) => s + r.capacity, 0),
-    avgSatisfaction: tenants.length
-      ? tenants.reduce((s, r) => s + r.satisfaction, 0) / tenants.length
-      : 80,
-    avgLiftWaitSec: samples
-      ? lifts.reduce((s, l) => s + l.totalWaitTimeSec, 0) / samples
-      : 0,
-    maxQueueLength: Math.max(
-      0,
-      ...Object.values(floorStats).map((f) => f.maxQueueLength),
-    ),
+    avgSatisfaction,
+    avgLiftWaitSec,
+    maxQueueLength,
     fullRejectionsToday: lifts.reduce((s, l) => s + l.fullRejectionsToday, 0),
     angryLeaversToday: prev?.angryLeaversToday ?? 0,
-    servedToday: prev?.servedToday ?? 0,
+    servedToday,
     dailyIncome,
     dailyExpenses,
     netCashflow: dailyIncome - dailyExpenses,
+    powerSupplyKw,
+    powerDemandKw,
+    powerSatisfaction,
+    throughputPaxPerMin,
+    avgSynergyBonus,
+    efficiencyScore,
+    efficiencyGrade,
+    disconnectedRooms,
+    bottleneckLiftId,
+    bottleneckFloor,
     floorStats,
   };
 }
+
 const moveToward = (value: number, target: number, distance: number) =>
   value +
   Math.sign(target - value) * Math.min(distance, Math.abs(target - value));
+
 function movePerson(
   p: PersonAgent,
   col: number,
@@ -249,12 +373,20 @@ function movePerson(
   p.row += ((row - p.row) / d) * distance;
   return false;
 }
+
 function queueOrder(a: PersonAgent, b: PersonAgent) {
   return (
     a.queueTimestamp - b.queueTimestamp ||
     b.waitSeconds - a.waitSeconds ||
     a.id.localeCompare(b.id)
   );
+}
+
+function autoPolicyForPhase(phase: ReturnType<typeof getRushPhase>): LiftPolicy {
+  if (phase === "morning_rush") return "up_peak";
+  if (phase === "lunch_rush" || phase === "afternoon") return "express_mall";
+  if (phase === "evening_rush") return "down_peak";
+  return "balanced";
 }
 
 export function stepSimulation(
@@ -264,6 +396,7 @@ export function stepSimulation(
   const { speed: _speed, sandboxMode: _sandbox, ...unchanged } = state;
   if (state.speed === 0 || !Number.isFinite(dtSeconds) || dtSeconds <= 0)
     return unchanged;
+
   const dt = Math.min(dtSeconds, 0.25) * state.speed;
   const rooms = state.rooms.map((r) => ({ ...r })),
     lifts = state.lifts.map((l) => ({
@@ -275,6 +408,11 @@ export function stepSimulation(
       route: p.route.map((r) => ({ ...r })),
     })),
     cars = state.cars.map((c) => ({ ...c }));
+  let contracts: ManagementContract[] = (state.contracts ?? []).map((c) => ({
+    ...c,
+  }));
+  let telemetryHistory: TelemetrySample[] = state.telemetryHistory ?? [];
+
   let funds = state.funds,
     day = state.day,
     stars = state.stars,
@@ -283,25 +421,46 @@ export function stepSimulation(
     notifications = state.notifications;
   let servedToday = state.metrics.servedToday,
     angryLeaversToday = state.metrics.angryLeaversToday;
+
+  // Power satisfaction ratio affects lift speed & rent efficiency
+  const powerSupplyKw =
+    BASE_GRID_POWER_KW +
+    rooms.reduce((sum, r) => sum + (ROOM_DEFS[r.type].powerSupplyKw ?? 0), 0);
+  const powerDemandKw =
+    rooms.reduce((sum, r) => sum + ROOM_DEFS[r.type].powerDrawKw, 0) +
+    lifts.reduce((sum, l) => sum + LIFT_DEFS[l.type].powerDrawKw, 0);
+  const powerRatio =
+    powerDemandKw <= 0 ? 1 : Math.min(1, powerSupplyKw / powerDemandKw);
+  const liftPowerSpeedFactor = 0.55 + 0.45 * powerRatio;
+
   if (timeMinutes >= 1440) {
     timeMinutes -= 1440;
     day++;
+    const rentPowerMult = 0.6 + 0.4 * powerRatio;
     funds +=
-      rooms.reduce(
-        (sum, r) =>
-          sum +
-          (r.connected && (r.type === "commercial" || r.type === "residential")
+      rooms.reduce((sum, r) => {
+        const rent =
+          r.connected && (r.type === "commercial" || r.type === "residential")
             ? Math.round(
-                (ROOM_DEFS[r.type].baseRentOrFee * r.satisfaction) / 100,
+                ((ROOM_DEFS[r.type].baseRentOrFee * r.satisfaction) / 100) *
+                  (1 + (r.synergyBonus ?? 0) / 100) *
+                  rentPowerMult,
               )
-            : 0) -
-          ROOM_DEFS[r.type].dailyUpkeep,
-        0,
-      ) - lifts.reduce((sum, l) => sum + LIFT_DEFS[l.type].dailyUpkeep, 0);
+            : 0;
+        return sum + rent - ROOM_DEFS[r.type].dailyUpkeep;
+      }, 0) - lifts.reduce((sum, l) => sum + LIFT_DEFS[l.type].dailyUpkeep, 0);
+
     for (const r of rooms) r.dailyRevenue = 0;
     for (const l of lifts) {
       l.tripsToday = 0;
       l.fullRejectionsToday = 0;
+      // Decay historical wait metrics each new day so optimizing bottlenecks pays off immediately!
+      if (l.totalWaitSamples > 6) {
+        const factor = 6 / l.totalWaitSamples;
+        l.totalWaitSamples = 6;
+        l.totalWaitTimeSec *= factor;
+        l.avgWaitSec = l.totalWaitTimeSec / l.totalWaitSamples;
+      }
     }
     servedToday = 0;
     angryLeaversToday = 0;
@@ -315,10 +474,40 @@ export function stepSimulation(
     ].slice(0, 12);
     lastSoundEvent = createSoundEvent("cash");
   }
+
   const phase = getRushPhase(timeMinutes),
     remove = new Set<string>();
   const roomMap = new Map(rooms.map((r) => [r.id, r])),
     personMap = new Map(people.map((p) => [p.id, p]));
+
+  // Live queue pressure per (shaftId:floor) so newly routed commuters balance across banks
+  const queuePressure = new Map<string, number>();
+  // Live tile crowd density for corridor throughput drag
+  const tileCrowd = new Map<string, number>();
+  const lobbyCells = new Set<string>();
+  for (const r of rooms) {
+    if (r.type === "lobby") {
+      lobbyCells.add(cellKey(r.floor, r.col, r.row));
+    }
+  }
+  for (const p of people) {
+    if (p.state === "waiting_lift" && p.waitingShaftId) {
+      const k = `${p.waitingShaftId}:${Math.round(p.floor)}`;
+      queuePressure.set(k, (queuePressure.get(k) ?? 0) + 1);
+    }
+    if (p.state === "walking" || p.state === "waiting_lift") {
+      const ck = cellKey(Math.round(p.floor), Math.round(p.col), Math.round(p.row));
+      tileCrowd.set(ck, (tileCrowd.get(ck) ?? 0) + 1);
+    }
+  }
+
+  // Programmable Auto-Schedule for lifts
+  for (const shaft of lifts) {
+    if (shaft.autoSchedule) {
+      shaft.policy = autoPolicyForPhase(phase);
+    }
+  }
+
   function assignTrip(p: PersonAgent, target: RoomInstance | null): boolean {
     let destination: { floor: number; col: number; row: number };
     if (target)
@@ -352,6 +541,7 @@ export function stepSimulation(
       destination.row,
       rooms,
       lifts,
+      queuePressure,
     );
     if (!route) return false;
     p.targetFloor = destination.floor;
@@ -365,7 +555,8 @@ export function stepSimulation(
     p.waitSeconds = 0;
     return true;
   }
-  // Advance walkers along each orthogonal tile segment (never collapse turns).
+
+  // Advance walkers along each orthogonal tile segment
   for (const p of people) {
     p.rejectedByFullTimer = Math.max(0, p.rejectedByFullTimer - dt);
     if (p.state === "inside_room") {
@@ -385,7 +576,11 @@ export function stepSimulation(
     if (p.state === "riding_lift") continue;
     if (p.state === "waiting_lift") {
       p.waitSeconds += dt;
-      p.stress = Math.min(100, p.stress + dt * 0.7);
+      // Lobby tiles reduce stress buildup slightly compared to cramped corridors
+      const inLobby = lobbyCells.has(
+        cellKey(Math.round(p.floor), Math.round(p.col), Math.round(p.row)),
+      );
+      p.stress = Math.min(100, p.stress + dt * (inLobby ? 0.55 : 0.75));
       if (p.waitSeconds > 100 && assignTrip(p, null)) {
         angryLeaversToday++;
         lastSoundEvent = createSoundEvent("angry");
@@ -408,7 +603,9 @@ export function stepSimulation(
         p.stress = Math.max(0, p.stress - 15);
         servedToday++;
         if (room.type === "mall" || room.type === "foodcourt") {
-          const fee = ROOM_DEFS[room.type].baseRentOrFee;
+          const fee = Math.round(
+            ROOM_DEFS[room.type].baseRentOrFee * (0.65 + 0.35 * powerRatio),
+          );
           room.dailyRevenue += fee;
           funds += fee;
         }
@@ -424,7 +621,11 @@ export function stepSimulation(
     }
     if (step.kind === "walk") {
       p.state = "walking";
-      if (movePerson(p, step.col, step.row, dt * 2.4)) {
+      const ck = cellKey(Math.round(p.floor), Math.round(p.col), Math.round(p.row));
+      const crowd = tileCrowd.get(ck) ?? 1;
+      const cap = lobbyCells.has(ck) ? 10 : 5;
+      const walkSpeed = crowd > cap ? 1.45 : 2.4;
+      if (movePerson(p, step.col, step.row, dt * walkSpeed)) {
         p.floor = step.toFloor;
         p.route.shift();
       }
@@ -452,29 +653,92 @@ export function stepSimulation(
       }
     }
   }
-  // A well owns exactly one car. Full cars finish their deliveries before revisiting overflow.
+
+  // Lift bank lookup so adjacent same-type wells coordinate hall calls
+  const bankShaftIds = new Map<string, Set<string>>();
+  for (const s of lifts) {
+    const bank = s.bankId ?? s.id;
+    if (!bankShaftIds.has(bank)) bankShaftIds.set(bank, new Set());
+    bankShaftIds.get(bank)!.add(s.id);
+  }
+
+  // Strictly ONE car per 1x1 lift well; coordinated Lift Banks + true SCAN intermediate pickups
   for (const shaft of lifts) {
     const car = shaft.car;
+    const bankMembers = bankShaftIds.get(shaft.bankId ?? shaft.id) ?? new Set([shaft.id]);
+
     car.passengerIds = car.passengerIds.filter(
       (id) => personMap.has(id) && !remove.has(id),
     );
-    const waiters = () =>
+    const ownWaiters = () =>
       people.filter(
         (p) =>
           !remove.has(p.id) &&
           p.state === "waiting_lift" &&
           p.waitingShaftId === shaft.id,
       );
+    const bankWaitersOnFloor = (floor: number) =>
+      people.filter(
+        (p) =>
+          !remove.has(p.id) &&
+          p.state === "waiting_lift" &&
+          Math.round(p.floor) === floor &&
+          p.waitingShaftId !== null &&
+          bankMembers.has(p.waitingShaftId),
+      );
     const deliveries = () =>
       car.passengerIds
         .map((id) => personMap.get(id)?.route[0]?.toFloor)
         .filter((f): f is number => f !== undefined);
+
     function nextStop(): number | null {
       const destinations = deliveries();
-      const requests = waiters()
+      const ownReqs = ownWaiters()
         .filter((p) => doesLiftServeFloor(shaft, Math.round(p.floor)))
         .map((p) => Math.round(p.floor));
-      const choices = destinations.length ? destinations : requests;
+
+      // Also assist bank neighbors with waiting queues when our car is empty & idle
+      const bankReqs =
+        destinations.length === 0 && ownReqs.length === 0
+          ? people
+              .filter(
+                (p) =>
+                  !remove.has(p.id) &&
+                  p.state === "waiting_lift" &&
+                  p.waitingShaftId !== null &&
+                  bankMembers.has(p.waitingShaftId) &&
+                  doesLiftServeFloor(shaft, Math.round(p.floor)) &&
+                  p.route[0]?.toFloor !== undefined &&
+                  doesLiftServeFloor(shaft, p.route[0].toFloor),
+              )
+              .map((p) => Math.round(p.floor))
+          : [];
+
+      const requests = ownReqs.length ? ownReqs : bankReqs;
+
+      // Full cars ONLY visit onboard passenger destinations; non-full cars do TRUE SCAN pickups!
+      let choices: number[];
+      if (car.passengerIds.length >= car.capacity) {
+        choices = destinations;
+      } else if (destinations.length) {
+        const travelDir =
+          car.direction || Math.sign(destinations[0] - car.currentFloor);
+        const sameDirRequests = ownWaiters()
+          .filter((p) => {
+            const pf = Math.round(p.floor);
+            const to = p.route[0]?.toFloor;
+            if (to === undefined || !doesLiftServeFloor(shaft, pf)) return false;
+            return (
+              Math.sign(pf - car.currentFloor) === travelDir &&
+              Math.sign(to - pf) === travelDir
+            );
+          })
+          .map((p) => Math.round(p.floor));
+        choices = [...destinations, ...sameDirRequests];
+      } else {
+        choices = requests;
+      }
+
       if (!choices.length) {
         if (shaft.policy === "balanced") return null;
         const desired = shaft.policy === "down_peak" ? shaft.maxFloor : 0;
@@ -508,6 +772,7 @@ export function stepSimulation(
         );
       })[0];
     }
+
     function openDoors() {
       const floor = Math.round(car.currentFloor),
         door = getLiftDoorCell(shaft, floor);
@@ -530,26 +795,39 @@ export function stepSimulation(
           car.passengerIds = car.passengerIds.filter((x) => x !== id);
         }
       }
-      // Boarding order is queue join time, independent of array/render order.
-      const queue = waiters()
+
+      // Own queue first (strict FIFO), then assist overflow waiters from same Lift Bank
+      const ownQ = ownWaiters()
         .filter((p) => Math.round(p.floor) === floor)
         .sort(queueOrder);
+      const bankExtraQ = bankWaitersOnFloor(floor)
+        .filter((p) => p.waitingShaftId !== shaft.id)
+        .sort(queueOrder);
+      const combinedQueue = [...ownQ, ...bankExtraQ];
+
       let direction = deliveries().length
         ? Math.sign(deliveries()[0] - floor)
-        : queue.length
-          ? Math.sign(queue[0].route[0]?.toFloor - floor)
+        : combinedQueue.length
+          ? Math.sign(combinedQueue[0].route[0]?.toFloor - floor)
           : 0;
-      for (const p of queue) {
+
+      let hadFullRejection = false;
+      for (const p of combinedQueue) {
         const to = p.route[0]?.toFloor;
         if (to === undefined || !doesLiftServeFloor(shaft, to)) continue;
         if (car.passengerIds.length >= car.capacity) {
-          p.rejectedByFullTimer = 2.5;
-          p.stress = Math.min(100, p.stress + 6);
-          shaft.fullRejectionsToday++;
+          if (p.waitingShaftId === shaft.id) {
+            p.rejectedByFullTimer = 2.5;
+            p.stress = Math.min(100, p.stress + 6);
+            shaft.fullRejectionsToday++;
+            hadFullRejection = true;
+          }
           continue;
         }
         if (direction && Math.sign(to - floor) !== direction) continue;
         direction = Math.sign(to - floor);
+        // Update route step shaftId if borrowed from a sibling bank well
+        if (p.route[0]) p.route[0].shaftId = shaft.id;
         car.passengerIds.push(p.id);
         p.state = "riding_lift";
         p.ridingCarId = car.id;
@@ -561,13 +839,21 @@ export function stepSimulation(
         p.waitSeconds = 0;
       }
       car.direction = direction as -1 | 0 | 1;
-      lastSoundEvent = createSoundEvent("lift_ding");
+      if (hadFullRejection) {
+        lastSoundEvent = createSoundEvent("lift_full");
+      } else if (
+        lastSoundEvent?.type !== "star_up" &&
+        lastSoundEvent?.type !== "contract"
+      ) {
+        lastSoundEvent = createSoundEvent("lift_ding");
+      }
     }
+
     if (car.state === "moving" && car.targetFloor !== null) {
       car.currentFloor = moveToward(
         car.currentFloor,
         car.targetFloor,
-        dt * shaft.speedFloorsPerSec,
+        dt * shaft.speedFloorsPerSec * liftPowerSpeedFactor,
       );
       if (car.currentFloor === car.targetFloor) openDoors();
     } else if (car.state === "doors_open") {
@@ -585,15 +871,26 @@ export function stepSimulation(
         }
       } else car.direction = 0;
     }
+
     car.isFull = car.passengerIds.length >= car.capacity;
+    // Rolling utilization % (blend of instantaneous load/activity)
+    const activeLoad =
+      car.state === "idle"
+        ? 0
+        : Math.max(25, Math.round((car.passengerIds.length / Math.max(1, car.capacity)) * 100));
+    shaft.utilizationPct = Math.round(
+      (shaft.utilizationPct ?? 0) * 0.94 + activeLoad * 0.06,
+    );
+
     for (const id of car.passengerIds) {
       const p = personMap.get(id)!;
       p.floor = car.currentFloor;
       p.col = shaft.col;
       p.row = shaft.row;
     }
-    for (const floor of new Set(waiters().map((p) => Math.round(p.floor)))) {
-      const queue = waiters()
+
+    for (const floor of new Set(ownWaiters().map((p) => Math.round(p.floor)))) {
+      const queue = ownWaiters()
           .filter((p) => Math.round(p.floor) === floor)
           .sort(queueOrder),
         positions = getQueuePositions(shaft, floor, rooms, queue.length);
@@ -601,7 +898,6 @@ export function stepSimulation(
         p.queueIndex = i;
         const pos = positions[i];
         if (!pos) return;
-        // Follow corridor corners while shuffling forward, just like ordinary walking.
         if (Math.hypot(pos.col - p.col, pos.row - p.row) < 0.01) return;
         const route = computeRoute(
           floor,
@@ -619,7 +915,8 @@ export function stepSimulation(
       });
     }
   }
-  // Road/ramp movement uses actual room row coordinates for the parking bay.
+
+  // Road/ramp car movement
   const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
   for (const car of cars) {
     const room = car.parkedRoomId ? roomMap.get(car.parkedRoomId) : undefined;
@@ -634,6 +931,7 @@ export function stepSimulation(
       car.x = lerp(STREET_START_X, RAMP_X, car.progress);
       car.z = STREET_IN_Z;
       car.y = 0;
+      car.rotationY = Math.PI;
       if (car.progress === 1) {
         car.state = "parking";
         car.progress = 0;
@@ -645,11 +943,13 @@ export function stepSimulation(
         car.x = RAMP_X;
         car.y = 0;
         car.z = lerp(STREET_IN_Z, STREET_IN_Z - 1.6, t / 0.12);
+        car.rotationY = Math.PI / 2;
       } else if (t < 0.6) {
         const ramp = (t - 0.12) / 0.48;
         car.x = RAMP_X;
         car.y = lerp(0, slot.y, ramp);
         car.z = lerp(STREET_IN_Z - 1.6, 1.6, ramp);
+        car.rotationY = Math.PI / 2;
       } else if (t < 0.75) {
         car.x = RAMP_X;
         car.y = slot.y;
@@ -658,13 +958,20 @@ export function stepSimulation(
         car.x = lerp(RAMP_X, slot.x, (t - 0.75) / 0.25);
         car.y = slot.y;
         car.z = slot.z;
+        car.rotationY = 0;
       }
       if (t === 1) {
         car.state = "parked";
         car.progress = 0;
-        const dest = rooms.find(
-          (r) => r.connected && (r.type === "commercial" || r.type === "mall"),
+        // Balance driver destinations across all connected offices/malls/foodcourts!
+        const destCandidates = rooms.filter(
+          (r) =>
+            r.connected &&
+            (r.type === "commercial" || r.type === "mall" || r.type === "foodcourt"),
         );
+        const dest = destCandidates.length
+          ? destCandidates[Math.floor(Math.random() * destCandidates.length)]
+          : undefined;
         const p = dest
           ? makePerson(
               dest.type === "commercial" ? "worker" : "shopper",
@@ -677,6 +984,7 @@ export function stepSimulation(
               rooms,
               lifts,
               car.id,
+              queuePressure,
             )
           : null;
         if (p) {
@@ -701,15 +1009,18 @@ export function stepSimulation(
         car.x = lerp(slot.x, RAMP_X, t / 0.2);
         car.y = slot.y;
         car.z = slot.z;
+        car.rotationY = Math.PI;
       } else if (t < 0.3) {
         car.x = RAMP_X;
         car.y = slot.y;
         car.z = lerp(slot.z, 1.6, (t - 0.2) / 0.1);
+        car.rotationY = -Math.PI / 2;
       } else if (t < 0.7) {
         const ramp = (t - 0.3) / 0.4;
         car.x = RAMP_X;
         car.y = lerp(slot.y, 0, ramp);
         car.z = lerp(1.6, STREET_IN_Z - 1.6, ramp);
+        car.rotationY = -Math.PI / 2;
       } else if (t < 0.8) {
         car.x = RAMP_X;
         car.y = 0;
@@ -718,29 +1029,39 @@ export function stepSimulation(
         car.x = lerp(RAMP_X, STREET_END_X, (t - 0.8) / 0.2);
         car.y = 0;
         car.z = STREET_OUT_Z;
+        car.rotationY = 0;
       }
     }
   }
-  // Arrival intensity follows the day cycle; empty or disconnected rooms receive no visitors.
+
+  // Arrival intensity follows the day cycle
   const spawnRate =
     phase === "morning_rush"
-      ? 2.6
+      ? 2.8
       : phase === "lunch_rush"
-        ? 1.9
+        ? 2.0
         : phase === "evening_rush"
-          ? 1.6
+          ? 1.7
           : phase === "late_night"
             ? 0
-            : 0.7;
+            : 0.85;
   if (people.length < 140 && Math.random() < spawnRate * dt) {
     const preferred =
       phase === "morning_rush"
-        ? "commercial"
+        ? Math.random() < 0.8
+          ? "commercial"
+          : "mall"
         : phase === "evening_rush" || phase === "nightlife"
-          ? "residential"
+          ? Math.random() < 0.75
+            ? "residential"
+            : "foodcourt"
           : phase === "lunch_rush"
-            ? "foodcourt"
-            : "mall";
+            ? Math.random() < 0.7
+              ? "foodcourt"
+              : "mall"
+            : Math.random() < 0.65
+              ? "mall"
+              : "commercial";
     const candidates = rooms.filter(
         (r) =>
           r.connected &&
@@ -753,17 +1074,19 @@ export function stepSimulation(
       );
     if (candidates.length && lobby) {
       const dest = candidates[Math.floor(Math.random() * candidates.length)],
-        role =
+        role: PersonRole =
           dest.type === "commercial"
             ? "worker"
             : dest.type === "residential"
               ? "resident"
               : "shopper",
-        p = makePerson(role, lobby, dest, rooms, lifts);
+        p = makePerson(role, lobby, dest, rooms, lifts, null, queuePressure);
       if (p) people.push(p);
     }
   }
-  if (people.length < 135 && cars.length < 20 && Math.random() < 0.2 * dt) {
+
+  const carSpawnRate = phase === "late_night" ? 0.02 : phase === "morning_rush" ? 0.28 : 0.18;
+  if (people.length < 135 && cars.length < 20 && Math.random() < carSpawnRate * dt) {
     const parking = rooms.filter((r) => r.type === "carpark" && r.connected);
     for (const room of parking) {
       const slot = Array.from({ length: 4 }, (_, i) => i).find(
@@ -779,13 +1102,13 @@ export function stepSimulation(
         const pos = getCarParkingSlotPos(room, slot);
         cars.push({
           id: nextEntityId("car"),
-          color: "#f59e0b",
-          style: "hatch",
+          color: CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)],
+          style: CAR_STYLES[Math.floor(Math.random() * CAR_STYLES.length)],
           state: "arriving",
           x: STREET_START_X,
           y: 0,
           z: STREET_IN_Z,
-          rotationY: -Math.PI / 2,
+          rotationY: Math.PI,
           parkedRoomId: room.id,
           parkedFloor: room.floor,
           parkedCol: pos.col,
@@ -798,10 +1121,13 @@ export function stepSimulation(
       }
     }
   }
+
   const remaining = people.filter((p) => !remove.has(p.id)),
     remainingCars = cars.filter(
       (c) => !(c.state === "leaving" && c.progress >= 1),
     );
+
+  // Room occupancy & satisfaction incorporating spatial synergy + power ratio
   for (const room of rooms) {
     room.occupants =
       room.type === "carpark"
@@ -811,18 +1137,20 @@ export function stepSimulation(
         : remaining.filter(
             (p) => p.state === "inside_room" && p.destinationRoomId === room.id,
           ).length;
-    const stress = remaining
-      .filter((p) => p.destinationRoomId === room.id)
-      .reduce((s, p) => s + p.stress, 0);
+    const targeting = remaining.filter((p) => p.destinationRoomId === room.id);
+    const stress = targeting.reduce((s, p) => s + p.stress, 0);
+    const synergyOffset = (room.synergyBonus ?? 0) * 0.4;
+    const brownoutPenalty = powerRatio < 1 ? (1 - powerRatio) * 35 : 0;
     const target = room.connected
       ? Math.max(
-          35,
-          94 -
-            stress /
-              Math.max(
-                1,
-                remaining.filter((p) => p.destinationRoomId === room.id).length,
-              ),
+          25,
+          Math.min(
+            100,
+            90 +
+              synergyOffset -
+              brownoutPenalty -
+              stress / Math.max(1, targeting.length),
+          ),
         )
       : 15;
     room.satisfaction += Math.max(
@@ -830,10 +1158,82 @@ export function stepSimulation(
       Math.min(dt * 0.8, target - room.satisfaction),
     );
   }
-  const metrics = computeMetrics(rooms, lifts, remaining, remainingCars, {
-    servedToday,
-    angryLeaversToday,
+
+  const metrics = computeMetrics(
+    rooms,
+    lifts,
+    remaining,
+    remainingCars,
+    {
+      servedToday,
+      angryLeaversToday,
+    },
+    timeMinutes,
+  );
+
+  // Sample rolling 24h telemetry every 15 in-game minutes
+  const lastSample = telemetryHistory[telemetryHistory.length - 1];
+  const elapsedSinceSample = lastSample
+    ? (timeMinutes - lastSample.timeMinutes + 1440) % 1440
+    : 999;
+  if (elapsedSinceSample >= 15) {
+    const totalWaiting = remaining.filter(
+      (p) => p.state === "waiting_lift",
+    ).length;
+    telemetryHistory = [
+      ...telemetryHistory.slice(-47),
+      {
+        timeMinutes: Math.floor(timeMinutes),
+        avgWaitSec: Math.round(metrics.avgLiftWaitSec * 10) / 10,
+        throughput: metrics.throughputPaxPerMin,
+        waitingCount: totalWaiting,
+        powerPct: metrics.powerSatisfaction,
+      },
+    ];
+  }
+
+  // Evaluate Factorio-style Engineering Management Contracts
+  const tenantCount = rooms.filter(
+    (r) =>
+      r.connected &&
+      !ROOM_DEFS[r.type].walkable &&
+      r.type !== "utility" &&
+      r.type !== "carpark",
+  ).length;
+  contracts = contracts.map((c) => {
+    if (c.completed) return c;
+    let progress = c.progress;
+    let met = false;
+    if (c.id === "green_grid") {
+      progress = metrics.powerSatisfaction >= 100 ? metrics.population : 0;
+      met = metrics.powerSatisfaction >= 100 && metrics.population >= c.target;
+    } else if (c.id === "smooth_logistics") {
+      progress = metrics.efficiencyScore;
+      met = metrics.efficiencyScore >= c.target && metrics.population >= 15;
+    } else if (c.id === "throughput_master") {
+      progress = metrics.avgLiftWaitSec <= 12 ? metrics.servedToday : 0;
+      met = metrics.servedToday >= c.target && metrics.avgLiftWaitSec <= 12;
+    } else if (c.id === "synergy_architect") {
+      progress = tenantCount >= 8 ? Math.max(0, metrics.avgSynergyBonus) : 0;
+      met = tenantCount >= 8 && metrics.avgSynergyBonus >= c.target;
+    }
+    if (met) {
+      funds += c.reward;
+      notifications = [
+        createNotification(
+          "success",
+          `Contract Complete: ${c.titleEn} (+$${c.reward.toLocaleString()})`,
+          `管理合約達成：${c.titleZh}（+$${c.reward.toLocaleString()}）`,
+        ),
+        ...notifications,
+      ].slice(0, 12);
+      lastSoundEvent = createSoundEvent("contract");
+      return { ...c, progress: c.target, completed: true };
+    }
+    return { ...c, progress: Math.min(c.target, Math.round(progress)) };
   });
+
+  // Star progression check
   const next = STAR_REQUIREMENTS.find((r) => r.star === stars + 1);
   if (
     next &&
@@ -861,6 +1261,7 @@ export function stepSimulation(
     ].slice(0, 12);
     lastSoundEvent = createSoundEvent("star_up");
   }
+
   return {
     timeMinutes,
     day,
@@ -871,6 +1272,8 @@ export function stepSimulation(
     people: remaining,
     cars: remainingCars,
     metrics,
+    telemetryHistory,
+    contracts,
     notifications,
     lastSoundEvent,
   };

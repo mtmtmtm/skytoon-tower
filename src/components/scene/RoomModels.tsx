@@ -500,6 +500,42 @@ const RoomMesh = React.memo(function RoomMesh({
               </group>
             </group>
           )}
+
+          {/* POWER & HVAC PLANT (2x2) interior: Factorio-style generator chassis, glowing coils & cooling fan */}
+          {room.type === "utility" && (
+            <group>
+              {/* Main turbine / generator block */}
+              <mesh position={[-innerW * 0.16, 0.56, -innerD * 0.1]} castShadow>
+                <boxGeometry args={[innerW * 0.44, 0.92, innerD * 0.52]} />
+                <meshToonMaterial color="#059669" gradientMap={gradMap} />
+              </mesh>
+              {/* Glowing emerald power capacitor coils */}
+              {[-innerD * 0.22, innerD * 0.14].map((cz, i) => (
+                <mesh key={i} position={[innerW * 0.24, 0.52, cz]} castShadow>
+                  <cylinderGeometry args={[0.26, 0.26, 0.84, 10]} />
+                  <meshStandardMaterial
+                    color="#34d399"
+                    emissive="#10b981"
+                    emissiveIntensity={0.75 + nightGlow * 0.6}
+                  />
+                </mesh>
+              ))}
+              {/* Yellow/dark industrial safety collar */}
+              <mesh position={[-innerW * 0.16, 1.06, -innerD * 0.1]}>
+                <cylinderGeometry args={[0.42, 0.46, 0.12, 12]} />
+                <meshToonMaterial color="#facc15" gradientMap={gradMap} />
+              </mesh>
+              {/* Cooling fan blades on top */}
+              <mesh position={[-innerW * 0.16, 1.14, -innerD * 0.1]}>
+                <boxGeometry args={[0.72, 0.05, 0.12]} />
+                <meshToonMaterial color="#1e293b" gradientMap={gradMap} />
+              </mesh>
+              <mesh position={[-innerW * 0.16, 1.14, -innerD * 0.1]}>
+                <boxGeometry args={[0.12, 0.05, 0.72]} />
+                <meshToonMaterial color="#1e293b" gradientMap={gradMap} />
+              </mesh>
+            </group>
+          )}
         </group>
       )}
 

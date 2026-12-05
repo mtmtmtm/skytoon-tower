@@ -5,15 +5,23 @@ import {
   isExpressStopFloor,
   ROOM_DEFS,
 } from "./constants";
-import type { CardinalDir, LiftShaft, RoomInstance, RouteStep } from "./types";
+import type {
+  CardinalDir,
+  LiftShaft,
+  RoomInstance,
+  RouteStep,
+  SynergyTag,
+} from "./types";
 
 export interface Cell {
   floor: number;
   col: number;
   row: number;
 }
+
 export const cellKey = (floor: number, col: number, row: number) =>
   `${floor}:${col}:${row}`;
+
 export function roomContains(
   room: RoomInstance,
   floor: number,
@@ -28,23 +36,82 @@ export function roomContains(
     row < room.row + room.depth - 0.49
   );
 }
+
+export function doesLiftServeFloor(shaft: LiftShaft, floor: number): boolean {
+  if (floor < shaft.minFloor || floor > shaft.maxFloor) return false;
+  if (shaft.type === "express" && !isExpressStopFloor(shaft, floor)) {
+    return false;
+  }
+
+  const zone = shaft.zoneMode ?? "all";
+  if (zone === "all") return true;
+  if (floor <= 0) return true; // All zones always connect to Basement & Ground Lobby
+
+  const topPositive = Math.max(1, shaft.maxFloor);
+  const midFloor = Math.max(1, Math.ceil(topPositive / 2));
+
+  if (zone === "low") return floor <= midFloor;
+  if (zone === "high") return floor >= midFloor || floor === shaft.maxFloor;
+  if (zone === "odd") return floor % 2 !== 0 || floor === shaft.maxFloor;
+  if (zone === "even") return floor % 2 === 0 || floor === shaft.maxFloor;
+  return true;
+}
+
 export function getLiftServedFloors(shaft: LiftShaft): number[] {
   return Array.from(
     { length: shaft.maxFloor - shaft.minFloor + 1 },
     (_, i) => shaft.minFloor + i,
   ).filter((f) => doesLiftServeFloor(shaft, f));
 }
-export function doesLiftServeFloor(shaft: LiftShaft, floor: number): boolean {
-  return (
-    floor >= shaft.minFloor &&
-    floor <= shaft.maxFloor &&
-    (shaft.type === "standard" || isExpressStopFloor(shaft, floor))
-  );
-}
+
 export function getLiftDoorCell(shaft: LiftShaft, floor: number): Cell {
   const d = dirToDelta(shaft.doorFacing);
   return { floor, col: shaft.col + d.dCol, row: shaft.row + d.dRow };
 }
+
+/**
+ * Groups orthogonally adjacent lift wells of the same type into coordinated Lift Banks
+ * (Bank A, Bank B, ...) so side-by-side wells share hall calls like a real skyscraper core.
+ */
+export function assignLiftBanks(lifts: LiftShaft[]): LiftShaft[] {
+  const visited = new Set<string>();
+  const bankById = new Map<string, string>();
+  let bankIndex = 0;
+
+  const sorted = [...lifts].sort((a, b) => a.col - b.col || a.row - b.row);
+
+  for (const start of sorted) {
+    if (visited.has(start.id)) continue;
+    const bankLabel = `Bank ${String.fromCharCode(65 + (bankIndex % 26))}`;
+    bankIndex++;
+
+    const queue = [start];
+    visited.add(start.id);
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      bankById.set(curr.id, bankLabel);
+      for (const other of sorted) {
+        if (visited.has(other.id)) continue;
+        if (other.type !== curr.type) continue;
+        const manhattan =
+          Math.abs(other.col - curr.col) + Math.abs(other.row - curr.row);
+        if (manhattan === 1) {
+          visited.add(other.id);
+          queue.push(other);
+        }
+      }
+    }
+  }
+
+  return lifts.map((l) => ({
+    ...l,
+    bankId: bankById.get(l.id) ?? "Bank A",
+    zoneMode: l.zoneMode ?? "all",
+    autoSchedule: l.autoSchedule ?? false,
+    utilizationPct: l.utilizationPct ?? 0,
+  }));
+}
+
 export function getWalkableCells(rooms: RoomInstance[]): Map<string, Cell> {
   const cells = new Map<string, Cell>();
   for (const r of rooms)
@@ -55,6 +122,7 @@ export function getWalkableCells(rooms: RoomInstance[]): Map<string, Cell> {
     }
   return cells;
 }
+
 export function getRoomDoor(
   room: RoomInstance,
   rooms: RoomInstance[],
@@ -80,6 +148,7 @@ export function getRoomDoor(
     candidates.find((c) => cells.has(cellKey(c.floor, c.col, c.row))) ?? null
   );
 }
+
 export function chooseRoomFacing(
   room: RoomInstance,
   rooms: RoomInstance[],
@@ -91,12 +160,93 @@ export function chooseRoomFacing(
   );
 }
 
+function roomsAreAdjacent2D(a: RoomInstance, b: RoomInstance): boolean {
+  if (a.floor !== b.floor || a.id === b.id) return false;
+  const xOverlap = a.col < b.col + b.width && a.col + a.width > b.col;
+  const zOverlap = a.row < b.row + b.depth && a.row + a.depth > b.row;
+  const xTouch = a.col === b.col + b.width || b.col === a.col + a.width;
+  const zTouch = a.row === b.row + b.depth || b.row === a.row + a.depth;
+  return (xOverlap && zTouch) || (zOverlap && xTouch);
+}
+
+/**
+ * Factorio-style 2D floorplate spatial synergy evaluator:
+ * - Outer perimeter Window View (+12%) for Commercial & Residential
+ * - Connected Food Court / Mall within 2 floors (+10%) for Commercial Offices
+ * - Noise Isolation penalty (-12%) for Residential directly touching Mall / Food Court / Utility
+ */
+export function computeSpatialSynergies(rooms: RoomInstance[]): RoomInstance[] {
+  const connectedAmenities = rooms.filter(
+    (r) => r.connected && (r.type === "foodcourt" || r.type === "mall"),
+  );
+  const noisyRooms = rooms.filter(
+    (r) => r.type === "mall" || r.type === "foodcourt" || r.type === "utility",
+  );
+
+  return rooms.map((r) => {
+    if (ROOM_DEFS[r.type].walkable || r.type === "utility" || r.type === "carpark") {
+      return { ...r, synergyBonus: 0, synergyTags: [] };
+    }
+
+    let bonus = 0;
+    const tags: SynergyTag[] = [];
+
+    if (!r.connected) {
+      tags.push("no_corridor");
+      return { ...r, synergyBonus: -25, synergyTags: tags };
+    }
+
+    const touchesPerimeter =
+      r.col === 0 ||
+      r.col + r.width >= GRID_COLS ||
+      r.row === 0 ||
+      r.row + r.depth >= GRID_ROWS;
+
+    if (
+      touchesPerimeter &&
+      (r.type === "commercial" || r.type === "residential")
+    ) {
+      bonus += 12;
+      tags.push("window_view");
+    }
+
+    if (r.type === "commercial") {
+      const hasNearbyAmenity = connectedAmenities.some(
+        (a) => Math.abs(a.floor - r.floor) <= 2,
+      );
+      if (hasNearbyAmenity) {
+        bonus += 10;
+        tags.push("amenity_boost");
+      }
+    }
+
+    if (r.type === "residential") {
+      const hasAdjacentNoise = noisyRooms.some((n) => roomsAreAdjacent2D(r, n));
+      if (hasAdjacentNoise) {
+        bonus -= 12;
+        tags.push("noise_penalty");
+      }
+    }
+
+    return {
+      ...r,
+      synergyBonus: bonus,
+      synergyTags: tags,
+    };
+  });
+}
+
 interface Edge {
   to: string;
   step: RouteStep;
   cost: number;
 }
-function buildGraph(rooms: RoomInstance[], lifts: LiftShaft[]) {
+
+function buildGraph(
+  rooms: RoomInstance[],
+  lifts: LiftShaft[],
+  queuePressure?: Map<string, number>,
+) {
   const cells = getWalkableCells(rooms);
   const edges = new Map<string, Edge[]>();
   for (const [key, c] of cells) {
@@ -133,20 +283,18 @@ function buildGraph(rooms: RoomInstance[], lifts: LiftShaft[]) {
     const from = cellKey(a.floor, a.col, a.row),
       to = cellKey(b.floor, b.col, b.row);
     if (!cells.has(from) || !cells.has(to)) return;
-    edges
-      .get(from)!
-      .push({
-        to,
-        cost,
-        step: {
-          kind,
-          fromFloor: a.floor,
-          toFloor: b.floor,
-          col: b.col,
-          row: b.row,
-          ...(shaftId ? { shaftId } : {}),
-        },
-      });
+    edges.get(from)!.push({
+      to,
+      cost,
+      step: {
+        kind,
+        fromFloor: a.floor,
+        toFloor: b.floor,
+        col: b.col,
+        row: b.row,
+        ...(shaftId ? { shaftId } : {}),
+      },
+    });
   };
   for (const r of rooms)
     if (r.type === "stairs") {
@@ -157,21 +305,24 @@ function buildGraph(rooms: RoomInstance[], lifts: LiftShaft[]) {
     }
   for (const s of lifts) {
     const stops = getLiftServedFloors(s).map((f) => getLiftDoorCell(s, f));
-    for (const a of stops)
+    for (const a of stops) {
+      const qCount = queuePressure?.get(`${s.id}:${a.floor}`) ?? 0;
+      const queuePenalty = (qCount / Math.max(1, s.car.capacity)) * 5.0;
+      const waitCost = Math.max(2.0, Math.min(20, s.avgWaitSec || 3.8)) + queuePenalty;
       for (const b of stops)
         if (a.floor !== b.floor)
           add(
             a,
             b,
             "lift",
-            Math.max(2.2, Math.min(22, s.avgWaitSec || 4.2)) +
-              Math.abs(a.floor - b.floor) / s.speedFloorsPerSec +
-              1.2,
+            waitCost + Math.abs(a.floor - b.floor) / s.speedFloorsPerSec + 1.1,
             s.id,
           );
+    }
   }
   return { cells, edges };
 }
+
 export function updateRoomConnectivity(
   rooms: RoomInstance[],
   lifts: LiftShaft[],
@@ -192,7 +343,7 @@ export function updateRoomConnectivity(
         seen.add(e.to);
         pending.push(e.to);
       }
-  return oriented.map((r) => {
+  const connectedRooms = oriented.map((r) => {
     const door = ROOM_DEFS[r.type].walkable ? r : getRoomDoor(r, oriented);
     return {
       ...r,
@@ -202,6 +353,7 @@ export function updateRoomConnectivity(
         seen.has(cellKey(door.floor, door.col, door.row)),
     };
   });
+  return computeSpatialSynergies(connectedRooms);
 }
 
 /** Tile-by-tile routing preserves corners and never walks through unrelated rooms. */
@@ -214,8 +366,9 @@ export function computeRoute(
   toRow: number,
   rooms: RoomInstance[],
   lifts: LiftShaft[],
+  queuePressure?: Map<string, number>,
 ): RouteStep[] | null {
-  const { cells, edges } = buildGraph(rooms, lifts);
+  const { cells, edges } = buildGraph(rooms, lifts, queuePressure);
   function resolve(f: number, c: number, r: number): Cell | null {
     const cell = {
       floor: Math.round(f),
@@ -298,7 +451,6 @@ export function getQueuePositions(
   for (let i = 0; i < pending.length && slots.length < count; i++) {
     const c = pending[i];
     if (!cells.has(cellKey(floor, c.col, c.row))) continue;
-    // Three lanes across each tile keep queues readable even on short platforms.
     for (const offset of [0, -0.25, 0.25])
       slots.push({
         ...c,

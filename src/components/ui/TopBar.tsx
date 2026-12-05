@@ -66,6 +66,7 @@ export function TopBar() {
   const setSpeed = useGameStore((s) => s.setSpeed);
   const toggleCutaway = useGameStore((s) => s.toggleCutaway);
   const toggleDashboard = useGameStore((s) => s.toggleDashboard);
+  const jumpToBottleneck = useGameStore((s) => s.jumpToBottleneck);
   const toggleSandbox = useGameStore((s) => s.toggleSandbox);
   const saveToLocalStorage = useGameStore((s) => s.saveToLocalStorage);
   const loadFromLocalStorage = useGameStore((s) => s.loadFromLocalStorage);
@@ -320,11 +321,45 @@ export function TopBar() {
           <span>{satRounded}%</span>
         </div>
 
-        {/* Avg Lift Wait + Live Queue / Full-Rejection Hover Tooltip */}
+        {/* Power Grid Satisfaction Pill (Factorio Power Bar) */}
+        <button
+          type="button"
+          onClick={toggleDashboard}
+          title={`${t(language, "powerGrid")}: ${metrics.powerSupplyKw} / ${metrics.powerDemandKw} kW`}
+          className={`flex items-center gap-1 border rounded-xl px-2 py-1 text-xs font-extrabold tabular-nums cursor-pointer transition hover:brightness-95 ${
+            metrics.powerSatisfaction < 100
+              ? "bg-rose-100 text-rose-900 border-rose-700/40 animate-pulse"
+              : "bg-emerald-100 text-emerald-900 border-emerald-700/30"
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>⚡ {metrics.powerSatisfaction}%</span>
+        </button>
+
+        {/* Factorio Tower Efficiency Grade Badge */}
+        <button
+          type="button"
+          onClick={toggleDashboard}
+          title={`${t(language, "efficiencyGrade")}: ${metrics.efficiencyScore}% · ${metrics.throughputPaxPerMin} ${t(language, "paxPerHr")}`}
+          className={`flex items-center gap-1 border rounded-xl px-2 py-1 text-xs font-extrabold tabular-nums cursor-pointer transition hover:brightness-95 ${
+            metrics.efficiencyGrade === "S" || metrics.efficiencyGrade === "A"
+              ? "bg-indigo-100 text-indigo-950 border-indigo-700/30"
+              : metrics.efficiencyGrade === "B"
+                ? "bg-sky-100 text-sky-950 border-sky-700/30"
+                : "bg-amber-100 text-amber-950 border-amber-700/30"
+          }`}
+        >
+          <span className="px-1 rounded bg-slate-900 text-amber-300 text-[10px]">
+            {metrics.efficiencyGrade}
+          </span>
+          <span>{metrics.efficiencyScore}%</span>
+        </button>
+
+        {/* Avg Lift Wait + Live Queue / 1-Click Bottleneck Jump */}
         <div className="relative group">
           <button
             type="button"
-            onClick={toggleDashboard}
+            onClick={hasQueuePressure ? jumpToBottleneck : toggleDashboard}
             className={`flex items-center gap-1 border rounded-xl px-2 py-1 text-xs font-extrabold tabular-nums cursor-pointer transition hover:brightness-95 ${
               hasQueuePressure
                 ? "bg-rose-100 text-rose-900 border-rose-700/40"

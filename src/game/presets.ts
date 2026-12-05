@@ -1,11 +1,14 @@
-﻿import { INITIAL_FUNDS, LIFT_DEFS, ROOM_DEFS } from "./constants";
-import { updateRoomConnectivity } from "./pathfinding";
+﻿import {
+  createInitialContracts,
+  INITIAL_FUNDS,
+  LIFT_DEFS,
+  ROOM_DEFS,
+} from "./constants";
+import { assignLiftBanks, updateRoomConnectivity } from "./pathfinding";
 import {
   computeMetrics,
   createNotification,
   getCarParkingSlotPos,
-  getRoomCenterCol,
-  getRoomCenterRow,
   makePerson,
   nextEntityId,
   STREET_IN_Z,
@@ -17,10 +20,13 @@ import type {
   GameNotification,
   LiftShaft,
   LiftType,
+  ManagementContract,
   PersonAgent,
   RoomInstance,
   RoomType,
+  TelemetrySample,
 } from "./types";
+
 export interface PresetTowerState {
   funds: number;
   day: number;
@@ -32,23 +38,29 @@ export interface PresetTowerState {
   people: PersonAgent[];
   cars: CarAgent[];
   metrics: GameMetrics;
+  telemetryHistory: TelemetrySample[];
+  contracts: ManagementContract[];
   notifications: GameNotification[];
 }
+
 export function makeRoom(
   type: RoomType,
   floor: number,
   col: number,
   row: number,
+  rotation: 0 | 1 = 0,
 ): RoomInstance {
   const def = ROOM_DEFS[type];
+  const width = rotation === 1 ? def.depth : def.width;
+  const depth = rotation === 1 ? def.width : def.depth;
   return {
     id: nextEntityId("room"),
     type,
     floor,
     col,
     row,
-    width: def.width,
-    depth: def.depth,
+    width,
+    depth,
     facing: "s",
     connected: false,
     occupants: 0,
@@ -56,8 +68,11 @@ export function makeRoom(
     satisfaction: 88,
     dailyRevenue: 0,
     variant: Math.floor(Math.random() * 4),
+    synergyBonus: 0,
+    synergyTags: [],
   };
 }
+
 export function makeLiftShaft(
   type: LiftType,
   col: number,
@@ -88,6 +103,10 @@ export function makeLiftShaft(
       isFull: false,
     },
     policy: "balanced",
+    zoneMode: "all",
+    autoSchedule: false,
+    bankId: "Bank A",
+    utilizationPct: 0,
     speedFloorsPerSec: def.speedFloorsPerSec,
     tripsToday: 0,
     fullRejectionsToday: 0,
@@ -96,11 +115,22 @@ export function makeLiftShaft(
     avgWaitSec: 0,
   };
 }
+
 function createTower(demo: boolean): PresetTowerState {
   let rooms: RoomInstance[] = [];
-  const lifts = [makeLiftShaft("standard", 4, 3, -2, demo ? 7 : 3)];
-  if (demo) lifts.push(makeLiftShaft("express", 5, 3, -2, 7));
-  // A central east-west hall and front entrance spine expose both building dimensions.
+  let lifts: LiftShaft[] = [
+    makeLiftShaft("standard", 4, 3, -2, demo ? 7 : 3),
+  ];
+  if (demo) {
+    const std2 = makeLiftShaft("standard", 5, 3, -2, 7);
+    std2.autoSchedule = true;
+    const exp = makeLiftShaft("express", 6, 3, -2, 7);
+    exp.autoSchedule = true;
+    lifts.push(std2, exp);
+  }
+  lifts = assignLiftBanks(lifts);
+
+  // Central east-west corridor spine (row 4) and front entrance spine (col 4, rows 5..9)
   for (let f = -2; f <= (demo ? 7 : 3); f++) {
     for (let c = 0; c < 10; c++)
       rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, c, 4));
@@ -108,7 +138,7 @@ function createTower(demo: boolean): PresetTowerState {
       rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, 4, r));
     if (f <= (demo ? 1 : 0)) rooms.push(makeRoom("stairs", f, 8, 4));
   }
-  // Replace hall tiles with stairs, reserving one cell without overlaps.
+  // Replace overlapping hall tiles with stairs cleanly
   rooms = rooms.filter(
     (r) =>
       r.type === "stairs" ||
@@ -120,29 +150,43 @@ function createTower(demo: boolean): PresetTowerState {
           s.row === r.row,
       ),
   );
+
   if (demo) {
+    // Basement Car Parks + 2 Power & HVAC plants to keep the grid green with headroom
     for (const f of [-2, -1]) {
-      rooms.push(makeRoom("carpark", f, 1, 2), makeRoom("carpark", f, 6, 2));
+      rooms.push(makeRoom("carpark", f, 1, 2), makeRoom("carpark", f, 7, 2));
     }
+    rooms.push(makeRoom("utility", -2, 1, 5), makeRoom("utility", -1, 1, 5));
+
+    // Ground & 1F Mall + Food Court
     rooms.push(
+      makeRoom("mall", 1, 0, 2),
       makeRoom("mall", 0, 1, 2),
-      makeRoom("mall", 1, 1, 2),
-      makeRoom("foodcourt", 1, 6, 2),
+      makeRoom("foodcourt", 1, 7, 2),
     );
-    for (const f of [2, 3, 4])
+    // 2F..4F Commercial Offices on outer perimeter for Window View + Amenity Synergy!
+    for (const f of [2, 3, 4]) {
       rooms.push(
         makeRoom("commercial", f, 0, 2),
-        makeRoom("commercial", f, 6, 2),
+        makeRoom("commercial", f, 7, 2),
       );
-    for (const f of [5, 6, 7])
+    }
+    // 5F..7F Residential Condos on outer perimeter (isolated from Mall/Utility noise!)
+    for (const f of [5, 6, 7]) {
       rooms.push(
         makeRoom("residential", f, 0, 2),
-        makeRoom("residential", f, 6, 2),
+        makeRoom("residential", f, 7, 2),
       );
+    }
+  } else {
+    // Fresh starter gets 1 Power & HVAC plant in B2 + 1 Car Park in B1 so logistics work immediately
+    rooms.push(makeRoom("utility", -2, 1, 2), makeRoom("carpark", -1, 1, 2));
   }
+
   rooms = updateRoomConnectivity(rooms, lifts);
   const people: PersonAgent[] = [],
     cars: CarAgent[] = [];
+
   if (demo) {
     const lobby = rooms.find(
       (r) => r.floor === 0 && r.type === "lobby" && r.col === 4,
@@ -154,7 +198,7 @@ function createTower(demo: boolean): PresetTowerState {
           r.type === "mall" ||
           r.type === "residential"),
     );
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 24; i++) {
       const dest = destinations[i % destinations.length],
         p = makePerson(
           dest.type === "commercial"
@@ -170,14 +214,16 @@ function createTower(demo: boolean): PresetTowerState {
       if (p) people.push(p);
     }
     const parking = rooms.find((r) => r.type === "carpark")!;
-    for (let i = 0; i < 2; i++) {
+    const carPalette = ["#f59e0b", "#3b82f6", "#ef4444"];
+    const carStyles: CarAgent["style"][] = ["sedan", "hatch", "taxi"];
+    for (let i = 0; i < 3; i++) {
       const pos = getCarParkingSlotPos(parking, i);
       cars.push({
         id: nextEntityId("car"),
-        color: i ? "#3b82f6" : "#f59e0b",
-        style: "hatch",
+        color: carPalette[i % carPalette.length],
+        style: carStyles[i % carStyles.length],
         state: i ? "parking" : "arriving",
-        x: STREET_START_X - i * 5,
+        x: STREET_START_X - i * 4.5,
         y: 0,
         z: STREET_IN_Z,
         rotationY: -Math.PI / 2,
@@ -191,6 +237,8 @@ function createTower(demo: boolean): PresetTowerState {
       });
     }
   }
+
+  const metrics = computeMetrics(rooms, lifts, people, cars);
   return {
     funds: demo ? 85000 : INITIAL_FUNDS,
     day: 1,
@@ -201,23 +249,35 @@ function createTower(demo: boolean): PresetTowerState {
     lifts,
     people,
     cars,
-    metrics: computeMetrics(rooms, lifts, people, cars),
+    metrics,
+    telemetryHistory: [
+      {
+        timeMinutes: 8 * 60,
+        avgWaitSec: metrics.avgLiftWaitSec,
+        throughput: metrics.throughputPaxPerMin,
+        waitingCount: 0,
+        powerPct: metrics.powerSatisfaction,
+      },
+    ],
+    contracts: createInitialContracts(),
     notifications: [
       createNotification(
         "info",
         demo
-          ? "Welcome to Sunshine Plaza. Build corridors to connect your rooms."
-          : "Your new tower is ready. Build rooms beside the corridors.",
+          ? "Welcome to Sunshine Plaza! Tune 10-pax Lift Banks, Power & 2D Floor Synergies for S-Grade efficiency."
+          : "Your new 10×10 tower is ready. Connect corridors, power, and 10-pax lift banks!",
         demo
-          ? "歡迎來到陽光廣場。建造走廊連接房間。"
-          : "新大樓已準備好。在走廊旁建造房間吧。",
+          ? "歡迎來到陽光廣場！調校 10 人電梯群組、電力網與平面協同加成，衝刺 S 級效率。"
+          : "全新 10×10 大樓已就緒，鋪設走廊、機電供電與 10 人電梯井吧！",
       ),
     ],
   };
 }
+
 export function createDemoTowerState(): PresetTowerState {
   return createTower(true);
 }
+
 export function createFreshTowerState(): PresetTowerState {
   return createTower(false);
 }

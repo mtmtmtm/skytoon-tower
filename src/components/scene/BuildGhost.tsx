@@ -16,6 +16,7 @@ import {
   colToWorldX,
   floorToWorldY,
   getMaxUnlockedFloor,
+  getRotatedDimensions,
   rowToWorldZ,
   worldToGrid,
 } from "@/game/constants";
@@ -40,6 +41,7 @@ function GhostOutline({ width, height, depth, color }: { width: number; height: 
 export function BuildGhost() {
   const activeTool = useGameStore((s) => s.activeTool);
   const activeFloor = useGameStore((s) => s.activeFloor);
+  const buildRotation = useGameStore((s) => s.buildRotation);
   const hoveredCell = useGameStore((s) => s.hoveredCell);
   const stars = useGameStore((s) => s.stars);
   const sandboxMode = useGameStore((s) => s.sandboxMode);
@@ -195,12 +197,13 @@ export function BuildGhost() {
 
     if (isRoomTool(activeTool)) {
       const def = ROOM_DEFS[activeTool];
-      const w = def.width * TILE_SIZE;
-      const d = def.depth * TILE_SIZE;
+      const { width, depth } = getRotatedDimensions(def, buildRotation);
+      const w = width * TILE_SIZE;
+      const d = depth * TILE_SIZE;
       const isFlatTile = activeTool === "corridor" || activeTool === "lobby";
       const h = isFlatTile ? 0.34 : FLOOR_HEIGHT * 0.72;
-      const centerCol = col + (def.width - 1) / 2;
-      const centerRow = row + (def.depth - 1) / 2;
+      const centerCol = col + (width - 1) / 2;
+      const centerRow = row + (depth - 1) / 2;
       return {
         x: colToWorldX(centerCol),
         y: floorToWorldY(floor) + h / 2 + 0.04,
@@ -214,7 +217,7 @@ export function BuildGhost() {
     }
 
     return null;
-  }, [activeTool, activeFloor, hoveredCell, canPlaceAt, maxUnlockedFloor, rooms, lifts, funds, sandboxMode]);
+  }, [activeTool, activeFloor, buildRotation, hoveredCell, canPlaceAt, maxUnlockedFloor, rooms, lifts, funds, sandboxMode]);
 
   if (activeTool === "select") return null;
 

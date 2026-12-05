@@ -140,27 +140,35 @@ describe("2D corridor routes", () => {
     ).toBe(6);
   });
 
-  it("allows stairs beside corridors only when the floor above has an adjacent walkable landing", () => {
-    const rooms = [
+  it("routes stairs from the lower side to the OPPOSITE side on the floor above (never the same side)", () => {
+    // Stair at (0, 2, 2) faces South -> enters from (0, 2, 3) South -> MUST arrive at opposite North (1, 2, 1)!
+    const oppositeRooms = [
+      room("lobby", 0, 2, 3),
+      room("stairs", 0, 2, 2),
+      room("corridor", 1, 2, 1),
+    ];
+    const route = computeRoute(0, 2, 3, 1, 2, 1, oppositeRooms, []);
+    expect(route?.[0].kind).toBe("stairs");
+    expect(route?.[0].col).toBe(2);
+    expect(route?.[0].row).toBe(1);
+    expect(
+      updateRoomConnectivity(oppositeRooms, []).find((r) => r.type === "stairs")
+        ?.connected,
+    ).toBe(true);
+
+    // Same-side landing (1, 2, 3) South does NOT connect (must be opposite side North!)
+    const sameSideRooms = [
       room("lobby", 0, 2, 3),
       room("stairs", 0, 2, 2),
       room("corridor", 1, 2, 3),
     ];
-    expect(computeRoute(0, 2, 3, 1, 2, 3, rooms, [])?.[0].kind).toBe("stairs");
+    expect(computeRoute(0, 2, 3, 1, 2, 3, sameSideRooms, [])).toBeNull();
     expect(
-      updateRoomConnectivity(rooms, []).find((r) => r.type === "stairs")
+      updateRoomConnectivity(sameSideRooms, []).find((r) => r.type === "stairs")
         ?.connected,
-    ).toBe(true);
-
-    // Without an adjacent walkable tile on floor 1, the stair is disconnected & unroutable
-    expect(computeRoute(0, 2, 3, 1, 2, 3, rooms.slice(0, 2), [])).toBeNull();
-    expect(
-      updateRoomConnectivity(rooms.slice(0, 2), []).find(
-        (r) => r.type === "stairs",
-      )?.connected,
     ).toBe(false);
 
-    // A corridor directly ON (1, 2, 2) instead of adjacent does NOT count as an adjacent upper landing
+    // A corridor directly ON (1, 2, 2) does NOT count as an opposite upper landing
     const coveredRooms = [
       room("lobby", 0, 2, 3),
       room("stairs", 0, 2, 2),

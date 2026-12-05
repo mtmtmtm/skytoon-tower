@@ -274,17 +274,32 @@ export function BuildGhost() {
 
           <GhostOutline width={ghostBox.w} height={ghostBox.h} depth={ghostBox.d} color={ghostBox.color} />
 
-          {/* Upper-floor stairwell opening indicator when placing Stairs/Escalator */}
-          {"isStairs" in ghostBox && ghostBox.isStairs && (
-            <group position={[0, ghostBox.h / 2 + 0.12, 0]}>
-              <GhostOutline
-                width={TILE_SIZE - 0.12}
-                height={0.22}
-                depth={TILE_SIZE - 0.12}
-                color={ghostBox.isValid ? "#818cf8" : "#fb7185"}
-              />
-            </group>
-          )}
+          {/* Upper-floor stairwell opening indicator + opposite-side arrival arrow when placing Stairs/Escalator */}
+          {"isStairs" in ghostBox && ghostBox.isStairs && (() => {
+            const dir = rotationToDir(buildRotation);
+            const upperExitRotY = dirToRotationY(dir) + Math.PI;
+            return (
+              <group position={[0, ghostBox.h / 2 + 0.12, 0]}>
+                <GhostOutline
+                  width={TILE_SIZE - 0.12}
+                  height={0.22}
+                  depth={TILE_SIZE - 0.12}
+                  color={ghostBox.isValid ? "#818cf8" : "#fb7185"}
+                />
+                {/* Opposite-side upper exit pointer showing where commuters step off on floor + 1 */}
+                <group rotation={[0, upperExitRotY, 0]}>
+                  <mesh position={[0, 0.02, TILE_SIZE / 2 + 0.32]} rotation={[Math.PI / 2, 0, 0]}>
+                    <coneGeometry args={[0.24, 0.36, 4]} />
+                    <meshStandardMaterial
+                      color={ghostBox.isValid ? "#818cf8" : "#fda4af"}
+                      emissive={ghostBox.isValid ? "#6366f1" : "#f43f5e"}
+                      emissiveIntensity={1.45}
+                    />
+                  </mesh>
+                </group>
+              </group>
+            );
+          })()}
 
           {/* Glowing emerald/cyan doorway orientation chevron arrow pointing in exact buildRotation direction */}
           {ghostBox.showOrientationArrow && (() => {

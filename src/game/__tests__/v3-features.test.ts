@@ -391,18 +391,24 @@ describe("SkyToon Tower v3.0 features", () => {
     expect(arrived.velocity).toBe(0);
   });
 
-  it("7. keeps stairwell opening tile empty on the floor above and requires walkable connection", () => {
+  it("7. keeps stairwell opening tile empty on the floor above and connects opposite-side walkable landings", () => {
     useGameStore.getState().startFreshTower();
     useGameStore.setState({ funds: 100000 });
 
-    // Starter tower has 0F stair at (9, 3) -> 1F (9, 3) MUST remain empty!
-    expect(useGameStore.getState().canPlaceAt("corridor", 1, 9, 3).ok).toBe(
+    // Starter tower has 0F stair at (5, 5) facing West (enters from 0F (4, 5), arrives opposite East at 1F (6, 5))
+    // -> 1F (5, 5) MUST remain empty!
+    const starterStair = useGameStore
+      .getState()
+      .rooms.find((r) => r.type === "stairs");
+    expect(starterStair).toBeDefined();
+    expect(starterStair!.connected).toBe(true);
+    expect(useGameStore.getState().canPlaceAt("corridor", 1, 5, 5).ok).toBe(
       false,
     );
-    expect(useGameStore.getState().canPlaceAt("stairs", 1, 9, 3).ok).toBe(
+    expect(useGameStore.getState().canPlaceAt("stairs", 1, 5, 5).ok).toBe(
       false,
     );
-    expect(useGameStore.getState().canPlaceAt("mall", 1, 8, 2).ok).toBe(false); // overlaps (9, 3)
+    expect(useGameStore.getState().canPlaceAt("mall", 1, 5, 5).ok).toBe(false);
 
     // Cannot place a stair on 0F directly under an existing 1F room (1F commercial is at 0..2, 2..3)
     expect(useGameStore.getState().canPlaceAt("stairs", 0, 0, 3).ok).toBe(
@@ -417,7 +423,7 @@ describe("SkyToon Tower v3.0 features", () => {
       false,
     );
 
-    // Every Demo Tower stair has an unobstructed upper opening and is connected on both floors
+    // Every Demo Tower stair has an unobstructed upper opening and is connected on opposite sides
     useGameStore.getState().loadDemoTower();
     const demoState = useGameStore.getState();
     const demoStairs = demoState.rooms.filter((r) => r.type === "stairs");

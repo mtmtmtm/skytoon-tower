@@ -14,20 +14,41 @@ interface AmbientNodes {
   noiseGain?: GainNode;
 }
 
+interface LiftMotorNodes {
+  ctx: AudioContext;
+  masterGain: GainNode;
+  motorFilter: BiquadFilterNode;
+  motorOsc: OscillatorNode;
+  gearOsc: OscillatorNode;
+  gearGain: GainNode;
+  pulleyLfo: OscillatorNode;
+  pulleyLfoGain: GainNode;
+  cableSource?: AudioBufferSourceNode;
+  cableFilter?: BiquadFilterNode;
+  cableGain?: GainNode;
+}
+
 let audioCtx: AudioContext | null = null;
 let audioCtxCtorUsed: AudioContextCtor | null = null;
 let lastLiftDingMs = -Infinity;
 let lastLiftFullMs = -Infinity;
 let lastAngryMs = -Infinity;
+let lastRelayClickMs = -Infinity;
 let currentVolume = 0.85;
 
 let ambientNodes: AmbientNodes | null = null;
 let ambientStopTimer: ReturnType<typeof setTimeout> | null = null;
 let desiredAmbient = { enabled: false, muted: true, volume: 0.85 };
 
+let liftMotorNodes: LiftMotorNodes | null = null;
+let liftMotorStopTimer: ReturnType<typeof setTimeout> | null = null;
+let desiredLiftMotor = { movingCount: 0, avgNormSpeed: 0, muted: true, volume: 0.85 };
+let wasLiftMotorActive = false;
+
 const LIFT_DING_COOLDOWN_MS = 1200;
 const LIFT_FULL_COOLDOWN_MS = 1800;
 const ANGRY_COOLDOWN_MS = 1400;
+const RELAY_CLICK_COOLDOWN_MS = 350;
 
 function resolveAudioContextCtor(): AudioContextCtor | null {
   const scope = (
@@ -45,6 +66,7 @@ function getAudioContext(): AudioContext | null {
 
   if (!audioCtx || audioCtxCtorUsed !== Ctor) {
     teardownAmbientNow();
+    teardownLiftMotorNow();
     try {
       audioCtx = new Ctor();
       audioCtxCtorUsed = Ctor;
@@ -64,6 +86,9 @@ function getAudioContext(): AudioContext | null {
       .then(() => {
         if (desiredAmbient.enabled && !desiredAmbient.muted) {
           applyAmbientAudio();
+        }
+        if (desiredLiftMotor.movingCount > 0 && !desiredLiftMotor.muted) {
+          applyLiftMotorAudio();
         }
       })
       .catch(() => {
@@ -264,6 +289,271 @@ export function setAmbientAudio(
   applyAmbientAudio();
 }
 
+function teardownLiftMotorNow(): void {
+  if (liftMotorStopTimer !== null) {
+    clearTimeout(liftMotorStopTimer);
+    liftMotorStopTimer = null;
+  }
+  const nodes = liftMotorNodes;
+  liftMotorNodes = null;
+  if (!nodes) return;
+
+  const stopSafely = (node?: { stop?: () => void; disconnect?: () => void }) => {
+    if (!node) return;
+    try {
+      node.stop?.();
+    } catch {
+      // Ignore already-stopped nodes
+    }
+    try {
+      node.disconnect?.();
+    } catch {
+      // Ignore disconnect errors
+    }
+  };
+
+  stopSafely(nodes.motorOsc);
+  stopSafely(nodes.gearOsc);
+  stopSafely(nodes.pulleyLfo);
+  stopSafely(nodes.cableSource);
+  stopSafely(nodes.gearGain);
+  stopSafely(nodes.pulleyLfoGain);
+  stopSafely(nodes.cableFilter);
+  stopSafely(nodes.cableGain);
+  stopSafely(nodes.motorFilter);
+  stopSafely(nodes.masterGain);
+}
+
+function playLiftRelayClick(ctx: AudioContext, now: number, engaging: boolean, volume: number): void {
+  const perfNow = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (perfNow - lastRelayClickMs < RELAY_CLICK_COOLDOWN_MS) return;
+  lastRelayClickMs = perfNow;
+
+  const prevVol = currentVolume;
+  currentVolume = volume;
+  // Tactile low mechanical solenoid/brake relay clunk
+  playTone(ctx, {
+    type: "triangle",
+    freqStart: engaging ? 155 : 120,
+    freqEnd: engaging ? 92 : 68,
+    startTime: now,
+    duration: 0.055,
+    peakGain: 0.048,
+    attack: 0.004,
+    filterFreq: 420,
+  });
+  currentVolume = prevVol;
+}
+
+function applyLiftMotorAudio(): void {
+  const { movingCount, avgNormSpeed, muted, volume } = desiredLiftMotor;
+  const safeVol = Math.max(0, Math.min(1, volume));
+  const clampedSpeed = Math.max(0, Math.min(1, avgNormSpeed));
+  const shouldPlay = movingCount > 0 && !muted && safeVol > 0.01;
+
+  if (!shouldPlay) {
+    const wasActive = wasLiftMotorActive;
+    wasLiftMotorActive = false;
+    if (!liftMotorNodes) return;
+    const nodes = liftMotorNodes;
+    try {
+      const now = nodes.ctx.currentTime ?? 0;
+      if (wasActive && !muted && safeVol > 0.01 && nodes.ctx.state === "running") {
+        playLiftRelayClick(nodes.ctx, now, false, safeVol);
+      }
+      nodes.masterGain.gain.cancelScheduledValues?.(now);
+      nodes.masterGain.gain.setValueAtTime(
+        Math.max(0.0001, nodes.masterGain.gain.value || 0.0001),
+        now,
+      );
+      nodes.masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.12);
+    } catch {
+      // Fall through to clean teardown
+    }
+
+    if (liftMotorStopTimer !== null) {
+      clearTimeout(liftMotorStopTimer);
+    }
+    liftMotorStopTimer = setTimeout(() => {
+      liftMotorStopTimer = null;
+      teardownLiftMotorNow();
+    }, 150);
+    return;
+  }
+
+  if (liftMotorStopTimer !== null) {
+    clearTimeout(liftMotorStopTimer);
+    liftMotorStopTimer = null;
+  }
+
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state !== "running") return;
+
+  const now = ctx.currentTime ?? 0;
+  const countBoost = Math.min(1.35, 1 + (movingCount - 1) * 0.14);
+  const speedGainFactor = 0.45 + clampedSpeed * 0.55;
+  const targetGain = Math.max(0.0002, safeVol * 0.042 * speedGainFactor * countBoost);
+  const motorFreq = 58 + clampedSpeed * 56; // 58Hz launch -> 114Hz cruise
+  const gearFreq = 118 + clampedSpeed * 112; // harmonic traction gear whirr
+  const filterFreq = 260 + clampedSpeed * 280;
+  const pulleyRate = 5.5 + clampedSpeed * 8.5;
+
+  if (liftMotorNodes && liftMotorNodes.ctx === ctx) {
+    wasLiftMotorActive = true;
+    try {
+      liftMotorNodes.motorOsc.frequency.cancelScheduledValues?.(now);
+      liftMotorNodes.motorOsc.frequency.setValueAtTime(
+        liftMotorNodes.motorOsc.frequency.value || motorFreq,
+        now,
+      );
+      liftMotorNodes.motorOsc.frequency.linearRampToValueAtTime(motorFreq, now + 0.08);
+
+      liftMotorNodes.gearOsc.frequency.cancelScheduledValues?.(now);
+      liftMotorNodes.gearOsc.frequency.setValueAtTime(
+        liftMotorNodes.gearOsc.frequency.value || gearFreq,
+        now,
+      );
+      liftMotorNodes.gearOsc.frequency.linearRampToValueAtTime(gearFreq, now + 0.08);
+
+      liftMotorNodes.motorFilter.frequency.cancelScheduledValues?.(now);
+      liftMotorNodes.motorFilter.frequency.setValueAtTime(
+        liftMotorNodes.motorFilter.frequency.value || filterFreq,
+        now,
+      );
+      liftMotorNodes.motorFilter.frequency.linearRampToValueAtTime(filterFreq, now + 0.08);
+
+      liftMotorNodes.pulleyLfo.frequency.setValueAtTime(pulleyRate, now);
+
+      liftMotorNodes.masterGain.gain.cancelScheduledValues?.(now);
+      liftMotorNodes.masterGain.gain.setValueAtTime(
+        Math.max(0.0001, liftMotorNodes.masterGain.gain.value || 0.0001),
+        now,
+      );
+      liftMotorNodes.masterGain.gain.linearRampToValueAtTime(targetGain, now + 0.09);
+    } catch {
+      // Ignore gain automation errors on minimal mocks
+    }
+    return;
+  }
+
+  teardownLiftMotorNow();
+
+  try {
+    if (!wasLiftMotorActive) {
+      playLiftRelayClick(ctx, now, true, safeVol);
+    }
+    wasLiftMotorActive = true;
+
+    const masterGain = ctx.createGain();
+    const motorFilter = ctx.createBiquadFilter();
+    motorFilter.type = "lowpass";
+    motorFilter.frequency.setValueAtTime(filterFreq, now);
+    if (motorFilter.Q?.setValueAtTime) {
+      motorFilter.Q.setValueAtTime(2.1, now);
+    }
+
+    masterGain.gain.setValueAtTime(0.0001, now);
+    masterGain.gain.linearRampToValueAtTime(targetGain, now + 0.14);
+
+    // Warm electric traction hoist hum (tracks elevator inertia velocity!)
+    const motorOsc = ctx.createOscillator();
+    motorOsc.type = "sawtooth";
+    motorOsc.frequency.setValueAtTime(motorFreq, now);
+
+    // Subtle harmonic hoist gear / pulley whirr
+    const gearOsc = ctx.createOscillator();
+    gearOsc.type = "triangle";
+    gearOsc.frequency.setValueAtTime(gearFreq, now);
+    const gearGain = ctx.createGain();
+    gearGain.gain.setValueAtTime(0.45, now);
+
+    // Rhythmic sheave / pulley modulation LFO
+    const pulleyLfo = ctx.createOscillator();
+    pulleyLfo.type = "sine";
+    pulleyLfo.frequency.setValueAtTime(pulleyRate, now);
+    const pulleyLfoGain = ctx.createGain();
+    pulleyLfoGain.gain.setValueAtTime(36, now);
+    pulleyLfo.connect(pulleyLfoGain);
+    pulleyLfoGain.connect(motorFilter.frequency);
+
+    motorOsc.connect(motorFilter);
+    gearOsc.connect(gearGain);
+    gearGain.connect(motorFilter);
+
+    // Soft filtered steel cable friction whisper
+    let cableSource: AudioBufferSourceNode | undefined;
+    let cableFilter: BiquadFilterNode | undefined;
+    let cableGain: GainNode | undefined;
+    if (
+      typeof ctx.createBuffer === "function" &&
+      typeof ctx.createBufferSource === "function"
+    ) {
+      const sampleRate = ctx.sampleRate || 44100;
+      const length = Math.max(1024, Math.floor(sampleRate * 1.5));
+      const buffer = ctx.createBuffer(1, length, sampleRate);
+      const channel = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) {
+        channel[i] = Math.random() * 2 - 1;
+      }
+      cableSource = ctx.createBufferSource();
+      cableSource.buffer = buffer;
+      cableSource.loop = true;
+
+      cableFilter = ctx.createBiquadFilter();
+      cableFilter.type = "bandpass";
+      cableFilter.frequency.setValueAtTime(920, now);
+      if (cableFilter.Q?.setValueAtTime) {
+        cableFilter.Q.setValueAtTime(3.0, now);
+      }
+
+      cableGain = ctx.createGain();
+      cableGain.gain.setValueAtTime(0.16, now);
+
+      cableSource.connect(cableFilter);
+      cableFilter.connect(cableGain);
+      cableGain.connect(masterGain);
+      cableSource.start(now);
+    }
+
+    motorFilter.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    motorOsc.start(now);
+    gearOsc.start(now);
+    pulleyLfo.start(now);
+
+    liftMotorNodes = {
+      ctx,
+      masterGain,
+      motorFilter,
+      motorOsc,
+      gearOsc,
+      gearGain,
+      pulleyLfo,
+      pulleyLfoGain,
+      cableSource,
+      cableFilter,
+      cableGain,
+    };
+  } catch {
+    teardownLiftMotorNow();
+  }
+}
+
+/**
+ * Drives the continuous procedural elevator traction motor, pulley whirr & steel cable sound
+ * whenever one or more lift cars are moving. Pitch & volume track lift velocity smoothly!
+ */
+export function updateLiftMotorAudio(
+  movingCount: number,
+  avgNormSpeed: number,
+  muted: boolean,
+  volume: number,
+): void {
+  desiredLiftMotor = { movingCount, avgNormSpeed, muted, volume };
+  applyLiftMotorAudio();
+}
+
 /**
  * Call from a user gesture (pointerdown / keydown) to eagerly unlock Web Audio.
  */
@@ -277,25 +567,37 @@ export function unlockAudio(): void {
         if (desiredAmbient.enabled && !desiredAmbient.muted) {
           applyAmbientAudio();
         }
+        if (desiredLiftMotor.movingCount > 0 && !desiredLiftMotor.muted) {
+          applyLiftMotorAudio();
+        }
       })
       .catch(() => {});
-  } else if (ctx.state === "running" && desiredAmbient.enabled && !desiredAmbient.muted) {
-    applyAmbientAudio();
+  } else if (ctx.state === "running") {
+    if (desiredAmbient.enabled && !desiredAmbient.muted) {
+      applyAmbientAudio();
+    }
+    if (desiredLiftMotor.movingCount > 0 && !desiredLiftMotor.muted) {
+      applyLiftMotorAudio();
+    }
   }
 }
 
 /**
- * Resets cached Web Audio context, cooldown timers, and ambient nodes (for tests).
+ * Resets cached Web Audio context, cooldown timers, and ambient/motor nodes (for tests).
  */
 export function resetAudioState(): void {
   teardownAmbientNow();
+  teardownLiftMotorNow();
   audioCtx = null;
   audioCtxCtorUsed = null;
   lastLiftDingMs = -Infinity;
   lastLiftFullMs = -Infinity;
   lastAngryMs = -Infinity;
+  lastRelayClickMs = -Infinity;
   currentVolume = 0.85;
   desiredAmbient = { enabled: false, muted: true, volume: 0.85 };
+  desiredLiftMotor = { movingCount: 0, avgNormSpeed: 0, muted: true, volume: 0.85 };
+  wasLiftMotorActive = false;
 }
 
 function playTone(

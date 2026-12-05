@@ -3,6 +3,7 @@ import {
   GRID_COLS,
   GRID_ROWS,
   isExpressStopFloor,
+  oppositeCardinal,
   ROOM_DEFS,
 } from "./constants";
 import type {
@@ -174,29 +175,33 @@ export function chooseRoomFacing(
   room: RoomInstance,
   rooms: RoomInstance[],
 ): CardinalDir {
-  return (
-    ([room.facing, "s", "n", "e", "w"] as CardinalDir[]).find((dir) =>
-      getRoomDoor(room, rooms, dir),
-    ) ?? room.facing
-  );
+  const dirs: CardinalDir[] = [room.facing, "s", "n", "e", "w"];
+  if (room.type === "stairs") {
+    const upperStub: RoomInstance = { ...room, floor: room.floor + 1 };
+    // Prefer an orientation where lower entry (dir) AND opposite upper exit (oppositeCardinal(dir)) both have walkable tiles
+    const fullMatch = dirs.find(
+      (dir) =>
+        getRoomDoor(room, rooms, dir) &&
+        getRoomDoor(upperStub, rooms, oppositeCardinal(dir)),
+    );
+    if (fullMatch) return fullMatch;
+  }
+  return dirs.find((dir) => getRoomDoor(room, rooms, dir)) ?? room.facing;
 }
 
 /**
- * Finds the adjacent walkable corridor/lobby landing on the floor ABOVE a stair (stair.floor + 1).
- * The stairwell tile itself on floor + 1 stays empty so the stair rising from below is visible;
- * commuters step off the stairwell opening onto an adjacent walkable tile on floor + 1.
+ * Finds the walkable corridor/lobby landing on the OPPOSITE side of the floor ABOVE a stair (stair.floor + 1).
+ * A stair entered from `stair.facing` (e.g. South) rises across the 1x1 stairwell and ALWAYS arrives on
+ * the opposite side `oppositeCardinal(stair.facing)` (e.g. North) on `stair.floor + 1`!
  */
 export function getStairUpperLanding(
   stair: RoomInstance,
   rooms: RoomInstance[],
 ): { cell: Cell; dir: CardinalDir } | null {
   const upperStub: RoomInstance = { ...stair, floor: stair.floor + 1 };
-  const preferredDirs: CardinalDir[] = [stair.facing, "s", "n", "e", "w"];
-  for (const dir of preferredDirs) {
-    const door = getRoomDoor(upperStub, rooms, dir);
-    if (door) return { cell: door, dir };
-  }
-  return null;
+  const exitDir = oppositeCardinal(stair.facing);
+  const door = getRoomDoor(upperStub, rooms, exitDir);
+  return door ? { cell: door, dir: exitDir } : null;
 }
 
 function roomsAreAdjacent2D(a: RoomInstance, b: RoomInstance): boolean {

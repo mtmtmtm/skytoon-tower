@@ -4,6 +4,7 @@ import {
   resetAudioState,
   setAmbientAudio,
   unlockAudio,
+  updateLiftMotorAudio,
 } from "../audio";
 
 interface MockAudioParam {
@@ -255,6 +256,30 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
     }
   });
 
+  it("drives mechanical lift motor sound when moving and stops cleanly when idle", () => {
+    installMockAudioContext();
+
+    updateLiftMotorAudio(1, 0.4, false, 0.85);
+    expect(activeCtx).not.toBeNull();
+    // Relay click + motor sawtooth + gear triangle + pulley LFO
+    expect(activeCtx!.oscillators.length).toBeGreaterThanOrEqual(3);
+    expect(activeCtx!.bufferSources.length).toBe(1);
+
+    // Modulating speed while moving reuses existing nodes without spawning duplicates
+    const countAfterStart = activeCtx!.oscillators.length;
+    updateLiftMotorAudio(2, 0.95, false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(countAfterStart);
+
+    // Stopping all lifts cleanly fades out and stops motor oscillators
+    const motorOscs = activeCtx!.oscillators.slice(-3);
+    updateLiftMotorAudio(0, 0, false, 0.85);
+    vi.advanceTimersByTime(200);
+    for (const osc of motorOscs) {
+      expect(osc.stop).toHaveBeenCalledTimes(1);
+      expect(osc.disconnect).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("gracefully no-ops when AudioContext is absent (SSR / headless)", () => {
     vi.stubGlobal("AudioContext", undefined);
     vi.stubGlobal("webkitAudioContext", undefined);
@@ -264,5 +289,7 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
     expect(() => playSound("vip", false, 0.85)).not.toThrow();
     expect(() => setAmbientAudio(true, false, 0.6)).not.toThrow();
     expect(() => setAmbientAudio(false, true, 0)).not.toThrow();
+    expect(() => updateLiftMotorAudio(2, 0.8, false, 0.85)).not.toThrow();
+    expect(() => updateLiftMotorAudio(0, 0, true, 0)).not.toThrow();
   });
 });

@@ -6,7 +6,7 @@ import { Edges } from "@react-three/drei";
 import * as THREE from "three";
 import {
   FLOOR_HEIGHT,
-  MIN_FLOOR,
+  GRID_ROWS,
   ROOM_DEFS,
   TILE_SIZE,
   TOWER_DEPTH,
@@ -14,6 +14,7 @@ import {
   colToWorldX,
   floorToWorldY,
   formatFloorLabel,
+  oppositeCardinal,
   rowToWorldZ,
 } from "@/game/constants";
 import type { CardinalDir, LiftShaft, OverlayMode, RoomInstance } from "@/game/types";
@@ -27,6 +28,7 @@ import {
   RESIDENTIAL_VARIANTS,
   dirToRotationY,
   getBadgeTexture,
+  getCommercialWorkstations,
   getOverlayColor,
   getSkyPalette,
   getSpeechBubbleTexture,
@@ -48,6 +50,7 @@ interface RoomMeshProps {
   nightGlow: number;
   doorOffset: number;
   neighborMask: number;
+  wallMask: number;
   onSelect: (id: string) => void;
   onDemolish: (floor: number, col: number, row: number) => void;
 }
@@ -61,6 +64,7 @@ const RoomMesh = React.memo(function RoomMesh({
   nightGlow,
   doorOffset,
   neighborMask,
+  wallMask,
   onSelect,
   onDemolish,
 }: RoomMeshProps) {
@@ -181,7 +185,7 @@ const RoomMesh = React.memo(function RoomMesh({
     room.type === "corridor"
       ? CARTOON_PALETTE.terrazzoBase
       : room.type === "lobby"
-        ? "#fef3c7"
+        ? "#d97706"
         : room.type === "carpark"
           ? "#64748b"
           : room.type === "mall"
@@ -241,8 +245,19 @@ const RoomMesh = React.memo(function RoomMesh({
   const hasW = (neighborMask & MASK_W) !== 0;
   const neighborCount = (hasN ? 1 : 0) + (hasE ? 1 : 0) + (hasS ? 1 : 0) + (hasW ? 1 : 0);
 
-  const runnerW = TILE_SIZE * 0.48;
-  const runnerTrimW = runnerW + 0.14;
+  // 4-bit enclosure wall flags for corridor/lobby edges bordering empty space
+  const wallN = (wallMask & MASK_N) !== 0;
+  const wallE = (wallMask & MASK_E) !== 0;
+  const wallS = (wallMask & MASK_S) !== 0;
+  const wallW = (wallMask & MASK_W) !== 0;
+  const hallwayWallH = isActiveSlice
+    ? FLOOR_HEIGHT * 0.46
+    : cutawayEnabled
+      ? FLOOR_HEIGHT * 0.72
+      : FLOOR_HEIGHT * 0.68;
+
+  const runnerW = TILE_SIZE * 0.52;
+  const runnerTrimW = runnerW + 0.16;
   const armLen = TILE_SIZE * 0.5;
   const armOffset = TILE_SIZE * 0.25;
 
@@ -262,15 +277,15 @@ const RoomMesh = React.memo(function RoomMesh({
         <boxGeometry args={[isFlat ? w - 0.01 : w - 0.04, 0.12, isFlat ? d - 0.01 : d - 0.04]} />
       </mesh>
 
-      {/* Auto-tiled Corridor: continuous terrazzo runner strips (straight, L, T, 4-way plaza) */}
+      {/* Auto-tiled Corridor: vibrant teal-slate walkway with high-contrast turquoise carpet runner */}
       {room.type === "corridor" && (
         <group>
-          {/* Outer subtle slate border trim under hub & connected arms */}
-          <mesh position={[0, 0.124, 0]} receiveShadow material={getToonMaterial("#cbd5e1")}>
+          {/* Outer deep petrol border trim under hub & connected arms */}
+          <mesh position={[0, 0.124, 0]} receiveShadow material={getToonMaterial("#0f4c5c")}>
             <boxGeometry args={[runnerTrimW, 0.016, runnerTrimW]} />
           </mesh>
-          {/* Central terrazzo runner hub */}
-          <mesh position={[0, 0.132, 0]} receiveShadow material={getToonMaterial("#f8fafc")}>
+          {/* Central vibrant turquoise walkway hub */}
+          <mesh position={[0, 0.132, 0]} receiveShadow material={getToonMaterial("#2dd4bf")}>
             <boxGeometry args={[runnerW, 0.018, runnerW]} />
           </mesh>
 
@@ -279,14 +294,14 @@ const RoomMesh = React.memo(function RoomMesh({
               <mesh
                 position={[0, 0.124, -armOffset]}
                 receiveShadow
-                material={getToonMaterial("#cbd5e1")}
+                material={getToonMaterial("#0f4c5c")}
               >
                 <boxGeometry args={[runnerTrimW, 0.016, armLen]} />
               </mesh>
               <mesh
                 position={[0, 0.132, -armOffset]}
                 receiveShadow
-                material={getToonMaterial("#f8fafc")}
+                material={getToonMaterial("#2dd4bf")}
               >
                 <boxGeometry args={[runnerW, 0.018, armLen]} />
               </mesh>
@@ -297,14 +312,14 @@ const RoomMesh = React.memo(function RoomMesh({
               <mesh
                 position={[0, 0.124, armOffset]}
                 receiveShadow
-                material={getToonMaterial("#cbd5e1")}
+                material={getToonMaterial("#0f4c5c")}
               >
                 <boxGeometry args={[runnerTrimW, 0.016, armLen]} />
               </mesh>
               <mesh
                 position={[0, 0.132, armOffset]}
                 receiveShadow
-                material={getToonMaterial("#f8fafc")}
+                material={getToonMaterial("#2dd4bf")}
               >
                 <boxGeometry args={[runnerW, 0.018, armLen]} />
               </mesh>
@@ -315,14 +330,14 @@ const RoomMesh = React.memo(function RoomMesh({
               <mesh
                 position={[armOffset, 0.124, 0]}
                 receiveShadow
-                material={getToonMaterial("#cbd5e1")}
+                material={getToonMaterial("#0f4c5c")}
               >
                 <boxGeometry args={[armLen, 0.016, runnerTrimW]} />
               </mesh>
               <mesh
                 position={[armOffset, 0.132, 0]}
                 receiveShadow
-                material={getToonMaterial("#f8fafc")}
+                material={getToonMaterial("#2dd4bf")}
               >
                 <boxGeometry args={[armLen, 0.018, runnerW]} />
               </mesh>
@@ -333,64 +348,64 @@ const RoomMesh = React.memo(function RoomMesh({
               <mesh
                 position={[-armOffset, 0.124, 0]}
                 receiveShadow
-                material={getToonMaterial("#cbd5e1")}
+                material={getToonMaterial("#0f4c5c")}
               >
                 <boxGeometry args={[armLen, 0.016, runnerTrimW]} />
               </mesh>
               <mesh
                 position={[-armOffset, 0.132, 0]}
                 receiveShadow
-                material={getToonMaterial("#f8fafc")}
+                material={getToonMaterial("#2dd4bf")}
               >
                 <boxGeometry args={[armLen, 0.018, runnerW]} />
               </mesh>
             </group>
           )}
 
-          {/* Plaza medallion at T-junctions & 4-way intersections, subtle center dot otherwise */}
+          {/* Golden plaza medallion at T-junctions & 4-way intersections, bright aqua dot otherwise */}
           {neighborCount >= 3 ? (
             <mesh
               position={[0, 0.143, 0]}
               rotation={[0, Math.PI / 4, 0]}
-              material={getToonMaterial("#94a3b8")}
+              material={getToonMaterial("#fef08a")}
             >
               <boxGeometry args={[0.42, 0.012, 0.42]} />
             </mesh>
           ) : (
-            <mesh position={[0, 0.142, 0]} material={getToonMaterial("#cbd5e1")}>
-              <boxGeometry args={[0.18, 0.01, 0.18]} />
+            <mesh position={[0, 0.142, 0]} material={getToonMaterial("#ccfbf1")}>
+              <boxGeometry args={[0.2, 0.01, 0.2]} />
             </mesh>
           )}
         </group>
       )}
 
-      {/* Auto-tiled Lobby / Sky Lobby: plush gold carpet runners connecting adjacent tiles */}
+      {/* Auto-tiled Lobby / Sky Lobby: rich royal amber-gold marble + plush warm gold carpet runners */}
       {room.type === "lobby" && (
         <group>
-          <mesh position={[0, 0.125, 0]} receiveShadow material={getToonMaterial("#fde68a")}>
+          <mesh position={[0, 0.125, 0]} receiveShadow material={getToonMaterial("#fbbf24")}>
             <boxGeometry args={[w - 0.12, 0.018, d - 0.12]} />
           </mesh>
-          {/* Central gold carpet hub */}
-          <mesh position={[0, 0.134, 0]} receiveShadow material={getToonMaterial("#f59e0b")}>
+          {/* Central rich gold-amber carpet hub */}
+          <mesh position={[0, 0.134, 0]} receiveShadow material={getToonMaterial("#b45309")}>
             <boxGeometry args={[runnerW * 1.05, 0.016, runnerW * 1.05]} />
           </mesh>
           {hasN && (
-            <mesh position={[0, 0.134, -armOffset]} material={getToonMaterial("#f59e0b")}>
+            <mesh position={[0, 0.134, -armOffset]} material={getToonMaterial("#b45309")}>
               <boxGeometry args={[runnerW * 0.85, 0.016, armLen]} />
             </mesh>
           )}
           {hasS && (
-            <mesh position={[0, 0.134, armOffset]} material={getToonMaterial("#f59e0b")}>
+            <mesh position={[0, 0.134, armOffset]} material={getToonMaterial("#b45309")}>
               <boxGeometry args={[runnerW * 0.85, 0.016, armLen]} />
             </mesh>
           )}
           {hasE && (
-            <mesh position={[armOffset, 0.134, 0]} material={getToonMaterial("#f59e0b")}>
+            <mesh position={[armOffset, 0.134, 0]} material={getToonMaterial("#b45309")}>
               <boxGeometry args={[armLen, 0.016, runnerW * 0.85]} />
             </mesh>
           )}
           {hasW && (
-            <mesh position={[-armOffset, 0.134, 0]} material={getToonMaterial("#f59e0b")}>
+            <mesh position={[-armOffset, 0.134, 0]} material={getToonMaterial("#b45309")}>
               <boxGeometry args={[armLen, 0.016, runnerW * 0.85]} />
             </mesh>
           )}
@@ -400,7 +415,7 @@ const RoomMesh = React.memo(function RoomMesh({
             rotation={[0, Math.PI / 4, 0]}
             material={getToonMaterial("#fef08a")}
           >
-            <boxGeometry args={[0.42, 0.012, 0.42]} />
+            <boxGeometry args={[0.44, 0.012, 0.44]} />
           </mesh>
 
           {/* Occasional corner potted palm tucked neatly out of runner lanes */}
@@ -416,6 +431,82 @@ const RoomMesh = React.memo(function RoomMesh({
           )}
         </group>
       )}
+
+      {/* Surrounding Architectural Hallway & Lobby Walls on edges bordering empty space (open next to rooms/lifts/stairs!) */}
+      {isFlat && (wallN || wallE || wallS || wallW) && (() => {
+        const wallColor = room.type === "lobby" ? "#fef3c7" : "#dbeafe";
+        const trimColor = room.type === "lobby" ? "#b45309" : "#0f766e";
+        const wallThick = 0.13;
+        const inset = wallThick / 2 + 0.01;
+        return (
+          <group>
+            {wallN && (
+              <group position={[0, 0.12, -d / 2 + inset]}>
+                <mesh
+                  position={[0, hallwayWallH / 2, 0]}
+                  castShadow
+                  receiveShadow
+                  material={getToonMaterial(wallColor)}
+                >
+                  <boxGeometry args={[w, hallwayWallH, wallThick]} />
+                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                </mesh>
+                <mesh position={[0, 0.09, wallThick * 0.42]} material={getToonMaterial(trimColor)}>
+                  <boxGeometry args={[w, 0.16, 0.04]} />
+                </mesh>
+              </group>
+            )}
+            {wallS && (
+              <group position={[0, 0.12, d / 2 - inset]}>
+                <mesh
+                  position={[0, hallwayWallH / 2, 0]}
+                  castShadow
+                  receiveShadow
+                  material={getToonMaterial(wallColor)}
+                >
+                  <boxGeometry args={[w, hallwayWallH, wallThick]} />
+                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                </mesh>
+                <mesh position={[0, 0.09, -wallThick * 0.42]} material={getToonMaterial(trimColor)}>
+                  <boxGeometry args={[w, 0.16, 0.04]} />
+                </mesh>
+              </group>
+            )}
+            {wallW && (
+              <group position={[-w / 2 + inset, 0.12, 0]}>
+                <mesh
+                  position={[0, hallwayWallH / 2, 0]}
+                  castShadow
+                  receiveShadow
+                  material={getToonMaterial(wallColor)}
+                >
+                  <boxGeometry args={[wallThick, hallwayWallH, d]} />
+                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                </mesh>
+                <mesh position={[wallThick * 0.42, 0.09, 0]} material={getToonMaterial(trimColor)}>
+                  <boxGeometry args={[0.04, 0.16, d]} />
+                </mesh>
+              </group>
+            )}
+            {wallE && (
+              <group position={[w / 2 - inset, 0.12, 0]}>
+                <mesh
+                  position={[0, hallwayWallH / 2, 0]}
+                  castShadow
+                  receiveShadow
+                  material={getToonMaterial(wallColor)}
+                >
+                  <boxGeometry args={[wallThick, hallwayWallH, d]} />
+                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                </mesh>
+                <mesh position={[-wallThick * 0.42, 0.09, 0]} material={getToonMaterial(trimColor)}>
+                  <boxGeometry args={[0.04, 0.16, d]} />
+                </mesh>
+              </group>
+            )}
+          </group>
+        );
+      })()}
 
       {/* Escalator / Stairs 1x1 — oriented toward adjacent corridor/lobby & ALWAYS shown across floors! */}
       {room.type === "stairs" && (
@@ -851,36 +942,64 @@ const RoomMesh = React.memo(function RoomMesh({
             </group>
           )}
 
-          {/* COMMERCIAL OFFICE (3x2) interior: desks, glowing monitors, swivel chairs, plant */}
+          {/* COMMERCIAL OFFICE (3x2) interior: 6 desk workstations with glowing monitors & swivel chairs for seated workers */}
           {room.type === "commercial" && (
             <group>
-              {[-innerW * 0.28, 0, innerW * 0.28].map((dx, i) => (
-                <group key={i} position={[dx, 0.12, -innerD * 0.16]}>
+              {getCommercialWorkstations(innerW, innerD).map((ws, i) => (
+                <group key={i} position={[ws.deskX, 0.12, ws.deskZ]}>
+                  {/* Desk tabletop */}
                   <mesh
                     position={[0, 0.38, 0]}
                     castShadow
                     material={getToonMaterial(officeTheme.desk)}
                   >
-                    <boxGeometry args={[1.15, 0.09, 0.62]} />
+                    <boxGeometry args={[1.18, 0.08, 0.56]} />
                   </mesh>
-                  <mesh position={[0, 0.62, -0.14]}>
-                    <boxGeometry args={[0.46, 0.3, 0.06]} />
+                  {/* Desk legs */}
+                  {[-0.48, 0.48].map((lx, li) => (
+                    <mesh key={li} position={[lx, 0.19, 0]} material={getToonMaterial("#94a3b8")}>
+                      <boxGeometry args={[0.07, 0.36, 0.44]} />
+                    </mesh>
+                  ))}
+                  {/* Glowing computer monitor */}
+                  <mesh position={[0, 0.59, -0.14]}>
+                    <boxGeometry args={[0.46, 0.28, 0.05]} />
                     <meshStandardMaterial
                       color="#38bdf8"
                       emissive="#38bdf8"
                       emissiveIntensity={0.45 + nightGlow * 0.9}
                     />
                   </mesh>
-                  <mesh
-                    position={[0, 0.28, 0.38]}
-                    castShadow
-                    material={getToonMaterial(officeTheme.chair)}
-                  >
-                    <boxGeometry args={[0.38, 0.38, 0.34]} />
+                  {/* Tiny keyboard on desk */}
+                  <mesh position={[0, 0.43, 0.06]} material={getToonMaterial("#334155")}>
+                    <boxGeometry args={[0.32, 0.025, 0.12]} />
                   </mesh>
+                  {/* Swivel office chair (seat cushion + backrest behind seated worker!) */}
+                  <group position={[0, 0, ws.chairZ - ws.deskZ]}>
+                    {/* Chair base column */}
+                    <mesh position={[0, 0.12, 0]} material={getToonMaterial("#334155")}>
+                      <cylinderGeometry args={[0.05, 0.16, 0.22, 8]} />
+                    </mesh>
+                    {/* Seat cushion */}
+                    <mesh
+                      position={[0, 0.24, 0]}
+                      castShadow
+                      material={getToonMaterial(officeTheme.chair)}
+                    >
+                      <boxGeometry args={[0.38, 0.08, 0.36]} />
+                    </mesh>
+                    {/* Chair backrest (at +Z behind seated worker facing -Z monitor!) */}
+                    <mesh
+                      position={[0, 0.44, 0.16]}
+                      castShadow
+                      material={getToonMaterial(officeTheme.chair)}
+                    >
+                      <boxGeometry args={[0.36, 0.36, 0.07]} />
+                    </mesh>
+                  </group>
                 </group>
               ))}
-              <group position={[innerW * 0.38, 0.12, innerD * 0.24]}>
+              <group position={[innerW * 0.42, 0.12, innerD * 0.34]}>
                 <mesh position={[0, 0.18, 0]} castShadow material={getToonMaterial("#e2e8f0")}>
                   <cylinderGeometry args={[0.16, 0.13, 0.34, 8]} />
                 </mesh>
@@ -1364,22 +1483,21 @@ const RoomMesh = React.memo(function RoomMesh({
  * Left-edge crisp 3D floor number markers (B2..top) for instant spatial orientation.
  */
 function FloorNumberMarkers({
-  maxBuiltFloor,
+  builtFloors,
   activeFloor,
   cutawayEnabled,
 }: {
-  maxBuiltFloor: number;
+  builtFloors: number[];
   activeFloor: number;
   cutawayEnabled: boolean;
 }) {
-  const topFloor = cutawayEnabled ? activeFloor : Math.max(activeFloor, maxBuiltFloor);
   const floors = useMemo(() => {
-    const arr: number[] = [];
-    for (let f = MIN_FLOOR; f <= topFloor; f++) {
-      arr.push(f);
-    }
-    return arr;
-  }, [topFloor]);
+    const set = new Set<number>(builtFloors);
+    set.add(activeFloor);
+    return Array.from(set)
+      .filter((f) => (!cutawayEnabled ? true : f <= activeFloor))
+      .sort((a, b) => a - b);
+  }, [builtFloors, activeFloor, cutawayEnabled]);
 
   return (
     <group position={[-TOWER_WIDTH / 2 - 1.15, 0, TOWER_DEPTH / 2 - 0.8]}>
@@ -1944,6 +2062,8 @@ function StairUpperOpening({
   const rimThick = 0.09;
   const railH = 0.56;
   const isConnected = openDir !== null;
+  // Stairs ALWAYS exit on the opposite side of their lower entrance (stair.facing)
+  const exitDir = oppositeCardinal(stair.facing);
   const trimColor = isSelected ? "#facc15" : isConnected ? "#6366f1" : "#f59e0b";
 
   const sides: Array<{
@@ -2008,27 +2128,27 @@ function StairUpperOpening({
         </mesh>
       ))}
 
-      {/* Floor opening rim + safety glass guardrails (connected walkable side stays OPEN!) */}
+      {/* Floor opening rim + safety glass guardrails (opposite-side exit stays OPEN so commuters step off cleanly!) */}
       {sides.map((side) => {
-        const isOpenEntry = side.dir === openDir;
+        const isOpenEntry = side.dir === exitDir;
         return (
           <group key={side.dir} position={side.pos}>
             {/* Crisp floor cutout collar rim */}
             <mesh
               position={[0, 0.035, 0]}
-              material={getToonMaterial(isOpenEntry ? "#818cf8" : trimColor)}
+              material={getToonMaterial(isOpenEntry ? (isConnected ? "#818cf8" : "#f59e0b") : trimColor)}
             >
               <boxGeometry args={side.rimArgs} />
               <Edges color={INK_OUTLINE_COLOR} threshold={15} />
             </mesh>
             {isOpenEntry ? (
-              /* Glowing step-off threshold bar into adjacent walkable corridor/lobby */
+              /* Glowing step-off threshold bar into adjacent walkable corridor/lobby (amber if corridor needed!) */
               <mesh position={[0, 0.075, 0]}>
                 <boxGeometry args={side.railArgs} />
                 <meshStandardMaterial
-                  color="#34d399"
-                  emissive="#10b981"
-                  emissiveIntensity={isActiveFloor ? 0.9 : 0.35}
+                  color={isConnected ? "#34d399" : "#fbbf24"}
+                  emissive={isConnected ? "#10b981" : "#f59e0b"}
+                  emissiveIntensity={isActiveFloor ? 0.95 : 0.4}
                 />
               </mesh>
             ) : (
@@ -2180,6 +2300,55 @@ export function RoomModels() {
     return masks;
   }, [rooms, lifts]);
 
+  // Compute 4-bit corridor/lobby surrounding wall mask: draw walls on any edge bordering empty space!
+  // Stay open when bordering another walkable tile, ANY built room, a lift shaft, an upper stairwell opening,
+  // or the Ground Floor South street entrance.
+  const wallMasks = useMemo(() => {
+    const occupiedSet = new Set<string>();
+    for (const r of rooms) {
+      for (let dc = 0; dc < r.width; dc++) {
+        for (let dr = 0; dr < r.depth; dr++) {
+          occupiedSet.add(`${r.floor}:${r.col + dc}:${r.row + dr}`);
+        }
+      }
+      if (r.type === "stairs") {
+        // Keep the open stairwell landing on floor + 1 open toward adjacent corridors!
+        occupiedSet.add(`${r.floor + 1}:${r.col}:${r.row}`);
+      }
+    }
+    for (const shaft of lifts) {
+      for (let f = shaft.minFloor; f <= shaft.maxFloor; f++) {
+        occupiedSet.add(`${f}:${shaft.col}:${shaft.row}`);
+      }
+    }
+
+    const masks = new Map<string, number>();
+    for (const r of rooms) {
+      if (r.type !== "corridor" && r.type !== "lobby") continue;
+      const f = r.floor;
+      const c = r.col;
+      const row = r.row;
+      let mask = 0;
+      if (!occupiedSet.has(`${f}:${c}:${row - 1}`)) mask |= MASK_N;
+      if (!occupiedSet.has(`${f}:${c + 1}:${row}`)) mask |= MASK_E;
+      // Leave Ground Floor South entrance (row === GRID_ROWS - 1) open to the street plaza!
+      const isGroundSouthEntrance = f === 0 && row === GRID_ROWS - 1;
+      if (!isGroundSouthEntrance && !occupiedSet.has(`${f}:${c}:${row + 1}`)) mask |= MASK_S;
+      if (!occupiedSet.has(`${f}:${c - 1}:${row}`)) mask |= MASK_W;
+      masks.set(r.id, mask);
+    }
+    return masks;
+  }, [rooms, lifts]);
+
+  const builtFloors = useMemo(() => {
+    const set = new Set<number>();
+    for (const r of rooms) set.add(r.floor);
+    for (const l of lifts) {
+      for (let f = l.minFloor; f <= l.maxFloor; f++) set.add(f);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [rooms, lifts]);
+
   const visibleRooms = useMemo(() => {
     if (!cutawayEnabled) return rooms;
     // Always show all Stairs / Escalators across floors (just like lift wells!)
@@ -2253,6 +2422,7 @@ export function RoomModels() {
           nightGlow={nightGlow}
           doorOffset={doorOffsets.get(room.id) ?? 0}
           neighborMask={neighborMasks.get(room.id) ?? 0}
+          wallMask={wallMasks.get(room.id) ?? 0}
           onSelect={handleSelectRoom}
           onDemolish={handleDemolishRoom}
         />
@@ -2265,7 +2435,7 @@ export function RoomModels() {
         nightGlow={nightGlow}
       />
       <FloorNumberMarkers
-        maxBuiltFloor={maxBuiltFloor}
+        builtFloors={builtFloors}
         activeFloor={activeFloor}
         cutawayEnabled={cutawayEnabled}
       />

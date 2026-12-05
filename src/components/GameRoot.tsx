@@ -2,7 +2,12 @@
 
 import dynamic from "next/dynamic";
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef } from "react";
-import { playSound, setAmbientAudio, unlockAudio } from "@/game/audio";
+import {
+  playSound,
+  setAmbientAudio,
+  unlockAudio,
+  updateLiftMotorAudio,
+} from "@/game/audio";
 import type { BuildTool, Language, OverlayMode } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 import { BuildDock } from "@/components/ui/BuildDock";
@@ -224,6 +229,7 @@ export function GameRoot() {
   useEffect(() => {
     return () => {
       setAmbientAudio(false, true, 0);
+      updateLiftMotorAudio(0, 0, true, 0);
     };
   }, []);
 
@@ -247,9 +253,15 @@ export function GameRoot() {
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
+    let lastMotorSync = 0;
+    let prevMovingCount = 0;
 
     const handleVisibilityChange = () => {
       lastTime = performance.now();
+      if (document.visibilityState === "hidden") {
+        updateLiftMotorAudio(0, 0, true, 0);
+        prevMovingCount = 0;
+      }
     };
 
     const frame = (now: number) => {
@@ -259,6 +271,31 @@ export function GameRoot() {
       if (rawDt > 0 && document.visibilityState !== "hidden") {
         const clampedDt = Math.min(rawDt, 0.1);
         useGameStore.getState().tick(clampedDt);
+
+        const state = useGameStore.getState();
+        let movingCount = 0;
+        let speedRatioSum = 0;
+        if (state.speed > 0 && !state.muted) {
+          for (const lift of state.lifts) {
+            if (lift.car.state === "moving") {
+              movingCount++;
+              const maxSpd = Math.max(0.5, lift.speedFloorsPerSec);
+              const vel = Math.abs(lift.car.velocity ?? maxSpd);
+              speedRatioSum += Math.min(1, vel / maxSpd);
+            }
+          }
+        }
+        if (movingCount !== prevMovingCount || now - lastMotorSync >= 60) {
+          prevMovingCount = movingCount;
+          lastMotorSync = now;
+          const avgNorm = movingCount > 0 ? speedRatioSum / movingCount : 0;
+          updateLiftMotorAudio(
+            movingCount,
+            avgNorm,
+            state.muted || state.speed === 0,
+            state.masterVolume,
+          );
+        }
       }
 
       rafId = window.requestAnimationFrame(frame);
@@ -269,6 +306,7 @@ export function GameRoot() {
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.cancelAnimationFrame(rafId);
+      updateLiftMotorAudio(0, 0, true, 0);
     };
   }, []);
 

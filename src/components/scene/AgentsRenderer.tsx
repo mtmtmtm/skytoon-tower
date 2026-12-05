@@ -4,6 +4,7 @@ import React, { useCallback, useMemo, useRef } from "react";
 import { ThreeEvent, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
+  TILE_SIZE,
   colToWorldX,
   floorToWorldY,
   rowToWorldZ,
@@ -12,6 +13,7 @@ import type { CarAgent, LiftShaft, PersonAgent } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 import {
   dirToRotationY,
+  getCommercialWorkstations,
   getSkyPalette,
   getSpeechBubbleTexture,
   getToonMaterial,
@@ -22,6 +24,9 @@ import {
 const HEAD_GEOM = new THREE.SphereGeometry(0.16, 10, 10);
 const TORSO_GEOM = new THREE.CylinderGeometry(0.14, 0.17, 0.42, 8);
 const LEG_GEOM = new THREE.BoxGeometry(0.1, 0.28, 0.1);
+const SEATED_THIGH_GEOM = new THREE.BoxGeometry(0.1, 0.24, 0.1);
+const SEATED_SHIN_GEOM = new THREE.BoxGeometry(0.095, 0.22, 0.095);
+const SEATED_ARM_GEOM = new THREE.BoxGeometry(0.08, 0.08, 0.26);
 const BRIEFCASE_GEOM = new THREE.BoxGeometry(0.18, 0.14, 0.07);
 const BAG_GEOM = new THREE.BoxGeometry(0.16, 0.18, 0.12);
 const CROWN_GEOM = new THREE.ConeGeometry(0.14, 0.19, 5);
@@ -34,11 +39,18 @@ const VIP_AURA_GEOM = new THREE.RingGeometry(0.24, 0.34, 18);
 const WHEEL_GEOM = new THREE.CylinderGeometry(0.22, 0.22, 0.14, 10);
 const HEADLIGHT_GEOM = new THREE.BoxGeometry(0.14, 0.12, 0.08);
 
+interface OfficeSeatTarget {
+  wx: number;
+  wz: number;
+  rotY: number;
+}
+
 interface PersonMeshProps {
   person: PersonAgent;
   isSelected: boolean;
   shaftFacingMap: Record<string, LiftShaft["doorFacing"]>;
   seatOffset?: { col: number; row: number };
+  officeSeat?: OfficeSeatTarget;
   onSelect: (id: string) => void;
 }
 
@@ -47,6 +59,7 @@ const PersonMesh = React.memo(function PersonMesh({
   isSelected,
   shaftFacingMap,
   seatOffset,
+  officeSeat,
   onSelect,
 }: PersonMeshProps) {
   const fullBubbleTex = useMemo(
@@ -63,6 +76,8 @@ const PersonMesh = React.memo(function PersonMesh({
   );
 
   const rootRef = useRef<THREE.Group | null>(null);
+  const leftArmRef = useRef<THREE.Mesh | null>(null);
+  const rightArmRef = useRef<THREE.Mesh | null>(null);
   const selectRingRef = useRef<THREE.Group | null>(null);
   const vipCrownRef = useRef<THREE.Group | null>(null);
   const vipSuitMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
@@ -75,6 +90,7 @@ const PersonMesh = React.memo(function PersonMesh({
   });
 
   const isVip = person.role === "vip" || Boolean(person.isVipInspector);
+  const isSeated = Boolean(officeSeat && person.state === "inside_room");
 
   const phaseSeed = useMemo(() => {
     let h = 0;
@@ -88,44 +104,64 @@ const PersonMesh = React.memo(function PersonMesh({
     if (!rootRef.current) return;
     const t = clock.getElapsedTime();
     const dt = Math.min(delta, 0.1);
-    const wx = colToWorldX(person.col + (seatOffset?.col ?? 0));
-    const wz = rowToWorldZ(person.row + (seatOffset?.row ?? 0));
-    const baseY = floorToWorldY(person.floor) + (person.state === "riding_lift" ? 0.27 : 0.17);
 
-    // Determine facing angle
-    const dx = wx - prevPosRef.current.x;
-    const dz = wz - prevPosRef.current.z;
-    if (person.state === "waiting_lift" && person.waitingShaftId) {
-      const shaftDir = shaftFacingMap[person.waitingShaftId] ?? "s";
-      // Face toward the lift doors (opposite of doorFacing)
-      prevPosRef.current.rotY = dirToRotationY(oppositeDir(shaftDir));
-    } else if (Math.hypot(dx, dz) > 0.004) {
-      prevPosRef.current.rotY = Math.atan2(dx, dz);
+    if (officeSeat && person.state === "inside_room") {
+      // Seated comfortably on swivel office chair facing desk & glowing computer monitor
+      const seatedY = floorToWorldY(person.floor) + 0.3;
+      const subtleNod = Math.sin(t * 3.4 + phaseSeed) * 0.015;
+      rootRef.current.position.set(officeSeat.wx, seatedY, officeSeat.wz);
+      rootRef.current.rotation.set(subtleNod, officeSeat.rotY, 0);
+      prevPosRef.current.x = officeSeat.wx;
+      prevPosRef.current.z = officeSeat.wz;
+      prevPosRef.current.rotY = officeSeat.rotY;
+
+      // Gentle alternating typing motion on desk keyboard
+      if (leftArmRef.current) {
+        leftArmRef.current.position.y = 0.32 + Math.sin(t * 14 + phaseSeed) * 0.018;
+      }
+      if (rightArmRef.current) {
+        rightArmRef.current.position.y = 0.32 + Math.sin(t * 14 + phaseSeed + Math.PI) * 0.018;
+      }
+    } else {
+      const wx = colToWorldX(person.col + (seatOffset?.col ?? 0));
+      const wz = rowToWorldZ(person.row + (seatOffset?.row ?? 0));
+      const baseY = floorToWorldY(person.floor) + (person.state === "riding_lift" ? 0.27 : 0.17);
+
+      // Determine facing angle
+      const dx = wx - prevPosRef.current.x;
+      const dz = wz - prevPosRef.current.z;
+      if (person.state === "waiting_lift" && person.waitingShaftId) {
+        const shaftDir = shaftFacingMap[person.waitingShaftId] ?? "s";
+        // Face toward the lift doors (opposite of doorFacing)
+        prevPosRef.current.rotY = dirToRotationY(oppositeDir(shaftDir));
+      } else if (Math.hypot(dx, dz) > 0.004) {
+        prevPosRef.current.rotY = Math.atan2(dx, dz);
+      }
+      prevPosRef.current.x = wx;
+      prevPosRef.current.z = wz;
+
+      // Cute cartoon walk bob, waiting foot-tap, boarding walk-in, or annoyed FULL hop!
+      const isMovingHoriz = Math.hypot(dx, dz) > 0.004;
+      let bobY = 0;
+      let tiltZ = 0;
+      if (
+        person.state === "walking" ||
+        person.state === "leaving" ||
+        person.state === "using_stairs" ||
+        (person.state === "riding_lift" && isMovingHoriz)
+      ) {
+        bobY = Math.abs(Math.sin(t * 11 + phaseSeed)) * 0.11;
+        tiltZ = Math.sin(t * 11 + phaseSeed) * 0.08;
+      } else if (person.rejectedByFullTimer > 0) {
+        bobY = Math.abs(Math.sin(t * 14 + phaseSeed)) * 0.16;
+        tiltZ = Math.sin(t * 18) * 0.1;
+      } else if (person.state === "waiting_lift") {
+        bobY = Math.abs(Math.sin(t * 4.5 + phaseSeed)) * 0.03;
+      }
+
+      rootRef.current.position.set(wx, baseY + bobY, wz);
+      rootRef.current.rotation.set(0, prevPosRef.current.rotY, tiltZ);
     }
-    prevPosRef.current.x = wx;
-    prevPosRef.current.z = wz;
-
-    // Cute cartoon walk bob, waiting foot-tap, boarding walk-in, or annoyed FULL hop!
-    const isMovingHoriz = Math.hypot(dx, dz) > 0.004;
-    let bobY = 0;
-    let tiltZ = 0;
-    if (
-      person.state === "walking" ||
-      person.state === "leaving" ||
-      person.state === "using_stairs" ||
-      (person.state === "riding_lift" && isMovingHoriz)
-    ) {
-      bobY = Math.abs(Math.sin(t * 11 + phaseSeed)) * 0.11;
-      tiltZ = Math.sin(t * 11 + phaseSeed) * 0.08;
-    } else if (person.rejectedByFullTimer > 0) {
-      bobY = Math.abs(Math.sin(t * 14 + phaseSeed)) * 0.16;
-      tiltZ = Math.sin(t * 18) * 0.1;
-    } else if (person.state === "waiting_lift") {
-      bobY = Math.abs(Math.sin(t * 4.5 + phaseSeed)) * 0.03;
-    }
-
-    rootRef.current.position.set(wx, baseY + bobY, wz);
-    rootRef.current.rotation.set(0, prevPosRef.current.rotY, tiltZ);
 
     // Golden spinning selection ring under selected commuter
     if (selectRingRef.current && isSelected) {
@@ -187,23 +223,73 @@ const PersonMesh = React.memo(function PersonMesh({
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
 
-      {/* Legs */}
-      <mesh
-        geometry={LEG_GEOM}
-        position={[-0.07, 0.14, 0]}
-        castShadow
-        material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-      />
-      <mesh
-        geometry={LEG_GEOM}
-        position={[0.07, 0.14, 0]}
-        castShadow
-        material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-      />
+      {/* Legs (bent seated pose on office swivel chair, or standing upright when walking/waiting) */}
+      {isSeated ? (
+        <group>
+          {/* Seated thighs extending forward */}
+          <mesh
+            geometry={SEATED_THIGH_GEOM}
+            position={[-0.075, 0.1, 0.11]}
+            rotation={[Math.PI / 2, 0, 0]}
+            castShadow
+            material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
+          />
+          <mesh
+            geometry={SEATED_THIGH_GEOM}
+            position={[0.075, 0.1, 0.11]}
+            rotation={[Math.PI / 2, 0, 0]}
+            castShadow
+            material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
+          />
+          {/* Lower shins hanging vertically toward floor */}
+          <mesh
+            geometry={SEATED_SHIN_GEOM}
+            position={[-0.075, -0.01, 0.21]}
+            castShadow
+            material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
+          />
+          <mesh
+            geometry={SEATED_SHIN_GEOM}
+            position={[0.075, -0.01, 0.21]}
+            castShadow
+            material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
+          />
+          {/* Typing arms reaching forward onto the office desk */}
+          <mesh
+            ref={leftArmRef}
+            geometry={SEATED_ARM_GEOM}
+            position={[-0.16, 0.32, 0.16]}
+            castShadow
+            material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+          />
+          <mesh
+            ref={rightArmRef}
+            geometry={SEATED_ARM_GEOM}
+            position={[0.16, 0.32, 0.16]}
+            castShadow
+            material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+          />
+        </group>
+      ) : (
+        <>
+          <mesh
+            geometry={LEG_GEOM}
+            position={[-0.07, 0.14, 0]}
+            castShadow
+            material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
+          />
+          <mesh
+            geometry={LEG_GEOM}
+            position={[0.07, 0.14, 0]}
+            castShadow
+            material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
+          />
+        </>
+      )}
 
       {/* Rounded Cartoon Torso (shimmering gold suit for VIP / VIP Inspector) */}
       {isVip ? (
-        <mesh geometry={TORSO_GEOM} position={[0, 0.48, 0]} castShadow>
+        <mesh geometry={TORSO_GEOM} position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]} castShadow>
           <meshStandardMaterial
             ref={vipSuitMatRef}
             color="#fde047"
@@ -216,7 +302,7 @@ const PersonMesh = React.memo(function PersonMesh({
       ) : (
         <mesh
           geometry={TORSO_GEOM}
-          position={[0, 0.48, 0]}
+          position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]}
           castShadow
           material={getToonMaterial(person.shirtColor)}
         />
@@ -225,16 +311,16 @@ const PersonMesh = React.memo(function PersonMesh({
       {/* Head */}
       <mesh
         geometry={HEAD_GEOM}
-        position={[0, 0.84, 0]}
+        position={[0, isSeated ? 0.66 : 0.84, isSeated ? 0.0 : 0]}
         castShadow
         material={getToonMaterial(person.skinColor)}
       />
 
-      {/* Role accessories */}
+      {/* Role accessories (briefcase rests beside chair when worker is seated at desk!) */}
       {person.role === "worker" && !isVip && (
         <mesh
           geometry={BRIEFCASE_GEOM}
-          position={[0.21, 0.34, 0.04]}
+          position={isSeated ? [0.24, -0.06, -0.02] : [0.21, 0.34, 0.04]}
           castShadow
           material={getToonMaterial("#78350f")}
         />
@@ -432,6 +518,7 @@ const CarMesh = React.memo(function CarMesh({
 
 export function AgentsRenderer() {
   const people = useGameStore((s) => s.people);
+  const rooms = useGameStore((s) => s.rooms);
   const cars = useGameStore((s) => s.cars);
   const lifts = useGameStore((s) => s.lifts);
   const selected = useGameStore((s) => s.selected);
@@ -470,6 +557,43 @@ export function AgentsRenderer() {
     return map;
   }, [lifts]);
 
+  // Assign every commuter currently inside a Commercial Office to a real swivel chair facing their desk & monitor!
+  const officeSeats = useMemo(() => {
+    const roomById = new Map(rooms.map((r) => [r.id, r]));
+    const countPerOffice = new Map<string, number>();
+    const map = new Map<string, OfficeSeatTarget>();
+
+    for (const p of people) {
+      if (p.state !== "inside_room" || !p.destinationRoomId) continue;
+      const room = roomById.get(p.destinationRoomId);
+      if (!room || room.type !== "commercial") continue;
+
+      const idx = countPerOffice.get(room.id) ?? 0;
+      countPerOffice.set(room.id, idx + 1);
+
+      const w = room.width * TILE_SIZE;
+      const d = room.depth * TILE_SIZE;
+      const isEW = room.facing === "e" || room.facing === "w";
+      const innerW = isEW ? d : w;
+      const innerD = isEW ? w : d;
+      const workstations = getCommercialWorkstations(innerW, innerD);
+      const ws = workstations[idx % workstations.length];
+      // Slight lateral offset if >6 workers share the 6 workstations simultaneously
+      const overflowTier = Math.floor(idx / workstations.length);
+      const lx = ws.chairX + (overflowTier > 0 ? (overflowTier % 2 === 1 ? 0.36 : -0.36) : 0);
+      const lz = ws.chairZ + (overflowTier > 0 ? 0.16 : 0);
+
+      const centerX = colToWorldX(room.col + (room.width - 1) / 2);
+      const centerZ = rowToWorldZ(room.row + (room.depth - 1) / 2);
+      const angle = dirToRotationY(room.facing);
+      const wx = centerX + lx * Math.cos(angle) + lz * Math.sin(angle);
+      const wz = centerZ - lx * Math.sin(angle) + lz * Math.cos(angle);
+      // Face straight toward desk/monitor (-Z in local room space -> angle + PI)
+      map.set(p.id, { wx, wz, rotY: angle + Math.PI });
+    }
+    return map;
+  }, [people, rooms]);
+
   const visiblePeople = useMemo(() => {
     if (!cutawayEnabled) return people;
     // Always keep passengers riding inside lifts visible along the full lift well!
@@ -493,6 +617,7 @@ export function AgentsRenderer() {
           isSelected={selected?.kind === "person" && selected.id === person.id}
           shaftFacingMap={shaftFacingMap}
           seatOffset={passengerSeats.get(person.id)}
+          officeSeat={officeSeats.get(person.id)}
           onSelect={handleSelectPerson}
         />
       ))}

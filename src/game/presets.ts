@@ -141,8 +141,8 @@ function createTower(demo: boolean): PresetTowerState {
   lifts = assignLiftBanks(lifts);
 
   // Central east-west corridor spine (row 4) and front entrance spine (col 4, rows 5..9)
-  // Stairs sit BESIDE the corridor (never replacing walkable tiles) and keep (f+1, col, row) strictly empty
-  // so the stairwell opening from the floor below is clearly visible and connects directly to the upper corridor!
+  // Stairs sit BESIDE a walkable tile on f, keep (f+1, col, row) strictly empty as the open stairwell,
+  // and arrive on the OPPOSITE side on floor f+1 directly into a connected walkable tile!
   for (let f = minFloor; f <= maxFloor; f++) {
     for (let c = 0; c < 10; c++)
       rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, c, 4));
@@ -150,16 +150,26 @@ function createTower(demo: boolean): PresetTowerState {
       rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, 4, r));
   }
   if (demo) {
-    // Staggered stairs across B2..1F so every floor above has an unobstructed empty stairwell opening beside row 4!
+    // Staggered stairs across B2..1F:
+    // - Even floors (B2, 0F) at (5,5) facing West (enter from col 4 -> climb East -> exit onto opposite East (6,5)!)
+    // - Odd floors (B1, 1F) at (3,5) facing East (enter from col 4 -> climb West -> exit onto opposite West (2,5)!)
     rooms.push(
-      makeRoom("stairs", -2, 9, 3, 0),
-      makeRoom("stairs", -1, 3, 3, 0),
-      makeRoom("stairs", 0, 9, 3, 0),
-      makeRoom("stairs", 1, 3, 3, 0),
+      makeRoom("stairs", -2, 5, 5, 3),
+      makeRoom("corridor", -1, 6, 5),
+      makeRoom("stairs", -1, 3, 5, 1),
+      makeRoom("lobby", 0, 2, 5),
+      makeRoom("stairs", 0, 5, 5, 3),
+      makeRoom("corridor", 1, 6, 5),
+      makeRoom("stairs", 1, 3, 5, 1),
+      makeRoom("corridor", 2, 2, 5),
     );
   } else {
-    // Starter 2-floor tower: 0F stair at (9,3) opens cleanly into empty (9,3) on 1F next to (9,4) corridor
-    rooms.push(makeRoom("stairs", 0, 9, 3, 0));
+    // Starter 2-floor tower: 0F stair at (5,5) faces West (enter from 0F lobby (4,5))
+    // and exits onto the OPPOSITE East side on 1F at (6,5) corridor, keeping 1F (5,5) open!
+    rooms.push(
+      makeRoom("stairs", 0, 5, 5, 3),
+      makeRoom("corridor", 1, 6, 5),
+    );
   }
 
   if (demo) {

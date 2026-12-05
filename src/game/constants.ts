@@ -113,8 +113,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     minFloor: MIN_FLOOR,
     maxFloor: MAX_FLOOR_CAP,
     minStars: 1,
-    color: "#e2e8f0",
-    accentColor: "#64748b",
+    color: "#14b8a6",
+    accentColor: "#0f766e",
     labelEn: "Corridor",
     labelZh: "走廊通道",
     descEn: "Walkable 2D hallway connecting rooms, lift wells, queues & stairs.",
@@ -629,6 +629,19 @@ export function dirToDelta(dir: CardinalDir): { dCol: number; dRow: number } {
       return { dCol: 1, dRow: 0 };
     case "w":
       return { dCol: -1, dRow: 0 };
+  }
+}
+
+export function oppositeCardinal(dir: CardinalDir): CardinalDir {
+  switch (dir) {
+    case "n":
+      return "s";
+    case "s":
+      return "n";
+    case "e":
+      return "w";
+    case "w":
+      return "e";
   }
 }
 

@@ -86,6 +86,33 @@ export function oppositeDir(dir: CardinalDir): CardinalDir {
   }
 }
 
+/**
+ * Shared local (lx, lz) workstation coordinates inside a 3x2 Commercial Office (facing local +Z).
+ * Used identically by RoomModels (desks & chairs) and AgentsRenderer (seated workers) so
+ * seated commuters align to the exact swivel chair position in all 4 room rotations!
+ */
+export function getCommercialWorkstations(innerW: number, innerD: number): Array<{
+  deskX: number;
+  deskZ: number;
+  chairX: number;
+  chairZ: number;
+}> {
+  const cols = [-innerW * 0.28, 0, innerW * 0.28];
+  const rows = [-innerD * 0.26, innerD * 0.12];
+  const list: Array<{ deskX: number; deskZ: number; chairX: number; chairZ: number }> = [];
+  for (const deskZ of rows) {
+    for (const deskX of cols) {
+      list.push({
+        deskX,
+        deskZ,
+        chairX: deskX,
+        chairZ: deskZ + 0.42,
+      });
+    }
+  }
+  return list;
+}
+
 export const CARTOON_PALETTE = {
   grassLight: "#7cd96f",
   grassMid: "#5ec455",
@@ -101,8 +128,8 @@ export const CARTOON_PALETTE = {
   concreteLight: "#e2e8f0",
   concreteMid: "#cbd5e1",
   concreteDark: "#94a3b8",
-  terrazzoBase: "#f1ede4",
-  terrazzoBorder: "#cbd5e1",
+  terrazzoBase: "#1e6f78",
+  terrazzoBorder: "#0f4c5c",
   trimCream: "#fff7e6",
   trimSlate: "#475569",
   woodWarm: "#d99b66",

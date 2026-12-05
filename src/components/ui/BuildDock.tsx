@@ -260,10 +260,20 @@ export function BuildDock() {
   const [hoveredTool, setHoveredTool] = useState<ToolItem | null>(null);
 
   const maxUnlockedFloor = getMaxUnlockedFloor(stars, sandboxMode);
-  const floorList: number[] = [];
-  for (let f = maxUnlockedFloor; f >= MIN_FLOOR; f--) {
-    floorList.push(f);
+  const builtFloorsSet = new Set<number>();
+  for (const r of rooms) {
+    builtFloorsSet.add(r.floor);
   }
+  for (const l of lifts) {
+    for (let f = l.minFloor; f <= l.maxFloor; f++) {
+      builtFloorsSet.add(f);
+    }
+  }
+  // Only show built floors in the left-hand floor selector (plus activeFloor if stepped onto a new floor to build)
+  builtFloorsSet.add(activeFloor);
+  const floorList: number[] = Array.from(builtFloorsSet)
+    .filter((f) => f >= MIN_FLOOR && f <= maxUnlockedFloor)
+    .sort((a, b) => b - a);
 
   // Hovered cell status evaluation (2D floorplate: floor, col, row)
   let hoverPill: ReactNode = null;

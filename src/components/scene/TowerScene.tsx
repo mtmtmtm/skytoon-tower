@@ -290,6 +290,12 @@ function CameraRig() {
       makeDefault
       enableDamping
       dampingFactor={0.08}
+      screenSpacePanning
+      mouseButtons={{
+        LEFT: THREE.MOUSE.PAN,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.ROTATE,
+      }}
       enableRotate={!(shiftHeld && (activeTool === "corridor" || activeTool === "lobby"))}
       enablePan={!(shiftHeld && (activeTool === "corridor" || activeTool === "lobby"))}
       target={CAMERA_PRESETS.iso_right.target}

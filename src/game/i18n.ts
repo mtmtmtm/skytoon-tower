@@ -188,10 +188,10 @@ const DICT = {
     helpFloorplate3:
       "Use the floating Floor Control Bar (or Q / E keys) to step floor-by-floor. Toggle Floor View to slice upper floors cleanly while building, or Full Tower to admire the whole skyscraper!",
     helpCameraTitle: "Bird's-Eye Camera Controls",
-    helpCameraOrbit: "Left-drag to orbit around the 3D tower and inspect corridors from every angle.",
-    helpCameraPan: "Right-drag (or Shift + Left-drag) to pan smoothly across the floorplate.",
+    helpCameraOrbit: "Right-hold + drag to orbit/rotate around the 3D tower (quick right-click cancels/deselects).",
+    helpCameraPan: "Left-hold + drag to pan smoothly across the floorplate (quick left-click selects or builds).",
     helpCameraZoom: "Mouse wheel to zoom in on lift queues or out to see the entire skyline.",
-    helpCameraPresets: "Use Cam pills (Iso R / Iso L / Front / Bird's-Eye) for instant angles.",
+    helpCameraPresets: "Use Cam pills (Iso R / Iso L / Front / Bird's-Eye / Top 2D / Front 2D) for instant angles.",
     helpEcosystemTitle: "Building Ecosystem & Footprints",
     helpEcoCarpark:
       "Car Park (2×2, B2–B1): Cars drive down the ramp and park in bays—connect a Corridor to your lift bank!",
@@ -543,10 +543,10 @@ const DICT = {
     helpFloorplate3:
       "使用畫面側邊的「樓層控制列」或按 Q / E 鍵快速上下切換樓層；開啟「單層剖面」可切開上方樓層清楚編輯，切回「全棟檢視」欣賞完整摩天大樓！",
     helpCameraTitle: "鳥瞰 3D 視角操作",
-    helpCameraOrbit: "滑鼠左鍵拖曳：環繞旋轉 3D 大樓，從各角度檢視 10×10 平面走廊。",
-    helpCameraPan: "滑鼠右鍵拖曳（或 Shift + 左鍵）：在樓層平面間流暢平移視角。",
+    helpCameraOrbit: "按住滑鼠右鍵拖曳：環繞旋轉 3D 大樓（輕點右鍵取消建造／取消選取）。",
+    helpCameraPan: "按住滑鼠左鍵拖曳：在樓層平面間流暢平移視角（輕點左鍵選取或建造）。",
     helpCameraZoom: "滾輪縮放：拉近觀察電梯排隊人龍，或拉遠俯瞰整棟天際線。",
-    helpCameraPresets: "點擊右下「視角」按鈕可一鍵切換鳥瞰右、鳥瞰左、正面剖面與高空鳥瞰。",
+    helpCameraPresets: "點擊右下「視角」按鈕可一鍵切換鳥瞰右／左、正面、高空、2D 俯視與 2D 正視。",
     helpEcosystemTitle: "大樓設施生態系與佔地規格",
     helpEcoCarpark:
       "地下停車場（2×2，B2–B1）：車輛沿車道駛入停車格，記得用走廊連接電梯井！",

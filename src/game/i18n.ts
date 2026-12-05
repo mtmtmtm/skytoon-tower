@@ -1,4 +1,4 @@
-import type { CardinalDir, Language, RushPhase } from "./types";
+import type { CardinalDir, Language, RushPhase, Season } from "./types";
 
 const DICT = {
   en: {
@@ -12,7 +12,6 @@ const DICT = {
     parkedCars: "Parked Cars",
     happiness: "Happiness",
     avgWait: "Lift Wait",
-    activeFloor: "Floor",
     floorViewShort: "Slice",
     fullTowerShort: "Full",
     maxQueue: "Max Queue",
@@ -21,8 +20,6 @@ const DICT = {
     noActiveQueues: "No passengers are waiting for a lift.",
     pause: "Pause",
     analytics: "Traffic",
-    save: "Save",
-    load: "Load",
     towerMenu: "Tower",
     demoTower: "Load Demo Tower",
     newTower: "Start Fresh Tower",
@@ -36,7 +33,6 @@ const DICT = {
     // Star Tooltip
     starRating: "Tower Rating",
     maxStarReached: "Maximum 5★ Skyscraper Master!",
-    nextStarGoal: "Next Star Goal",
     reqPopulation: "Population",
     reqSatisfaction: "Happiness",
     reqMaxWait: "Avg Lift Wait",
@@ -60,6 +56,7 @@ const DICT = {
     // BuildDock Categories & Tools
     catTools: "Tools",
     catZones: "Zones & Paths",
+    catServices: "Services & Landmarks",
     catTransit: "Transit",
     toolSelect: "Select",
     toolDemolish: "Demolish",
@@ -77,6 +74,7 @@ const DICT = {
     toolDemolishDesc: "Remove a room, corridor, or lift well for a partial refund.",
     free: "Free",
     floorRange: "Floors",
+    floorOnly: "Floor",
     footprintLabel: "Size",
     upkeepLabel: "Upkeep",
     singleCarWellShort: "1 Car / Well",
@@ -93,7 +91,6 @@ const DICT = {
     overlayZones: "Zones",
 
     // Camera Presets
-    camLabel: "Cam",
     camIsoRight: "Iso R",
     camIsoLeft: "Iso L",
     camFront: "Front",
@@ -103,10 +100,6 @@ const DICT = {
 
     // Inspector Panel
     inspectorTitleRoom: "Room Inspector",
-    inspectorTitleLift: "Lift Well Control",
-    location: "Location",
-    footprint: "Footprint",
-    facing: "Facing",
     doorFacing: "Door Facing",
     styleVariant: "Style",
     connectedOk: "Corridor Connected",
@@ -124,14 +117,12 @@ const DICT = {
     cabinFullBadge: "FULL!",
     fullRejectionsToday: "Full Rejections",
     tripsToday: "Trips Today",
-    speedRate: "Speed",
     dispatchPolicy: "Dispatch Policy",
     upgrades: "Shaft Span",
     extendUp: "Extend Up (+1F)",
     extendDown: "Extend Down (-1F)",
     capacityTip: "Need more capacity? Build another Lift Well side-by-side along the corridor!",
     cabinStatus: "Live Cabin",
-    cabinLabel: "Car",
     stateIdle: "Idle",
     stateMoving: "Moving",
     stateDoorsOpen: "Boarding",
@@ -161,7 +152,6 @@ const DICT = {
     floorCongestion: "Floor Congestion Monitor",
     clickFloorToJump: "Click a floor row to jump & slice cutaway",
     waitingQueue: "waiting",
-    queuePeakShort: "max",
     fullBadgeShort: "FULL",
     financialSummary: "Daily Cashflow",
     income: "Income",
@@ -306,13 +296,11 @@ const DICT = {
     slotEmpty: "Empty Slot",
     slotEmptyHint: "Save your current tower layout here.",
     slotRoomsLifts: "Rooms / Lifts",
-    slotSavedAt: "Saved",
     slotNamePlaceholder: "Tower name...",
     saveHere: "Save",
     loadSlot: "Load",
     deleteSlot: "Delete",
     saveSuccessToast: "Tower saved!",
-    loadSuccessToast: "Tower loaded!",
     deleteSuccessToast: "Slot cleared.",
     shareExportTitle: "Export Share Code / Backup",
     shareExportDesc: "Copy your tower JSON share code or download a .json backup file.",
@@ -357,6 +345,96 @@ const DICT = {
       "Click any commuter in 3D (or the golden VIP Inspecting! pill) to open the Commuter Inspector and see their live stress, queue position & route.",
     helpVipTip3:
       "Open Saves in the top bar for 3 manual slots + Auto-Save, or export/import JSON Share Codes to back up and share your skyscraper.",
+
+    // Classic SimTower Facilities, Calendar, Fires & Housekeeping
+    toolHousekeeping: "Housekeeping",
+    toolMedical: "Medical",
+    toolMetro: "Metro B2",
+    toolCathedral: "Cathedral",
+    toolLiftService: "Service Lift",
+    tagMedicalCare: "Medical Care +8%",
+    weekendBadge: "WEEKEND",
+    weekdayBadge: "WEEKDAY",
+    towerRatingBadge: "TOWER",
+    fireAlertTitle: "FIRE ALERT",
+    fireOnFloorPrefix: "on",
+    onFireCardTitle: "ON FIRE!",
+    fireIntensityLabel: "Fire Intensity",
+    jumpToFire: "Jump to Fire",
+    callFireCopter: "Fire Copter",
+    insufficientFundsShort: "Insufficient funds",
+    triggerFireDrillBtn: "Fire Drill",
+    fireDrillHint: "Ignite a drill fire in a connected tenant room to test response",
+    fireDrillActiveHint: "A fire is already burning!",
+    hotelCleanliness: "Cleanliness",
+    cleanStatusClean: "Sparkling Clean",
+    cleanStatusDirty: "Needs Housekeeping",
+    cleanStatusInfested: "Pest Infested!",
+    pestRiskIn: "Pest risk in",
+    hotelDirtyHint: "Build Housekeeping (2★) & a Service Lift for automatic cleaning.",
+    hotelInfestedHint: "Closed to guests until Housekeeping cleans this suite!",
+    metroDocked: "Subway Train Docked!",
+    metroNextTrain: "Awaiting Next Train",
+    roleHousekeeper: "Housekeeper",
+    roleFirefighter: "Firefighter",
+    housekeeperBadgeNote:
+      "Dispatched from Housekeeping via Service Lifts to clean dirty Hotel suites before pests infest!",
+    firefighterBadgeNote:
+      "Security fire crew racing via Service Lifts to extinguish active tower fires!",
+    staffOnlyBadge: "Staff Only",
+    serviceLiftNote:
+      "Staff-only well: exclusively serves Housekeepers & Security Firefighters.",
+    dirtyHotelsLabel: "Dirty Hotels",
+    activeFiresLabel: "Active Fires",
+    simTowerMilestones: "SimTower Milestones",
+    towerRatingMilestoneHint: "5★ + Connected Sky Cathedral",
+    towerRatingUnlocked: "Unlocked!",
+    towerRatingLocked: "Locked",
+
+    // Hotel Check-In, Hotel Facilities & Condo Ownership
+    catHotel: "Hotel & Resort",
+    toolHotelCounter: "Check-In",
+    toolHotelSingle: "Single 2×1",
+    toolGym: "Gym",
+    toolPool: "Pool",
+    toolConference: "Conference",
+    toolHotelRestaurant: "Bistro",
+    tagHotelAmenity: "Hotel Amenity +8%",
+    tagNoHotelCounter: "Needs Hotel Counter -25%",
+    hotelNoCounterWarn: "No connected Hotel Counter — guests cannot check in until you build one!",
+    condoOwnershipTitle: "Sold Condo Ownership",
+    condoSaleLabel: "Initial Sale Price",
+    condoMgmtFeeLabel: "Daily Management Fee",
+    condoBuybackLabel: "Owner Buyback on Delete",
+    demolishBuybackBtn: "Buy Back & Demolish",
+
+    // Classic SimTower Seasons, Santa, Vacancy, Rent Tiers & Quarterly Reports
+    seasonSpring: "Spring",
+    seasonSummer: "Summer",
+    seasonAutumn: "Autumn",
+    seasonWinter: "Winter",
+    yearPrefix: "Y",
+    quarterPrefix: "Q",
+    santaFlyingBadge: "🎅 Santa!",
+    vacantBannerTitle: "VACANT — FOR LEASE",
+    vacantBannerHint:
+      "Tenant moved out due to low satisfaction! Improve lifts, add amenities, or lower rent to attract a new tenant.",
+    vacantCountLabel: "Vacant",
+    rentTierTitle: "Rent / Pricing Tier",
+    rentTierHint:
+      "Lower rent boosts happiness; higher rent earns +25% at a satisfaction cost.",
+    rentTierLow: "Low (-20%)",
+    rentTierNormal: "Normal",
+    rentTierHigh: "High (+25%)",
+    quarterReportTitle: "Quarterly Evaluation Report",
+    quarterIncomeLabel: "Quarter Income",
+    quarterUpkeepLabel: "Quarter Upkeep",
+    quarterNetLabel: "Net Profit",
+    quarterPopLabel: "Population",
+    quarterSatLabel: "Avg Satisfaction",
+    quarterVacantLabel: "Vacant Rooms",
+    quarterGradeLabel: "Quarter Grade",
+    quarterContinueBtn: "Continue Building!",
   },
   zh: {
     // Brand & TopBar
@@ -369,7 +447,6 @@ const DICT = {
     parkedCars: "停車數",
     happiness: "滿意度",
     avgWait: "候梯時間",
-    activeFloor: "目前樓層",
     floorViewShort: "剖面",
     fullTowerShort: "全棟",
     maxQueue: "最長排隊",
@@ -378,8 +455,6 @@ const DICT = {
     noActiveQueues: "目前沒有乘客排隊候梯。",
     pause: "暫停",
     analytics: "人流分析",
-    save: "存檔",
-    load: "讀檔",
     towerMenu: "大樓",
     demoTower: "載入示範大樓",
     newTower: "全新空白大樓",
@@ -393,7 +468,6 @@ const DICT = {
     // Star Tooltip
     starRating: "大樓星級評等",
     maxStarReached: "已達成最高 5★ 摩天大樓大師！",
-    nextStarGoal: "下一星級目標",
     reqPopulation: "大樓人潮",
     reqSatisfaction: "平均滿意度",
     reqMaxWait: "平均候梯",
@@ -417,6 +491,7 @@ const DICT = {
     // BuildDock Categories & Tools
     catTools: "操作",
     catZones: "設施與走廊",
+    catServices: "服務與地標",
     catTransit: "垂直動線",
     toolSelect: "選取",
     toolDemolish: "拆除",
@@ -434,6 +509,7 @@ const DICT = {
     toolDemolishDesc: "拆除指定房間、走廊或電梯井並退還部分建置費。",
     free: "免費",
     floorRange: "適用樓層",
+    floorOnly: "限定樓層",
     footprintLabel: "佔地",
     upkeepLabel: "日維運",
     singleCarWellShort: "單井單梯",
@@ -450,7 +526,6 @@ const DICT = {
     overlayZones: "分區",
 
     // Camera Presets
-    camLabel: "視角",
     camIsoRight: "鳥瞰右",
     camIsoLeft: "鳥瞰左",
     camFront: "正面剖面",
@@ -460,10 +535,6 @@ const DICT = {
 
     // Inspector Panel
     inspectorTitleRoom: "設施詳情",
-    inspectorTitleLift: "電梯井調度中心",
-    location: "座標位置",
-    footprint: "佔地格局",
-    facing: "房間朝向",
     doorFacing: "開門方向",
     styleVariant: "裝潢樣式",
     connectedOk: "已連通走廊",
@@ -481,14 +552,12 @@ const DICT = {
     cabinFullBadge: "滿載！",
     fullRejectionsToday: "今日滿載拒登",
     tripsToday: "今日趟次",
-    speedRate: "運行速度",
     dispatchPolicy: "電梯調度策略",
     upgrades: "井道樓層延伸",
     extendUp: "向上延伸 (+1F)",
     extendDown: "向下延伸 (-1F)",
     capacityTip: "運能不足？請在走廊旁並排增建新的電梯井！",
     cabinStatus: "即時車廂狀態",
-    cabinLabel: "車廂",
     stateIdle: "待命中",
     stateMoving: "運行中",
     stateDoorsOpen: "開門上下客",
@@ -518,7 +587,6 @@ const DICT = {
     floorCongestion: "各樓層壅塞監控",
     clickFloorToJump: "點擊任一樓層立即切換剖面前往檢視",
     waitingQueue: "人排隊",
-    queuePeakShort: "最長",
     fullBadgeShort: "滿載",
     financialSummary: "每日收支總覽",
     income: "總收入",
@@ -663,13 +731,11 @@ const DICT = {
     slotEmpty: "空白欄位",
     slotEmptyHint: "可將目前的大樓進度儲存在此欄位。",
     slotRoomsLifts: "房間 / 電梯",
-    slotSavedAt: "儲存時間",
     slotNamePlaceholder: "輸入大樓名稱…",
     saveHere: "儲存",
     loadSlot: "載入",
     deleteSlot: "刪除",
     saveSuccessToast: "大樓存檔成功！",
-    loadSuccessToast: "大樓載入完成！",
     deleteSuccessToast: "已清除存檔欄位。",
     shareExportTitle: "匯出分享碼與備份檔",
     shareExportDesc: "一鍵複製大樓 JSON 分享碼，或下載 .json 檔案備份保存。",
@@ -714,6 +780,96 @@ const DICT = {
       "點擊 3D 畫面中的任何乘客（或金色 VIP 評鑑中標籤）即可查看壓力值、排隊順位與行進路線！",
     helpVipTip3:
       "開啟上方「存檔管理」可管理 3 個手動存檔槽與自動存檔，也能匯出／匯入 JSON 分享碼。",
+
+    // Classic SimTower Facilities, Calendar, Fires & Housekeeping
+    toolHousekeeping: "房務清潔室",
+    toolMedical: "醫療中心",
+    toolMetro: "地下捷運站",
+    toolCathedral: "雲端大教堂",
+    toolLiftService: "勤務電梯",
+    tagMedicalCare: "醫療保障 +8%",
+    weekendBadge: "週末人潮",
+    weekdayBadge: "平日上班",
+    towerRatingBadge: "摩天傳奇",
+    fireAlertTitle: "火災警報",
+    fireOnFloorPrefix: "失火樓層",
+    onFireCardTitle: "火警燃燒中！",
+    fireIntensityLabel: "火勢強度",
+    jumpToFire: "前往火場",
+    callFireCopter: "呼叫消防直升機",
+    insufficientFundsShort: "資金不足",
+    triggerFireDrillBtn: "消防演練",
+    fireDrillHint: "在已連通的租戶房間觸發演練火警，測試消防應變速度",
+    fireDrillActiveHint: "目前已有進行中的火警！",
+    hotelCleanliness: "房務清潔狀態",
+    cleanStatusClean: "乾淨整潔",
+    cleanStatusDirty: "待房務清潔",
+    cleanStatusInfested: "蟲害停業中！",
+    pestRiskIn: "蟲害倒數",
+    hotelDirtyHint: "建造「房務清潔室 (2★)」與勤務電梯即可自動派員清潔。",
+    hotelInfestedHint: "蟲害停業中，須待房務員完成清潔後方可恢復接客！",
+    metroDocked: "捷運列車進站中！",
+    metroNextTrain: "等待下一班列車",
+    roleHousekeeper: "房務員",
+    roleFirefighter: "消防保全",
+    housekeeperBadgeNote:
+      "由房務清潔室派遣，搭乘勤務電梯迅速清潔退房後的飯店套房，防止蟲害停業！",
+    firefighterBadgeNote:
+      "保全消防隊員緊急出動！正搭乘勤務電梯趕往火場撲滅大樓火勢！",
+    staffOnlyBadge: "員工專用",
+    serviceLiftNote:
+      "員工專用梯：僅供房務員與消防保全迅速穿梭各樓層。",
+    dirtyHotelsLabel: "待清潔客房",
+    activeFiresLabel: "進行中火警",
+    simTowerMilestones: "經典高塔里程碑",
+    towerRatingMilestoneHint: "5★ + 連通雲端大教堂",
+    towerRatingUnlocked: "已達成！",
+    towerRatingLocked: "未達成",
+
+    // Hotel Check-In, Hotel Facilities & Condo Ownership
+    catHotel: "飯店與設施",
+    toolHotelCounter: "飯店櫃檯",
+    toolHotelSingle: "單人房",
+    toolGym: "健身房",
+    toolPool: "游泳池",
+    toolConference: "會議室",
+    toolHotelRestaurant: "飯店餐廳",
+    tagHotelAmenity: "飯店設施加成 +8%",
+    tagNoHotelCounter: "缺飯店櫃檯 -25%",
+    hotelNoCounterWarn: "尚未建造連通的「飯店櫃檯」——旅客無法辦理入住！",
+    condoOwnershipTitle: "已售出住宅產權",
+    condoSaleLabel: "初始售屋收入",
+    condoMgmtFeeLabel: "每日管理費收入",
+    condoBuybackLabel: "拆除買回賠償金",
+    demolishBuybackBtn: "買回並拆除",
+
+    // Classic SimTower Seasons, Santa, Vacancy, Rent Tiers & Quarterly Reports
+    seasonSpring: "春季",
+    seasonSummer: "夏季",
+    seasonAutumn: "秋季",
+    seasonWinter: "冬季",
+    yearPrefix: "第",
+    quarterPrefix: "Q",
+    santaFlyingBadge: "🎅 聖誕老人！",
+    vacantBannerTitle: "空置招租中",
+    vacantBannerHint:
+      "滿意度過低導致退租！改善電梯、增設設施或調降租金即可吸引新租戶入住。",
+    vacantCountLabel: "空置",
+    rentTierTitle: "租金／定價策略",
+    rentTierHint:
+      "低價可提升滿意度，高價可增加 +25% 收益但會降低滿意度。",
+    rentTierLow: "優惠 (-20%)",
+    rentTierNormal: "標準",
+    rentTierHigh: "高價 (+25%)",
+    quarterReportTitle: "季度營運評估報告",
+    quarterIncomeLabel: "本季總收入",
+    quarterUpkeepLabel: "本季總維運",
+    quarterNetLabel: "本季淨利",
+    quarterPopLabel: "大樓人潮",
+    quarterSatLabel: "平均滿意度",
+    quarterVacantLabel: "空置房間",
+    quarterGradeLabel: "本季評級",
+    quarterContinueBtn: "繼續建造大樓！",
   },
 } as const;
 
@@ -753,6 +909,38 @@ export function formatDirectionLabel(lang: Language, dir: CardinalDir): string {
     case "w":
       return t(lang, "dirWest");
   }
+}
+
+export function getSeasonLabel(lang: Language, season: Season): string {
+  switch (season) {
+    case "spring":
+      return t(lang, "seasonSpring");
+    case "summer":
+      return t(lang, "seasonSummer");
+    case "autumn":
+      return t(lang, "seasonAutumn");
+    case "winter":
+      return t(lang, "seasonWinter");
+  }
+}
+
+export function getSeasonIcon(season: Season): string {
+  switch (season) {
+    case "spring":
+      return "🌸";
+    case "summer":
+      return "☀️";
+    case "autumn":
+      return "🍁";
+    case "winter":
+      return "❄️";
+  }
+}
+
+export function formatYearQuarterLabel(lang: Language, year: number, quarter: 1 | 2 | 3 | 4): string {
+  return lang === "zh"
+    ? `${t(lang, "yearPrefix")}${year}年 · ${t(lang, "quarterPrefix")}${quarter}`
+    : `${t(lang, "yearPrefix")}${year} · ${t(lang, "quarterPrefix")}${quarter}`;
 }
 
 export function formatMoney(amount: number): string {

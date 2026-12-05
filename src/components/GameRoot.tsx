@@ -13,6 +13,7 @@ import { useGameStore } from "@/store/useGameStore";
 import { BuildDock } from "@/components/ui/BuildDock";
 import { HelpModal } from "@/components/ui/HelpModal";
 import { InspectorPanel } from "@/components/ui/InspectorPanel";
+import { QuarterlyReportModal } from "@/components/ui/QuarterlyReportModal";
 import { SaveLoadModal } from "@/components/ui/SaveLoadModal";
 import { ToastFeed } from "@/components/ui/ToastFeed";
 import { TopBar } from "@/components/ui/TopBar";
@@ -331,6 +332,11 @@ export function GameRoot() {
 
       const store = useGameStore.getState();
 
+      if (store.quarterlyReport) {
+        if (e.key === "Escape") store.dismissQuarterlyReport();
+        return;
+      }
+
       if (store.showSaveModal) {
         if (e.key === "Escape") store.setShowSaveModal(false);
         return;
@@ -461,6 +467,7 @@ export function GameRoot() {
       <BuildDock />
       <HelpModal />
       <SaveLoadModal />
+      <QuarterlyReportModal />
     </div>
   );
 }

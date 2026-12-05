@@ -280,6 +280,123 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
     }
   });
 
+  it("plays all 5 classic SimTower SFX cleanly and handles missing createBuffer in extinguish", () => {
+    installMockAudioContext();
+
+    // 1) fire_alarm: 3 filtered klaxon pulses (880Hz -> 660Hz -> 880Hz)
+    playSound("fire_alarm", false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(3);
+    expect(activeCtx!.filters.length).toBe(3);
+    expect(activeCtx!.oscillators.every((o) => o.start.mock.calls.length === 1)).toBe(true);
+
+    // 2) extinguish: filtered white-noise water spray + relief chime (C5 -> G5 + shimmer)
+    const beforeExtinguishOscs = activeCtx!.oscillators.length;
+    const beforeExtinguishBufs = activeCtx!.bufferSources.length;
+    playSound("extinguish", false, 0.85);
+    expect(activeCtx!.bufferSources.length).toBe(beforeExtinguishBufs + 1);
+    expect(activeCtx!.bufferSources[0].start).toHaveBeenCalledTimes(1);
+    expect(activeCtx!.oscillators.length).toBe(beforeExtinguishOscs + 3);
+
+    // 3) clean: 4-note sparkling shimmer arpeggio (C6 -> E6 -> G6 -> C7)
+    const beforeClean = activeCtx!.oscillators.length;
+    playSound("clean", false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(beforeClean + 4);
+
+    // 4) metro_arrive: subway rumble + two-tone Japanese/metro station chime (E5 -> A5)
+    const beforeMetro = activeCtx!.oscillators.length;
+    playSound("metro_arrive", false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(beforeMetro + 6);
+
+    // 5) wedding_bells: resonant Cathedral 4-bell carillon with overtones & harmony bed
+    const beforeWedding = activeCtx!.oscillators.length;
+    playSound("wedding_bells", false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(beforeWedding + 13);
+    expect(activeCtx!.oscillators.every((o) => o.start.mock.calls.length === 1)).toBe(true);
+
+    // Verify extinguish gracefully handles minimal AudioContext without createBuffer
+    resetAudioState();
+    let minimalCtx: MinimalAudioContext | null = null;
+    class MinimalAudioContext {
+      state: AudioContextState = "running";
+      currentTime = 2.0;
+      destination = {};
+      oscillators: Array<{ start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }> = [];
+      constructor() {
+        minimalCtx = this;
+      }
+      createOscillator() {
+        const osc = {
+          type: "sine" as OscillatorType,
+          frequency: createMockParam(440),
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+        this.oscillators.push(osc);
+        return osc;
+      }
+      createGain() {
+        return { gain: createMockParam(1), connect: vi.fn(), disconnect: vi.fn() };
+      }
+      createBiquadFilter() {
+        return {
+          type: "lowpass" as BiquadFilterType,
+          frequency: createMockParam(1000),
+          Q: createMockParam(1),
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+      }
+    }
+    vi.stubGlobal("AudioContext", MinimalAudioContext);
+    expect(() => playSound("extinguish", false, 0.8)).not.toThrow();
+    expect(minimalCtx).not.toBeNull();
+    expect(minimalCtx!.oscillators.length).toBe(3);
+  });
+
+  it("enforces cooldowns and mute/volume rules on SimTower SFX (fire_alarm, clean, metro_arrive)", () => {
+    installMockAudioContext();
+
+    // Muted or near-zero volume blocks all new SimTower SFX
+    playSound("fire_alarm", true, 0.9);
+    playSound("extinguish", true, 0.9);
+    playSound("clean", true, 0.9);
+    playSound("metro_arrive", true, 0.9);
+    playSound("wedding_bells", false, 0.005);
+    expect(activeCtx).toBeNull();
+
+    // fire_alarm cooldown (1800ms)
+    playSound("fire_alarm", false, 0.8);
+    const afterFire1 = activeCtx!.oscillators.length;
+    expect(afterFire1).toBe(3);
+    playSound("fire_alarm", false, 0.8);
+    expect(activeCtx!.oscillators.length).toBe(afterFire1);
+    vi.advanceTimersByTime(1900);
+    playSound("fire_alarm", false, 0.8);
+    expect(activeCtx!.oscillators.length).toBe(afterFire1 + 3);
+
+    // clean cooldown (900ms)
+    const beforeClean = activeCtx!.oscillators.length;
+    playSound("clean", false, 0.8);
+    expect(activeCtx!.oscillators.length).toBe(beforeClean + 4);
+    playSound("clean", false, 0.8);
+    expect(activeCtx!.oscillators.length).toBe(beforeClean + 4);
+    vi.advanceTimersByTime(950);
+    playSound("clean", false, 0.8);
+    expect(activeCtx!.oscillators.length).toBe(beforeClean + 8);
+
+    // metro_arrive cooldown (2500ms)
+    const beforeMetro = activeCtx!.oscillators.length;
+    playSound("metro_arrive", false, 0.8);
+    expect(activeCtx!.oscillators.length).toBe(beforeMetro + 6);
+    playSound("metro_arrive", false, 0.8);
+    expect(activeCtx!.oscillators.length).toBe(beforeMetro + 6);
+    vi.advanceTimersByTime(2600);
+    playSound("metro_arrive", false, 0.8);
+    expect(activeCtx!.oscillators.length).toBe(beforeMetro + 12);
+  });
+
   it("gracefully no-ops when AudioContext is absent (SSR / headless)", () => {
     vi.stubGlobal("AudioContext", undefined);
     vi.stubGlobal("webkitAudioContext", undefined);
@@ -287,9 +404,74 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
     expect(() => unlockAudio()).not.toThrow();
     expect(() => playSound("build", false, 0.85)).not.toThrow();
     expect(() => playSound("vip", false, 0.85)).not.toThrow();
+    expect(() => playSound("fire_alarm", false, 0.85)).not.toThrow();
+    expect(() => playSound("extinguish", false, 0.85)).not.toThrow();
+    expect(() => playSound("clean", false, 0.85)).not.toThrow();
+    expect(() => playSound("metro_arrive", false, 0.85)).not.toThrow();
+    expect(() => playSound("wedding_bells", false, 0.85)).not.toThrow();
+    expect(() => playSound("quarter_report", false, 0.85)).not.toThrow();
+    expect(() => playSound("treasure", false, 0.85)).not.toThrow();
+    expect(() => playSound("santa_bells", false, 0.85)).not.toThrow();
     expect(() => setAmbientAudio(true, false, 0.6)).not.toThrow();
     expect(() => setAmbientAudio(false, true, 0)).not.toThrow();
     expect(() => updateLiftMotorAudio(2, 0.8, false, 0.85)).not.toThrow();
     expect(() => updateLiftMotorAudio(0, 0, true, 0)).not.toThrow();
+  });
+
+  it("plays quarter_report, treasure, and santa_bells with mute, volume, cooldown, and reset", () => {
+    installMockAudioContext();
+
+    playSound("quarter_report", true, 0.9);
+    playSound("treasure", true, 0.9);
+    playSound("santa_bells", true, 0.9);
+    playSound("quarter_report", false, 0.005);
+    playSound("treasure", false, 0);
+    playSound("santa_bells", false, 0.01);
+    expect(activeCtx).toBeNull();
+
+    // Quarterly report: 3 brass saws + 3 marimba triangles
+    playSound("quarter_report", false, 1);
+    expect(activeCtx).not.toBeNull();
+    expect(activeCtx!.oscillators.length).toBe(6);
+    expect(activeCtx!.filters.length).toBe(3);
+    expect(activeCtx!.oscillators.every((o) => o.start.mock.calls.length === 1)).toBe(true);
+    const fullVolPeak = activeCtx!.gains[0].gain.linearRampToValueAtTime.mock
+      .calls[0][0] as number;
+
+    // Second report is not throttled, and peak gain scales with master volume
+    playSound("quarter_report", false, 0.5);
+    expect(activeCtx!.oscillators.length).toBe(12);
+    const halfVolPeak = activeCtx!.gains[6].gain.linearRampToValueAtTime.mock
+      .calls[0][0] as number;
+    expect(fullVolPeak).toBeGreaterThan(0);
+    expect(halfVolPeak).toBeCloseTo(fullVolPeak * 0.5, 5);
+
+    // Treasure: 4-note ascending coin arpeggio + 2 shimmer partials
+    const beforeTreasure = activeCtx!.oscillators.length;
+    playSound("treasure", false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(beforeTreasure + 6);
+    playSound("treasure", false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(beforeTreasure + 12);
+
+    // Santa bells: 4 high jingle bells × fundamental + octave partial, then a 2000ms cooldown
+    const beforeSanta = activeCtx!.oscillators.length;
+    playSound("santa_bells", false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(beforeSanta + 8);
+    playSound("santa_bells", false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(beforeSanta + 8);
+
+    vi.advanceTimersByTime(2100);
+    playSound("santa_bells", false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(beforeSanta + 16);
+
+    // Immediate replay is throttled again until resetAudioState clears the cooldown
+    playSound("santa_bells", false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(beforeSanta + 16);
+
+    resetAudioState();
+    playSound("santa_bells", false, 0.8);
+    expect(activeCtx).not.toBeNull();
+    expect(activeCtx!.oscillators.length).toBe(8);
+    expect(activeCtx!.oscillators.every((o) => o.start.mock.calls.length === 1)).toBe(true);
   });
 });

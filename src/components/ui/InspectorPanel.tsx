@@ -14,29 +14,39 @@ import {
   Coins,
   Compass,
   Crown,
+  Flame,
   Footprints,
   HeartPulse,
   Home,
   Lightbulb,
   MapPin,
   Route,
+  Shield,
   ShoppingBag,
   Smile,
   Sparkles,
+  Tag,
   Trash2,
   User,
   Users,
+  Wrench,
   X,
   Zap,
 } from "lucide-react";
 import {
+  CONDO_BUYBACK_MULTIPLIER,
+  CONDO_SALE_PRICE,
+  FIRE_HELICOPTER_COST,
   formatFloorLabel,
   getMaxUnlockedFloor,
+  isHotelRoomType,
   LIFT_DEFS,
   LIFT_POLICY_INFO,
   LIFT_ZONE_INFO,
   MIN_FLOOR,
+  RENT_TIER_META,
   ROOM_DEFS,
+  supportsRentTier,
 } from "@/game/constants";
 import { formatDirectionLabel, formatMoney, t } from "@/game/i18n";
 import type {
@@ -45,6 +55,7 @@ import type {
   LiftZoneMode,
   PersonRole,
   PersonState,
+  RentTier,
   RouteStep,
   SynergyTag,
 } from "@/game/types";
@@ -52,6 +63,22 @@ import { useGameStore } from "@/store/useGameStore";
 
 const LIFT_POLICIES: LiftPolicy[] = ["balanced", "up_peak", "down_peak", "express_mall"];
 const LIFT_ZONES: LiftZoneMode[] = ["all", "low", "high", "odd", "even"];
+const RENT_TIERS: RentTier[] = ["low", "normal", "high"];
+
+function getRentTierLabel(lang: Language, tier: RentTier): string {
+  const meta = RENT_TIER_META[tier];
+  if (lang === "zh") {
+    if (meta.labelZh && !meta.labelZh.includes("??")) {
+      return meta.labelZh;
+    }
+    return tier === "low"
+      ? t(lang, "rentTierLow")
+      : tier === "high"
+        ? t(lang, "rentTierHigh")
+        : t(lang, "rentTierNormal");
+  }
+  return meta.labelEn;
+}
 
 function getSynergyTagLabel(lang: Language, tag: SynergyTag): string {
   switch (tag) {
@@ -63,6 +90,12 @@ function getSynergyTagLabel(lang: Language, tag: SynergyTag): string {
       return t(lang, "tagRestroomComfort");
     case "security_calm":
       return t(lang, "tagSecurityCalm");
+    case "medical_care":
+      return t(lang, "tagMedicalCare");
+    case "hotel_amenity":
+      return t(lang, "tagHotelAmenity");
+    case "no_hotel_counter":
+      return t(lang, "tagNoHotelCounter");
     case "noise_penalty":
       return t(lang, "tagNoisePenalty");
     case "no_corridor":
@@ -100,6 +133,20 @@ function getPersonRoleMeta(lang: Language, role: PersonRole, isVip?: boolean) {
         headerBg: "#bbf7d0",
         badgeCls: "bg-emerald-100 text-emerald-900 border-emerald-400",
         icon: <Home className="w-3.5 h-3.5 text-emerald-700" />,
+      };
+    case "housekeeper":
+      return {
+        label: t(lang, "roleHousekeeper"),
+        headerBg: "#f5d0fe",
+        badgeCls: "bg-fuchsia-100 text-fuchsia-900 border-fuchsia-400",
+        icon: <Sparkles className="w-3.5 h-3.5 text-fuchsia-700" />,
+      };
+    case "firefighter":
+      return {
+        label: t(lang, "roleFirefighter"),
+        headerBg: "#fecaca",
+        badgeCls: "bg-red-100 text-red-900 border-red-500",
+        icon: <Shield className="w-3.5 h-3.5 text-red-700" />,
       };
   }
 }
@@ -156,6 +203,8 @@ function InspectorPanelBody() {
   const extendLiftShaft = useGameStore((s) => s.extendLiftShaft);
   const setActiveFloor = useGameStore((s) => s.setActiveFloor);
   const setCutawayEnabled = useGameStore((s) => s.setCutawayEnabled);
+  const callFireHelicopter = useGameStore((s) => s.callFireHelicopter);
+  const setRoomRentTier = useGameStore((s) => s.setRoomRentTier);
 
   if (!selected) return null;
 
@@ -195,12 +244,146 @@ function InspectorPanelBody() {
 
         {/* Body */}
         <div className="p-3.5 space-y-3 overflow-y-auto text-xs text-slate-800">
+          {/* Bold Crimson ON FIRE Alert Card */}
+          {room.onFire && (
+            <div className="bg-gradient-to-br from-rose-600 to-red-700 border-2 border-slate-950 rounded-xl p-2.5 space-y-2 text-white shadow-[0_2px_0_#1e293b]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-black text-xs flex items-center gap-1.5 animate-pulse">
+                  <Flame className="w-4 h-4 text-amber-300 fill-amber-300 shrink-0" />
+                  <span>🔥 {t(language, "onFireCardTitle")}</span>
+                </span>
+                <span className="px-1.5 py-0.5 rounded-md bg-slate-950/70 text-amber-300 text-[10px] font-black tabular-nums">
+                  {t(language, "fireIntensityLabel")}: {Math.max(0, Math.min(100, Math.round(room.fireProgress ?? 0)))}%
+                </span>
+              </div>
+              <div className="h-2.5 bg-rose-950/70 border border-rose-200/40 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-amber-300 via-orange-400 to-yellow-200 transition-all duration-200"
+                  style={{ width: `${Math.max(4, Math.min(100, Math.round(room.fireProgress ?? 0)))}%` }}
+                />
+              </div>
+              <button
+                type="button"
+                disabled={!sandboxMode && funds < FIRE_HELICOPTER_COST}
+                onClick={() => callFireHelicopter()}
+                className={`toon-btn w-full rounded-xl py-1.5 px-2.5 text-xs font-black flex items-center justify-center gap-1.5 ${
+                  sandboxMode || funds >= FIRE_HELICOPTER_COST
+                    ? "bg-amber-300 hover:bg-amber-200 text-slate-950"
+                    : "bg-rose-900/70 text-rose-200 cursor-not-allowed opacity-75"
+                }`}
+              >
+                <span>
+                  🚁 {t(language, "callFireCopter")} (
+                  {sandboxMode ? t(language, "free") : formatMoney(FIRE_HELICOPTER_COST)})
+                </span>
+              </button>
+            </div>
+          )}
+
           {/* Bright Amber Disconnected Corridor Warning */}
           {!room.connected && (
             <div className="bg-amber-200 border-2 border-amber-700 rounded-xl p-2.5 flex items-start gap-2 text-amber-950 shadow-[0_2px_0_#b45309]">
               <AlertTriangle className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
               <span className="text-[11px] font-extrabold leading-snug">
                 {t(language, "disconnectedWarn")}
+              </span>
+            </div>
+          )}
+
+          {/* Classic SimTower VACANT — FOR LEASE Warning Banner */}
+          {room.vacant && (
+            <div
+              role="alert"
+              className="bg-gradient-to-br from-amber-100 via-orange-100 to-rose-100 border-2 border-rose-700 rounded-xl p-2.5 space-y-1 text-rose-950 shadow-[0_2px_0_#9f1239]"
+            >
+              <div className="flex items-center gap-1.5 font-black text-xs tracking-wide text-rose-900">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>🏷️ {t(language, "vacantBannerTitle")}</span>
+              </div>
+              <p className="text-[11px] font-bold leading-snug text-rose-950/90">
+                {t(language, "vacantBannerHint")}
+              </p>
+            </div>
+          )}
+
+          {/* Missing Hotel Counter Warning */}
+          {isHotelRoomType(room.type) &&
+            !rooms.some((r) => r.type === "hotel_counter" && r.connected) && (
+              <div className="bg-amber-100 border-2 border-amber-700 rounded-xl p-2.5 flex items-start gap-2 text-amber-950">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <span className="text-[11px] font-extrabold leading-snug">
+                  {t(language, "hotelNoCounterWarn")}
+                </span>
+              </div>
+            )}
+
+          {/* Hotel Cleanliness Status Card */}
+          {isHotelRoomType(room.type) && (() => {
+            const cleanliness = room.cleanliness ?? "clean";
+            const cleanMeta =
+              cleanliness === "infested"
+                ? {
+                    boxCls: "bg-rose-500 border-slate-950 text-white animate-pulse shadow-[0_2px_0_#1e293b]",
+                    badgeCls: "bg-slate-950 text-rose-200",
+                    icon: <AlertTriangle className="w-4 h-4 text-amber-200 shrink-0" />,
+                    label: t(language, "cleanStatusInfested"),
+                  }
+                : cleanliness === "dirty"
+                  ? {
+                      boxCls: "bg-amber-100 border-amber-700 text-amber-950",
+                      badgeCls: "bg-amber-300 text-amber-950 border border-amber-700",
+                      icon: <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />,
+                      label: t(language, "cleanStatusDirty"),
+                    }
+                  : {
+                      boxCls: "bg-emerald-50 border-emerald-600 text-emerald-950",
+                      badgeCls: "bg-emerald-200 text-emerald-900 border border-emerald-500",
+                      icon: <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />,
+                      label: t(language, "cleanStatusClean"),
+                    };
+            const pestSecondsLeft = Math.max(0, Math.ceil(60 - (room.dirtySeconds ?? 0)));
+            return (
+              <div className={`border-2 rounded-xl p-2.5 space-y-1.5 ${cleanMeta.boxCls}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-extrabold text-[11px]">
+                    {cleanMeta.icon}
+                    <span>{t(language, "hotelCleanliness")}</span>
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black whitespace-nowrap ${cleanMeta.badgeCls}`}>
+                    {cleanMeta.label}
+                  </span>
+                </div>
+                {cleanliness === "dirty" && (
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-bold">
+                    <span className="leading-snug">{t(language, "hotelDirtyHint")}</span>
+                    <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-950 text-amber-200 font-black tabular-nums">
+                      {t(language, "pestRiskIn")} {pestSecondsLeft}s
+                    </span>
+                  </div>
+                )}
+                {cleanliness === "infested" && (
+                  <div className="text-[10px] font-bold leading-snug">
+                    {t(language, "hotelInfestedHint")}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* B2 Metro Station Train Status */}
+          {room.type === "metro" && (
+            <div
+              className={`border-2 rounded-xl px-2.5 py-2 flex items-center gap-2 text-[11px] font-extrabold ${
+                (room.metroTrainTimer ?? 0) > 0
+                  ? "bg-blue-500 border-slate-900 text-white shadow-[0_2px_0_#1e293b]"
+                  : "bg-blue-50 border-blue-400 text-blue-950"
+              }`}
+            >
+              <span aria-hidden="true">🚇</span>
+              <span>
+                {(room.metroTrainTimer ?? 0) > 0
+                  ? t(language, "metroDocked")
+                  : t(language, "metroNextTrain")}
               </span>
             </div>
           )}
@@ -313,16 +496,19 @@ function InspectorPanelBody() {
                 {room.synergyTags!.map((tag) => (
                   <span
                     key={tag}
-                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border ${
-                      tag === "security_calm"
-                        ? "bg-blue-100 text-blue-900 border-blue-400"
-                        : tag === "restroom_comfort"
-                          ? "bg-cyan-100 text-cyan-900 border-cyan-400"
-                          : tag === "window_view" || tag === "amenity_boost"
-                            ? "bg-emerald-100 text-emerald-900 border-emerald-400"
-                            : "bg-rose-100 text-rose-900 border-rose-400"
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border inline-flex items-center gap-0.5 ${
+                      tag === "medical_care"
+                        ? "bg-red-100 text-red-900 border-red-500"
+                        : tag === "security_calm"
+                          ? "bg-blue-100 text-blue-900 border-blue-400"
+                          : tag === "restroom_comfort"
+                            ? "bg-cyan-100 text-cyan-900 border-cyan-400"
+                            : tag === "window_view" || tag === "amenity_boost" || tag === "hotel_amenity"
+                              ? "bg-emerald-100 text-emerald-900 border-emerald-400"
+                              : "bg-rose-100 text-rose-900 border-rose-400"
                     }`}
                   >
+                    {tag === "medical_care" && <HeartPulse className="w-2.5 h-2.5 shrink-0" />}
                     {getSynergyTagLabel(language, tag)}
                   </span>
                 ))}
@@ -335,6 +521,121 @@ function InspectorPanelBody() {
               </span>
             </div>
           </div>
+
+          {/* Condo Sale, Ongoing Management Fee & Owner Buyback Card */}
+          {room.type === "residential" && (() => {
+            const saleVal = room.salePrice ?? CONDO_SALE_PRICE;
+            const buybackVal = Math.round(saleVal * CONDO_BUYBACK_MULTIPLIER);
+            return (
+              <div className="bg-amber-50/90 border-2 border-amber-600 rounded-xl p-2.5 space-y-1 text-[11px]">
+                <div className="font-black text-amber-950 flex items-center gap-1.5">
+                  <Home className="w-3.5 h-3.5 text-amber-700" />
+                  <span>{t(language, "condoOwnershipTitle")}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600 font-bold">{t(language, "condoSaleLabel")}</span>
+                  <span className="font-extrabold text-emerald-700 tabular-nums">
+                    +{formatMoney(saleVal)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600 font-bold">{t(language, "condoMgmtFeeLabel")}</span>
+                  <span className="font-extrabold text-emerald-700 tabular-nums">
+                    +{formatMoney(
+                      Math.round(
+                        ((ROOM_DEFS.residential.baseRentOrFee * room.satisfaction) / 100) *
+                          (1 + (room.synergyBonus ?? 0) / 100),
+                      ),
+                    )}
+                    {t(language, "perDay")}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-1 border-t border-amber-200">
+                  <span className="text-rose-800 font-extrabold">{t(language, "condoBuybackLabel")}</span>
+                  <span className="font-black text-rose-700 tabular-nums">
+                    -{formatMoney(buybackVal)}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* SimTower Rent / Pricing Tier Selector */}
+          {supportsRentTier(room.type) && (() => {
+            const activeTier: RentTier = room.rentTier ?? "normal";
+            const activeMeta = RENT_TIER_META[activeTier];
+            return (
+              <div className="bg-white border-2 border-slate-800 rounded-xl p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-extrabold text-slate-800 flex items-center gap-1">
+                    <Tag className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>{t(language, "rentTierTitle")}</span>
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold tabular-nums border ${
+                      activeTier === "low"
+                        ? "bg-emerald-100 text-emerald-900 border-emerald-400"
+                        : activeTier === "high"
+                          ? "bg-amber-100 text-amber-950 border-amber-500"
+                          : "bg-sky-100 text-sky-900 border-sky-400"
+                    }`}
+                  >
+                    ×{activeMeta.rentMult.toFixed(2).replace(/\.00$/, "")}
+                    {activeMeta.satDelta !== 0
+                      ? ` · ${activeMeta.satDelta > 0 ? "+" : ""}${activeMeta.satDelta}☺`
+                      : ""}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {RENT_TIERS.map((tier) => {
+                    const isActive = activeTier === tier;
+                    const meta = RENT_TIER_META[tier];
+                    const activeCls =
+                      tier === "low"
+                        ? "bg-emerald-300 text-emerald-950"
+                        : tier === "high"
+                          ? "bg-amber-300 text-amber-950"
+                          : "bg-sky-300 text-sky-950";
+                    return (
+                      <button
+                        key={tier}
+                        type="button"
+                        aria-pressed={isActive}
+                        onClick={() => setRoomRentTier(room.id, tier)}
+                        className={`toon-btn rounded-xl px-1.5 py-1.5 text-[10px] font-extrabold flex flex-col items-center justify-center leading-tight cursor-pointer ${
+                          isActive
+                            ? activeCls
+                            : "bg-slate-50 text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        <span>{getRentTierLabel(language, tier)}</span>
+                        <span
+                          className={`text-[9px] font-bold mt-0.5 tabular-nums ${
+                            meta.satDelta > 0
+                              ? "text-emerald-800"
+                              : meta.satDelta < 0
+                                ? "text-rose-700"
+                                : "text-slate-500"
+                          }`}
+                        >
+                          {meta.satDelta > 0
+                            ? `+${meta.satDelta}% ☺`
+                            : meta.satDelta < 0
+                              ? `${meta.satDelta}% ☺`
+                              : "±0% ☺"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p className="text-[10px] font-semibold text-slate-500 leading-snug">
+                  {t(language, "rentTierHint")}
+                </p>
+              </div>
+            );
+          })()}
 
           {/* Financials */}
           <div className="bg-emerald-50/70 border-2 border-slate-800 rounded-xl p-2.5 space-y-1">
@@ -374,7 +675,13 @@ function InspectorPanelBody() {
             className="toon-btn w-full rounded-xl py-2 bg-rose-400 hover:bg-rose-500 text-white font-extrabold flex items-center justify-center gap-1.5"
           >
             <Trash2 className="w-4 h-4" />
-            <span>{t(language, "demolishBtn")}</span>
+            <span>
+              {room.type === "residential" && !sandboxMode
+                ? `${t(language, "demolishBuybackBtn")} (-${formatMoney(
+                    Math.round((room.salePrice ?? CONDO_SALE_PRICE) * CONDO_BUYBACK_MULTIPLIER),
+                  )})`
+                : t(language, "demolishBtn")}
+            </span>
           </button>
         </div>
       </aside>
@@ -457,6 +764,33 @@ function InspectorPanelBody() {
               <span className="text-[11px] font-extrabold leading-snug">
                 {t(language, "vipBadgeNote")}
               </span>
+            </div>
+          )}
+
+          {/* Housekeeper / Firefighter Staff Duty Note */}
+          {(person.role === "housekeeper" || person.role === "firefighter") && (
+            <div
+              className={`border-2 rounded-xl p-2 flex items-start gap-2 ${
+                person.role === "housekeeper"
+                  ? "bg-fuchsia-50 border-fuchsia-500 text-fuchsia-950"
+                  : "bg-red-50 border-red-600 text-red-950"
+              }`}
+            >
+              {person.role === "housekeeper" ? (
+                <Sparkles className="w-4 h-4 text-fuchsia-600 shrink-0 mt-0.5" />
+              ) : (
+                <Flame className="w-4 h-4 text-red-600 fill-amber-300 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-1">
+                <span className="inline-block px-1.5 py-0.5 rounded-md bg-slate-900 text-white text-[9px] font-black tracking-wide">
+                  {t(language, "staffOnlyBadge")}
+                </span>
+                <p className="text-[11px] font-extrabold leading-snug">
+                  {person.role === "housekeeper"
+                    ? t(language, "housekeeperBadgeNote")
+                    : t(language, "firefighterBadgeNote")}
+                </p>
+              </div>
             </div>
           )}
 
@@ -710,6 +1044,8 @@ function InspectorPanelBody() {
           <div className="w-8 h-8 rounded-xl bg-white/90 border-2 border-slate-800 flex items-center justify-center shrink-0">
             {lift.type === "express" ? (
               <Zap className="w-4 h-4 text-sky-600" />
+            ) : lift.type === "service" ? (
+              <Wrench className="w-4 h-4 text-amber-800" />
             ) : (
               <ArrowUpDown className="w-4 h-4 text-amber-600" />
             )}
@@ -866,6 +1202,18 @@ function InspectorPanelBody() {
         {lift.type === "express" && (
           <div className="bg-sky-50 border border-sky-300 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-sky-900">
             {t(language, "expressStopsNote")}
+          </div>
+        )}
+
+        {lift.type === "service" && (
+          <div className="bg-amber-100 border-2 border-amber-600 rounded-xl px-2.5 py-2 flex items-start gap-2 text-[11px] font-extrabold text-amber-950">
+            <Wrench className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
+            <span>
+              <span className="inline-block mr-1 px-1.5 py-0.5 rounded-md bg-slate-900 text-white text-[9px] font-black tracking-wide align-middle">
+                {t(language, "staffOnlyBadge")}
+              </span>
+              {t(language, "serviceLiftNote")}
+            </span>
           </div>
         )}
 

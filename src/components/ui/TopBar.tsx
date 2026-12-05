@@ -12,6 +12,7 @@ import {
   Coins,
   Crown,
   FastForward,
+  Flame,
   Frown,
   HelpCircle,
   Infinity as InfinityIcon,
@@ -30,14 +31,30 @@ import {
   VolumeX,
 } from "lucide-react";
 import {
+  FIRE_HELICOPTER_COST,
   formatClock,
+  formatDayOfWeek,
   formatFloorLabel,
   getRushPhase,
   STAR_REQUIREMENTS,
 } from "@/game/constants";
-import { formatMoney, getRushPhaseLabel, t } from "@/game/i18n";
-import type { RushPhase } from "@/game/types";
+import {
+  formatMoney,
+  formatYearQuarterLabel,
+  getRushPhaseLabel,
+  getSeasonIcon,
+  getSeasonLabel,
+  t,
+} from "@/game/i18n";
+import type { RushPhase, Season } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
+
+const SEASON_PILL_STYLES: Record<Season, string> = {
+  spring: "bg-pink-100 text-pink-950 border-pink-400",
+  summer: "bg-amber-100 text-amber-950 border-amber-400",
+  autumn: "bg-orange-100 text-orange-950 border-orange-400",
+  winter: "bg-sky-100 text-sky-950 border-sky-400",
+};
 
 const RUSH_BADGE_STYLES: Record<RushPhase, string> = {
   late_night: "bg-slate-700 text-sky-100",
@@ -73,9 +90,11 @@ export function TopBar() {
   const setCutawayEnabled = useGameStore((s) => s.setCutawayEnabled);
   const setActiveFloor = useGameStore((s) => s.setActiveFloor);
   const setSelected = useGameStore((s) => s.setSelected);
+  const setTool = useGameStore((s) => s.setTool);
   const toggleDashboard = useGameStore((s) => s.toggleDashboard);
   const jumpToBottleneck = useGameStore((s) => s.jumpToBottleneck);
   const triggerVipInspection = useGameStore((s) => s.triggerVipInspection);
+  const callFireHelicopter = useGameStore((s) => s.callFireHelicopter);
   const toggleSandbox = useGameStore((s) => s.toggleSandbox);
   const setShowSaveModal = useGameStore((s) => s.setShowSaveModal);
   const loadDemoTower = useGameStore((s) => s.loadDemoTower);
@@ -130,6 +149,7 @@ export function TopBar() {
     if (vip) {
       setActiveFloor(Math.round(vip.floor));
       setCutawayEnabled(true);
+      setTool("select");
       setSelected({ kind: "person", id: vip.id });
     }
   };
@@ -166,11 +186,40 @@ export function TopBar() {
   const netPrefix = metrics.netCashflow >= 0 ? "+" : "";
   const dayLabel =
     language === "zh" ? `${t(language, "dayPrefix")}${day}日` : `${t(language, "dayPrefix")} ${day}`;
+  const dayOfWeekLabel = formatDayOfWeek(day, language);
+  const canAffordFireCopter = sandboxMode || funds >= FIRE_HELICOPTER_COST;
+  const burningRooms = rooms.filter((r) => r.onFire);
+  const fireFloor = metrics.activeFireFloor ?? burningRooms[0]?.floor ?? null;
+  const fireRoomId = metrics.activeFireRoomId ?? burningRooms[0]?.id ?? null;
+
+  const handleJumpToFire = () => {
+    if (fireFloor === null) return;
+    setActiveFloor(fireFloor);
+    setCutawayEnabled(true);
+    setTool("select");
+    if (fireRoomId) {
+      setSelected({ kind: "room", id: fireRoomId });
+    }
+  };
+
+  const handleJumpToVacant = () => {
+    const vacantRoom = rooms.find((r) => r.vacant);
+    if (!vacantRoom) return;
+    setActiveFloor(vacantRoom.floor);
+    setCutawayEnabled(true);
+    setTool("select");
+    setSelected({ kind: "room", id: vacantRoom.id });
+  };
+
+  const yearQuarterLabel = formatYearQuarterLabel(language, metrics.year, metrics.quarter);
+  const seasonLabel = getSeasonLabel(language, metrics.season);
+  const seasonIcon = getSeasonIcon(metrics.season);
 
   return (
-    <header className="fixed top-2.5 left-2.5 right-2.5 z-30 pointer-events-none flex flex-wrap items-start justify-between gap-2">
+    <header className="fixed top-2.5 left-2.5 right-2.5 z-30 pointer-events-none flex flex-col gap-2">
+      <div className="w-full flex flex-wrap items-start justify-between gap-2">
       {/* Left Cluster: Brand, Stars, Cash */}
-      <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2.5 py-1.5 flex items-center gap-2.5">
+      <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-full">
         {/* Brand Badge */}
         <div className="flex items-center gap-1.5 pr-1">
           <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-500 border-2 border-slate-800 flex items-center justify-center text-white shadow-[0_2px_0_#1e293b]">
@@ -213,7 +262,7 @@ export function TopBar() {
 
           {/* Clickable Star & VIP Inspection Popover */}
           {starPopoverOpen && (
-            <div className="absolute left-0 top-full mt-2 w-72 toon-panel bg-[#fffdf7] rounded-2xl p-3 z-50 text-xs text-slate-800">
+            <div className="absolute left-0 top-full mt-2 w-72 max-w-[calc(100vw-2rem)] toon-panel bg-[#fffdf7] rounded-2xl p-3 z-50 text-xs text-slate-800">
               <div className="flex items-center justify-between mb-1.5">
                 <span className="font-extrabold text-slate-900">
                   {t(language, "starRating")} · {stars}★
@@ -226,9 +275,23 @@ export function TopBar() {
               </div>
 
               {!nextStarReq ? (
-                <div className="text-emerald-700 font-bold bg-emerald-50 border border-emerald-300 rounded-xl p-2 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 shrink-0" />
-                  <span>{t(language, "maxStarReached")}</span>
+                <div className="space-y-1.5">
+                  <div className="text-emerald-700 font-bold bg-emerald-50 border border-emerald-300 rounded-xl p-2 flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>{t(language, "maxStarReached")}</span>
+                  </div>
+                  {metrics.towerRating ? (
+                    <div className="bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-300 border-2 border-slate-900 rounded-xl p-2 flex items-center justify-center gap-1.5 font-black text-amber-950 shadow-[0_2px_0_#1e293b]">
+                      <span>👑 {t(language, "towerRatingBadge")} · {t(language, "towerRatingUnlocked")}</span>
+                    </div>
+                  ) : (
+                    <div className="bg-amber-50 border border-amber-300 rounded-xl p-2 text-[11px] font-bold text-amber-950 flex items-center justify-between gap-2">
+                      <span>👑 {t(language, "towerRatingBadge")}</span>
+                      <span className="text-[10px] text-amber-800">
+                        {t(language, "towerRatingMilestoneHint")}
+                      </span>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-1.5">
@@ -336,6 +399,17 @@ export function TopBar() {
           )}
         </div>
 
+        {/* Gleaming Gold TOWER Crown Prestige Pill */}
+        {metrics.towerRating && (
+          <div
+            title={t(language, "towerRatingMilestoneHint")}
+            className="rounded-xl px-2.5 py-1 bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 border-2 border-slate-900 ring-1 ring-amber-200/80 text-amber-950 text-xs font-black flex items-center gap-1 shadow-[0_2px_0_#1e293b] whitespace-nowrap"
+          >
+            <span aria-hidden="true">👑</span>
+            <span className="tracking-wide">{t(language, "towerRatingBadge")}</span>
+          </div>
+        )}
+
         {/* Shimmering Golden VIP Inspecting Pill */}
         {vipInspection.active && (
           <button
@@ -370,7 +444,7 @@ export function TopBar() {
       </div>
 
       {/* Center Cluster: Active Floor, Vitals + Queue Tooltip, Day/Clock/Rush + Speed */}
-      <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-2">
+      <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-full">
         {/* Active Floor & Cutaway Quick Badge */}
         <button
           type="button"
@@ -423,6 +497,22 @@ export function TopBar() {
           )}
           <span>{satRounded}%</span>
         </div>
+
+        {/* Vacant Rooms Compact Alert Pill */}
+        {metrics.vacantRoomCount > 0 && (
+          <button
+            type="button"
+            onClick={handleJumpToVacant}
+            title={`${t(language, "vacantBannerTitle")} (${metrics.vacantRoomCount})`}
+            className="flex items-center gap-1 border border-rose-500/70 bg-gradient-to-r from-amber-100 to-rose-100 hover:brightness-95 text-rose-900 rounded-xl px-2 py-1 text-xs font-extrabold tabular-nums cursor-pointer transition whitespace-nowrap"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            <span>{t(language, "vacantCountLabel")}</span>
+            <span className="px-1 py-0 rounded-md bg-rose-600 text-white text-[10px] font-black leading-tight">
+              {metrics.vacantRoomCount}
+            </span>
+          </button>
+        )}
 
         {/* Power Grid Satisfaction Pill (Factorio Power Bar) */}
         <button
@@ -525,17 +615,45 @@ export function TopBar() {
           </div>
         </div>
 
-        {/* Day, Clock & Rush Phase */}
-        <div className="flex items-center gap-1.5 bg-slate-100 border-2 border-slate-800 rounded-xl px-2 py-0.5">
+        {/* Day, Day-of-Week, Clock, Weekend Badge & Rush Phase */}
+        <div
+          className="flex items-center gap-1.5 bg-slate-100 border-2 border-slate-800 rounded-xl px-2 py-0.5"
+          title={metrics.isWeekend ? t(language, "weekendBadge") : t(language, "weekdayBadge")}
+        >
           <span className="text-xs font-extrabold text-slate-800 tabular-nums whitespace-nowrap">
-            {dayLabel} · {formatClock(timeMinutes)}
+            {dayLabel} ({dayOfWeekLabel}) · {formatClock(timeMinutes)}
           </span>
+          {metrics.isWeekend && (
+            <span className="text-[10px] font-black px-1.5 py-0.5 rounded-lg bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 border border-amber-700 text-amber-950 whitespace-nowrap shadow-[0_1px_0_#92400e]">
+              {t(language, "weekendBadge")}
+            </span>
+          )}
           <span
             className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-lg whitespace-nowrap ${RUSH_BADGE_STYLES[rushPhase]}`}
           >
             {getRushPhaseLabel(language, rushPhase)}
           </span>
         </div>
+
+        {/* Year / Quarter / Season Pill */}
+        <div
+          title={`${yearQuarterLabel} · ${seasonLabel}`}
+          className={`flex items-center gap-1 border-2 rounded-xl px-2 py-0.5 text-xs font-extrabold tabular-nums whitespace-nowrap shadow-[0_2px_0_rgba(30,41,59,0.2)] ${SEASON_PILL_STYLES[metrics.season]}`}
+        >
+          <span>{yearQuarterLabel}</span>
+          <span aria-hidden="true">{seasonIcon}</span>
+        </div>
+
+        {/* Festive Pulsing Santa Flying Pill */}
+        {metrics.santaActive && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-1 rounded-xl px-2.5 py-1 bg-gradient-to-r from-red-600 via-rose-500 to-amber-400 border-2 border-slate-900 text-white text-xs font-black tracking-wide animate-pulse shadow-[0_2px_0_#1e293b] whitespace-nowrap"
+          >
+            <span>{t(language, "santaFlyingBadge")}</span>
+          </div>
+        )}
 
         {/* Speed Controls */}
         <div className="flex items-center gap-1">
@@ -574,7 +692,7 @@ export function TopBar() {
       </div>
 
       {/* Right Cluster: Utility Actions */}
-      <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2 py-1.5 flex items-center gap-1.5">
+      <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2 py-1.5 flex flex-wrap items-center gap-1.5 max-w-full">
         {/* Traffic Analytics Toggle */}
         <button
           type="button"
@@ -690,7 +808,7 @@ export function TopBar() {
           </button>
 
           {audioPopoverOpen && (
-            <div className="absolute right-0 top-full mt-2 w-60 toon-panel bg-[#fffdf7] rounded-2xl p-3 z-50 space-y-2.5 text-xs text-slate-800">
+            <div className="absolute right-0 top-full mt-2 w-60 max-w-[calc(100vw-2rem)] toon-panel bg-[#fffdf7] rounded-2xl p-3 z-50 space-y-2.5 text-xs text-slate-800">
               <div className="flex items-center justify-between">
                 <span className="font-extrabold text-slate-900">
                   {t(language, "audioSettings")}
@@ -775,6 +893,64 @@ export function TopBar() {
           <HelpCircle className="w-3.5 h-3.5" />
         </button>
       </div>
+      </div>
+
+      {/* High-Visibility Pulsing Crimson FIRE ALERT Banner */}
+      {fireFloor !== null && (
+        <div className="w-full flex justify-center px-1">
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="pointer-events-auto toon-panel bg-gradient-to-r from-rose-600 via-red-600 to-rose-600 text-white rounded-2xl px-3.5 py-1.5 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 border-2 border-slate-950 ring-2 ring-rose-400/70 shadow-[0_3px_0_#1e293b] max-w-full"
+          >
+            <div className="flex items-center gap-1.5 font-black text-xs sm:text-sm tracking-wide animate-pulse">
+              <span aria-hidden="true">🔥</span>
+              <span>
+                {language === "zh"
+                  ? `${t(language, "fireAlertTitle")} · ${t(language, "fireOnFloorPrefix")} ${formatFloorLabel(fireFloor)}！`
+                  : `${t(language, "fireAlertTitle")} ${t(language, "fireOnFloorPrefix")} ${formatFloorLabel(fireFloor)}!`}
+              </span>
+              {burningRooms.length > 1 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-slate-950/75 text-amber-300 text-[10px] font-black tabular-nums">
+                  ×{burningRooms.length}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleJumpToFire}
+                className="toon-btn rounded-xl px-2.5 py-1 bg-amber-300 hover:bg-amber-200 text-slate-950 text-xs font-black flex items-center gap-1 whitespace-nowrap"
+              >
+                <Flame className="w-3.5 h-3.5 text-rose-700" />
+                <span>{t(language, "jumpToFire")}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!canAffordFireCopter}
+                onClick={() => callFireHelicopter()}
+                title={
+                  canAffordFireCopter
+                    ? t(language, "callFireCopter")
+                    : `${t(language, "insufficientFundsShort")} (${formatMoney(FIRE_HELICOPTER_COST)})`
+                }
+                className={`toon-btn rounded-xl px-2.5 py-1 text-xs font-black flex items-center gap-1 whitespace-nowrap ${
+                  canAffordFireCopter
+                    ? "bg-white hover:bg-sky-100 text-rose-950"
+                    : "bg-rose-900/60 text-rose-200 cursor-not-allowed opacity-75"
+                }`}
+              >
+                <span>
+                  🚁 {t(language, "callFireCopter")} (
+                  {sandboxMode ? t(language, "free") : formatMoney(FIRE_HELICOPTER_COST)})
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </header>
   );
 }

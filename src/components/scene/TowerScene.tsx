@@ -14,7 +14,7 @@ import {
   TOWER_WIDTH,
   floorToWorldY,
 } from "@/game/constants";
-import type { CameraPreset } from "@/game/types";
+import type { CameraPreset, Season } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 import { getSkyPalette } from "./CartoonMaterials";
 import { EnvironmentBackdrop } from "./EnvironmentBackdrop";
@@ -37,6 +37,35 @@ const CAMERA_PRESETS: Record<
   front_2d: { pos: [0, 0, 96], target: [0, 0, 0], fov: 14 },
 };
 
+/**
+ * Subtle per-season atmosphere grading layered on top of the day/night sky palette.
+ * Amounts are deliberately small so the bright cartoon readability is preserved.
+ */
+interface SeasonGrade {
+  sky: string;
+  skyAmt: number;
+  fog: string;
+  fogAmt: number;
+  sun: string;
+  sunAmt: number;
+  sunMul: number;
+  hemi: string;
+  hemiAmt: number;
+}
+
+const SEASON_GRADES: Record<Season, SeasonGrade> = {
+  // Fresh pastel sky with a faint blossom-pink haze
+  spring: { sky: "#b9ecff", skyAmt: 0.22, fog: "#fce7f3", fogAmt: 0.28, sun: "#fff1f2", sunAmt: 0.2, sunMul: 1.0, hemi: "#fbcfe8", hemiAmt: 0.12 },
+  // Vibrant saturated azure
+  summer: { sky: "#2fb4ff", skyAmt: 0.26, fog: "#a5e3ff", fogAmt: 0.2, sun: "#fffbe6", sunAmt: 0.15, sunMul: 1.08, hemi: "#bae6fd", hemiAmt: 0.1 },
+  // Warm golden-amber sunlight
+  autumn: { sky: "#f8d39b", skyAmt: 0.18, fog: "#fde3b8", fogAmt: 0.3, sun: "#fbbf24", sunAmt: 0.38, sunMul: 1.02, hemi: "#fde68a", hemiAmt: 0.22 },
+  // Crisp cool twilight
+  winter: { sky: "#9fbde0", skyAmt: 0.3, fog: "#e2ecf8", fogAmt: 0.38, sun: "#dbeafe", sunAmt: 0.42, sunMul: 0.92, hemi: "#e0f2fe", hemiAmt: 0.25 },
+};
+
+const _gradeColor = new THREE.Color();
+
 function SceneAtmosphere() {
   const { scene } = useThree();
   const dirLightRef = useRef<THREE.DirectionalLight | null>(null);
@@ -57,15 +86,43 @@ function SceneAtmosphere() {
     };
   }, [scene]);
 
-  useFrame(() => {
+  // Smoothly blended season grade (eases across quarter changes instead of snapping)
+  const gradeRef = useRef({
+    sky: new THREE.Color(SEASON_GRADES.spring.sky),
+    fog: new THREE.Color(SEASON_GRADES.spring.fog),
+    sun: new THREE.Color(SEASON_GRADES.spring.sun),
+    hemi: new THREE.Color(SEASON_GRADES.spring.hemi),
+    skyAmt: 0,
+    fogAmt: 0,
+    sunAmt: 0,
+    sunMul: 1,
+    hemiAmt: 0,
+  });
+
+  useFrame((_, delta) => {
     const state = useGameStore.getState();
     const sky = getSkyPalette(state.timeMinutes);
     const powerFactor = 0.55 + 0.45 * (state.metrics.powerSatisfaction / 100);
 
-    bgColorRef.current.set(sky.skyColor);
+    const target = SEASON_GRADES[state.metrics.season ?? "spring"] ?? SEASON_GRADES.spring;
+    const g = gradeRef.current;
+    const k = Math.min(1, Math.min(delta, 0.1) * 1.2);
+    g.sky.lerp(_gradeColor.set(target.sky), k);
+    g.fog.lerp(_gradeColor.set(target.fog), k);
+    g.sun.lerp(_gradeColor.set(target.sun), k);
+    g.hemi.lerp(_gradeColor.set(target.hemi), k);
+    g.skyAmt += (target.skyAmt - g.skyAmt) * k;
+    g.fogAmt += (target.fogAmt - g.fogAmt) * k;
+    g.sunAmt += (target.sunAmt - g.sunAmt) * k;
+    g.sunMul += (target.sunMul - g.sunMul) * k;
+    g.hemiAmt += (target.hemiAmt - g.hemiAmt) * k;
+    // Seasonal tint fades back at night so evening/night palettes stay legible
+    const dayWeight = 1 - sky.nightGlow * 0.7;
+
+    bgColorRef.current.set(sky.skyColor).lerp(g.sky, g.skyAmt * dayWeight);
     scene.background = bgColorRef.current;
     if (fogRef.current) {
-      fogRef.current.color.set(sky.fogColor);
+      fogRef.current.color.set(sky.fogColor).lerp(g.fog, g.fogAmt * dayWeight);
     }
 
     if (dirLightRef.current) {
@@ -74,12 +131,12 @@ function SceneAtmosphere() {
         sky.sunPosition[1],
         sky.sunPosition[2],
       );
-      dirLightRef.current.color.set(sky.sunColor);
-      dirLightRef.current.intensity = sky.sunIntensity;
+      dirLightRef.current.color.set(sky.sunColor).lerp(g.sun, g.sunAmt * dayWeight);
+      dirLightRef.current.intensity = sky.sunIntensity * (1 + (g.sunMul - 1) * dayWeight);
     }
 
     if (hemiLightRef.current) {
-      hemiLightRef.current.color.set(sky.hemiSkyColor);
+      hemiLightRef.current.color.set(sky.hemiSkyColor).lerp(g.hemi, g.hemiAmt * dayWeight);
       hemiLightRef.current.groundColor.set(sky.hemiGroundColor);
       // Keep tower interiors clearly readable even at night
       hemiLightRef.current.intensity = sky.hemiIntensity + sky.nightGlow * 0.32 * powerFactor;
@@ -407,6 +464,112 @@ function FloorplateGridGuides() {
   );
 }
 
+/**
+ * Lightweight instanced seasonal particles around the tower exterior:
+ * spring = drifting pink blossom petals, winter = gentle falling cartoon snowflakes.
+ * One InstancedMesh per season, a single draw call, no per-frame allocations.
+ */
+const SNOW_COUNT = 140;
+const PETAL_COUNT = 48;
+const SNOW_GEOM = new THREE.IcosahedronGeometry(0.11, 0);
+const PETAL_GEOM = (() => {
+  const g = new THREE.CircleGeometry(0.13, 7);
+  g.scale(1, 0.55, 1);
+  return g;
+})();
+const SNOW_MAT = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.92, depthWrite: false });
+const PETAL_MAT = new THREE.MeshBasicMaterial({
+  color: "#f9a8d4",
+  transparent: true,
+  opacity: 0.9,
+  side: THREE.DoubleSide,
+  depthWrite: false,
+});
+
+interface FallingFlake {
+  angle: number;
+  radius: number;
+  y: number;
+  speed: number;
+  sway: number;
+  phase: number;
+  spin: number;
+  scale: number;
+}
+
+const _flakeDummy = new THREE.Object3D();
+
+function SeasonalParticleField({ kind, topY }: { kind: "snow" | "petal"; topY: number }) {
+  const meshRef = useRef<THREE.InstancedMesh | null>(null);
+  const count = kind === "snow" ? SNOW_COUNT : PETAL_COUNT;
+  const bottomY = floorToWorldY(MIN_FLOOR) - 1;
+
+  const flakes = useMemo<FallingFlake[]>(
+    () =>
+      Array.from({ length: count }, () => ({
+        angle: Math.random() * Math.PI * 2,
+        // Keep the swirl outside the 22x22 floorplate (half-diagonal ~15.6)
+        radius: 16.5 + Math.random() * 18,
+        y: Math.random(),
+        speed: kind === "snow" ? 0.9 + Math.random() * 0.8 : 0.55 + Math.random() * 0.45,
+        sway: kind === "snow" ? 0.35 + Math.random() * 0.4 : 0.9 + Math.random() * 0.8,
+        phase: Math.random() * Math.PI * 2,
+        spin: (Math.random() - 0.5) * (kind === "snow" ? 2 : 5),
+        scale: kind === "snow" ? 0.7 + Math.random() * 0.7 : 0.8 + Math.random() * 0.5,
+      })),
+    [count, kind],
+  );
+
+  useFrame(({ clock }, delta) => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    const dt = Math.min(delta, 0.1);
+    const t = clock.getElapsedTime();
+    const span = Math.max(8, topY - bottomY);
+    for (let i = 0; i < flakes.length; i++) {
+      const f = flakes[i];
+      f.y -= (f.speed * dt) / span;
+      if (f.y < 0) {
+        f.y += 1;
+        f.angle = Math.random() * Math.PI * 2;
+      }
+      // Petals lazily orbit around the tower on the breeze; snow drifts with a soft sway
+      f.angle += dt * (kind === "petal" ? 0.08 : 0.015);
+      const sway = Math.sin(t * 0.9 + f.phase) * f.sway;
+      const x = Math.cos(f.angle) * f.radius + sway;
+      const z = Math.sin(f.angle) * f.radius + Math.cos(t * 0.7 + f.phase) * f.sway * 0.6;
+      _flakeDummy.position.set(x, bottomY + f.y * span, z);
+      _flakeDummy.rotation.set(t * f.spin + f.phase, t * f.spin * 0.6, f.phase);
+      _flakeDummy.scale.setScalar(f.scale);
+      _flakeDummy.updateMatrix();
+      mesh.setMatrixAt(i, _flakeDummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+
+  return (
+    <instancedMesh
+      ref={meshRef}
+      args={[kind === "snow" ? SNOW_GEOM : PETAL_GEOM, kind === "snow" ? SNOW_MAT : PETAL_MAT, count]}
+      frustumCulled={false}
+      renderOrder={2}
+    />
+  );
+}
+
+function SeasonalParticles() {
+  const season = useGameStore((s) => s.metrics.season);
+  const roofFloor = useGameStore((s) => {
+    let m = 1;
+    for (const r of s.rooms) if (r.floor > m) m = r.floor;
+    return m;
+  });
+  const topY = floorToWorldY(roofFloor) + 14;
+  if (season === "winter") return <SeasonalParticleField key="snow" kind="snow" topY={topY} />;
+  if (season === "spring") return <SeasonalParticleField key="petal" kind="petal" topY={topY} />;
+  return null;
+}
+
 export function TowerScene() {
   const setSelected = useGameStore((s) => s.setSelected);
   const setTool = useGameStore((s) => s.setTool);
@@ -452,7 +615,12 @@ export function TowerScene() {
           near: 0.5,
           far: 480,
         }}
-        gl={{ antialias: true, powerPreference: "high-performance" }}
+        gl={{
+          antialias: true,
+          powerPreference: "high-performance",
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.06,
+        }}
         onPointerMissed={() => {
           if (activeTool === "select") {
             setSelected(null);
@@ -467,6 +635,7 @@ export function TowerScene() {
         <LiftModels />
         <AgentsRenderer />
         <SceneEffects />
+        <SeasonalParticles />
         <FloorplateGridGuides />
         <BuildGhost />
       </Canvas>

@@ -187,8 +187,17 @@ export function BuildGhost() {
     const check = canPlaceAt(activeTool, floor, col, row);
     const color = check.ok ? "#22c55e" : "#f43f5e";
 
-    if (activeTool === "lift_standard" || activeTool === "lift_express") {
-      const def = activeTool === "lift_standard" ? LIFT_DEFS.standard : LIFT_DEFS.express;
+    if (
+      activeTool === "lift_standard" ||
+      activeTool === "lift_express" ||
+      activeTool === "lift_service"
+    ) {
+      const def =
+        activeTool === "lift_standard"
+          ? LIFT_DEFS.standard
+          : activeTool === "lift_express"
+            ? LIFT_DEFS.express
+            : LIFT_DEFS.service;
       const clampedMin = Math.max(MIN_FLOOR, Math.min(floor, maxUnlockedFloor));
       const clampedMax = Math.min(maxUnlockedFloor, clampedMin + def.defaultSpan - 1);
       const span = Math.max(1, clampedMax - clampedMin + 1);
@@ -274,10 +283,10 @@ export function BuildGhost() {
 
           <GhostOutline width={ghostBox.w} height={ghostBox.h} depth={ghostBox.d} color={ghostBox.color} />
 
-          {/* Upper-floor stairwell opening indicator + opposite-side arrival arrow when placing Stairs/Escalator */}
+          {/* Upper-floor stairwell opening indicator + same-side arrival arrow (U-shaped switchback stairs) */}
           {"isStairs" in ghostBox && ghostBox.isStairs && (() => {
             const dir = rotationToDir(buildRotation);
-            const upperExitRotY = dirToRotationY(dir) + Math.PI;
+            const upperExitRotY = dirToRotationY(dir);
             return (
               <group position={[0, ghostBox.h / 2 + 0.12, 0]}>
                 <GhostOutline
@@ -286,7 +295,7 @@ export function BuildGhost() {
                   depth={TILE_SIZE - 0.12}
                   color={ghostBox.isValid ? "#818cf8" : "#fb7185"}
                 />
-                {/* Opposite-side upper exit pointer showing where commuters step off on floor + 1 */}
+                {/* Same-side upper exit pointer showing where commuters step off on floor + 1 */}
                 <group rotation={[0, upperExitRotY, 0]}>
                   <mesh position={[0, 0.02, TILE_SIZE / 2 + 0.32]} rotation={[Math.PI / 2, 0, 0]}>
                     <coneGeometry args={[0.24, 0.36, 4]} />

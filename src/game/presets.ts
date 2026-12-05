@@ -1,4 +1,5 @@
 ﻿import {
+  CONDO_SALE_PRICE,
   createInitialContracts,
   createInitialVipInspection,
   getRotatedDimensions,
@@ -76,6 +77,7 @@ export function makeRoom(
     variant: Math.floor(Math.random() * 4),
     synergyBonus: 0,
     synergyTags: [],
+    ...(type === "residential" ? { salePrice: CONDO_SALE_PRICE } : {}),
   };
 }
 
@@ -142,7 +144,7 @@ function createTower(demo: boolean): PresetTowerState {
 
   // Central east-west corridor spine (row 4) and front entrance spine (col 4, rows 5..9)
   // Stairs sit BESIDE a walkable tile on f, keep (f+1, col, row) strictly empty as the open stairwell,
-  // and arrive on the OPPOSITE side on floor f+1 directly into a connected walkable tile!
+  // and are U-shaped switchbacks: they arrive on the SAME side on floor f+1 into a connected walkable tile.
   for (let f = minFloor; f <= maxFloor; f++) {
     for (let c = 0; c < 10; c++)
       rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, c, 4));
@@ -150,26 +152,19 @@ function createTower(demo: boolean): PresetTowerState {
       rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, 4, r));
   }
   if (demo) {
-    // Staggered stairs across B2..1F:
-    // - Even floors (B2, 0F) at (5,5) facing West (enter from col 4 -> climb East -> exit onto opposite East (6,5)!)
-    // - Odd floors (B1, 1F) at (3,5) facing East (enter from col 4 -> climb West -> exit onto opposite West (2,5)!)
+    // Staggered U-shaped stairs across B2..1F, all entered from and exiting onto the col-4 spine:
+    // - Even floors (B2, 0F) at (5,5) facing West (enter from (4,5) -> switchback -> exit (4,5) on f+1)
+    // - Odd floors (B1, 1F) at (3,5) facing East (enter from (4,5) -> switchback -> exit (4,5) on f+1)
     rooms.push(
       makeRoom("stairs", -2, 5, 5, 3),
-      makeRoom("corridor", -1, 6, 5),
       makeRoom("stairs", -1, 3, 5, 1),
-      makeRoom("lobby", 0, 2, 5),
       makeRoom("stairs", 0, 5, 5, 3),
-      makeRoom("corridor", 1, 6, 5),
       makeRoom("stairs", 1, 3, 5, 1),
-      makeRoom("corridor", 2, 2, 5),
     );
   } else {
-    // Starter 2-floor tower: 0F stair at (5,5) faces West (enter from 0F lobby (4,5))
-    // and exits onto the OPPOSITE East side on 1F at (6,5) corridor, keeping 1F (5,5) open!
-    rooms.push(
-      makeRoom("stairs", 0, 5, 5, 3),
-      makeRoom("corridor", 1, 6, 5),
-    );
+    // Starter 2-floor tower: 0F U-shaped stair at (5,5) faces West (enter from 0F lobby (4,5))
+    // and exits onto the SAME West side on 1F at the (4,5) corridor, keeping 1F (5,5) open!
+    rooms.push(makeRoom("stairs", 0, 5, 5, 3));
   }
 
   if (demo) {
@@ -213,9 +208,13 @@ function createTower(demo: boolean): PresetTowerState {
     cars: CarAgent[] = [];
 
   if (demo) {
-    const lobby = rooms.find(
-      (r) => r.floor === 0 && r.type === "lobby" && r.col === 4,
-    )!;
+    const lobby =
+      rooms
+        .filter((r) => r.floor === 0 && r.type === "lobby")
+        .sort(
+          (a, b) =>
+            b.row - a.row || Math.abs(a.col - 4) - Math.abs(b.col - 4),
+        )[0]!;
     const destinations = rooms.filter(
       (r) =>
         r.connected &&
@@ -263,9 +262,9 @@ function createTower(demo: boolean): PresetTowerState {
     }
   } else {
     // Give the 2-floor starter tower immediate starter commuters so corridors & lift come alive
-    const lobby = rooms.find(
-      (r) => r.floor === 0 && r.type === "lobby" && r.col === 4,
-    );
+    const lobby = rooms
+      .filter((r) => r.floor === 0 && r.type === "lobby" && r.connected)
+      .sort((a, b) => b.row - a.row || Math.abs(a.col - 4) - Math.abs(b.col - 4))[0];
     const destinations = rooms.filter(
       (r) => r.connected && (r.type === "commercial" || r.type === "mall"),
     );

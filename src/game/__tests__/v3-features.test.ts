@@ -391,11 +391,11 @@ describe("SkyToon Tower v3.0 features", () => {
     expect(arrived.velocity).toBe(0);
   });
 
-  it("7. keeps stairwell opening tile empty on the floor above and connects opposite-side walkable landings", () => {
+  it("7. keeps stairwell opening tile empty on the floor above and connects same-side (U-shaped) walkable landings", () => {
     useGameStore.getState().startFreshTower();
     useGameStore.setState({ funds: 100000 });
 
-    // Starter tower has 0F stair at (5, 5) facing West (enters from 0F (4, 5), arrives opposite East at 1F (6, 5))
+    // Starter tower has 0F stair at (5, 5) facing West (enters from 0F (4, 5), switchbacks to same-side West at 1F (4, 5))
     // -> 1F (5, 5) MUST remain empty!
     const starterStair = useGameStore
       .getState()
@@ -423,7 +423,7 @@ describe("SkyToon Tower v3.0 features", () => {
       false,
     );
 
-    // Every Demo Tower stair has an unobstructed upper opening and is connected on opposite sides
+    // Every Demo Tower stair has an unobstructed upper opening and is connected on its entry side
     useGameStore.getState().loadDemoTower();
     const demoState = useGameStore.getState();
     const demoStairs = demoState.rooms.filter((r) => r.type === "stairs");

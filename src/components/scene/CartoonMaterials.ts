@@ -537,3 +537,194 @@ export function getSpeechBubbleTexture(
   badgeTextureCache.set(key, tex);
   return tex;
 }
+
+export type CartoonFaceMood = "happy" | "impatient" | "angry" | "vip";
+
+export const HAIR_PALETTE = [
+  "#1e293b",
+  "#451a03",
+  "#78350f",
+  "#b45309",
+  "#92400e",
+  "#334155",
+] as const;
+
+/**
+ * Cached procedural cartoon facial expression decal texture (drawn on transparent canvas
+ * so it mounts cleanly onto the front of each character's 3D head).
+ */
+export function getCartoonFaceTexture(
+  mood: CartoonFaceMood,
+): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") return null;
+  const key = `face|${mood}`;
+  const existing = badgeTextureCache.get(key);
+  if (existing) return existing;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, 128, 128);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  if (mood === "vip") {
+    // Cool gold-rimmed VIP sunglasses + confident grin
+    ctx.fillStyle = "#0f172a";
+    ctx.strokeStyle = "#facc15";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.roundRect(18, 40, 38, 24, 8);
+    ctx.roundRect(72, 40, 38, 24, 8);
+    ctx.fill();
+    ctx.stroke();
+    // Bridge
+    ctx.beginPath();
+    ctx.moveTo(56, 48);
+    ctx.lineTo(72, 48);
+    ctx.stroke();
+    // Glossy lens shine
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(26, 48);
+    ctx.lineTo(36, 44);
+    ctx.moveTo(80, 48);
+    ctx.lineTo(90, 44);
+    ctx.stroke();
+    // Confident smile
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(64, 78, 18, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+  } else if (mood === "angry") {
+    // Deep crimson blush cheeks
+    ctx.fillStyle = "rgba(185, 28, 28, 0.65)";
+    ctx.beginPath();
+    ctx.ellipse(26, 76, 13, 8, 0, 0, Math.PI * 2);
+    ctx.ellipse(102, 76, 13, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Fierce narrowed cartoon eyes
+    ctx.fillStyle = "#0f172a";
+    ctx.beginPath();
+    ctx.arc(42, 58, 9, 0, Math.PI * 2);
+    ctx.arc(86, 58, 9, 0, Math.PI * 2);
+    ctx.fill();
+    // White glint
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(39, 55, 3, 0, Math.PI * 2);
+    ctx.arc(83, 55, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sharp furrowed V-shaped angry eyebrows
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(24, 38);
+    ctx.lineTo(54, 50);
+    ctx.moveTo(104, 38);
+    ctx.lineTo(74, 50);
+    ctx.stroke();
+
+    // Wide shouting / gritting angry frown mouth
+    ctx.fillStyle = "#7f1d1d";
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(64, 96, 18, Math.PI * 1.12, Math.PI * 1.88);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Cartoon forehead anger vein mark (popping cross!)
+    ctx.strokeStyle = "#fef08a";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(96, 16);
+    ctx.quadraticCurveTo(100, 24, 108, 22);
+    ctx.moveTo(112, 14);
+    ctx.quadraticCurveTo(106, 20, 114, 28);
+    ctx.stroke();
+  } else if (mood === "impatient") {
+    // Light flushed worry cheeks
+    ctx.fillStyle = "rgba(251, 113, 133, 0.45)";
+    ctx.beginPath();
+    ctx.ellipse(26, 74, 11, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(102, 74, 11, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Side-glancing cartoon eyes
+    ctx.fillStyle = "#0f172a";
+    ctx.beginPath();
+    ctx.arc(44, 56, 8.5, 0, Math.PI * 2);
+    ctx.arc(88, 56, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(46, 53, 3, 0, Math.PI * 2);
+    ctx.arc(90, 53, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Slightly furrowed flat eyebrows
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(28, 40);
+    ctx.lineTo(52, 43);
+    ctx.moveTo(76, 43);
+    ctx.lineTo(100, 40);
+    ctx.stroke();
+
+    // Flat wavy impatient mouth
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 5.5;
+    ctx.beginPath();
+    ctx.moveTo(46, 86);
+    ctx.quadraticCurveTo(56, 80, 64, 86);
+    ctx.quadraticCurveTo(72, 92, 82, 85);
+    ctx.stroke();
+  } else {
+    // Happy cheerful toy expression: rosy cheeks, sparkling eyes, bright curved smile!
+    ctx.fillStyle = "rgba(251, 113, 133, 0.48)";
+    ctx.beginPath();
+    ctx.ellipse(26, 74, 11, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(102, 74, 11, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sparkling dark cartoon eyes
+    ctx.fillStyle = "#0f172a";
+    ctx.beginPath();
+    ctx.arc(42, 54, 9.5, 0, Math.PI * 2);
+    ctx.arc(86, 54, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Bright white cartoon eye catchlights
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(39, 50, 3.6, 0, Math.PI * 2);
+    ctx.arc(83, 50, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(45, 57, 1.8, 0, Math.PI * 2);
+    ctx.arc(89, 57, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cheerful smile
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(64, 72, 18, 0.16 * Math.PI, 0.84 * Math.PI);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  badgeTextureCache.set(key, tex);
+  return tex;
+}

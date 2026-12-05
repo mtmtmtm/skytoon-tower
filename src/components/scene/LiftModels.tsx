@@ -25,6 +25,40 @@ import {
 
 const EMPTY_WAITING: Record<number, number> = {};
 const LANTERN_TRI_GEOM = new THREE.ConeGeometry(0.085, 0.14, 3);
+// Shared unit hazard-stripe block for Service lift frames & cabin trim (scaled per use)
+const HAZARD_BLOCK_GEOM = new THREE.BoxGeometry(1, 1, 1);
+const SERVICE_AMBER = "#f59e0b";
+const SERVICE_STEEL = "#475569";
+const SERVICE_DARK = "#1e293b";
+const HAZARD_SEGMENTS = 6;
+
+/** Row of alternating amber/black hazard-stripe blocks centered on the origin along X. */
+function HazardStripe({
+  length,
+  height,
+  depth,
+  position,
+}: {
+  length: number;
+  height: number;
+  depth: number;
+  position: [number, number, number];
+}) {
+  const seg = length / HAZARD_SEGMENTS;
+  return (
+    <group position={position}>
+      {Array.from({ length: HAZARD_SEGMENTS }, (_, i) => (
+        <mesh
+          key={i}
+          geometry={HAZARD_BLOCK_GEOM}
+          position={[-length / 2 + seg * (i + 0.5), 0, 0]}
+          scale={[seg * 0.98, height, depth]}
+          material={getToonMaterial(i % 2 === 0 ? SERVICE_AMBER : SERVICE_DARK)}
+        />
+      ))}
+    </group>
+  );
+}
 
 interface LiftShaftMeshProps {
   shaft: LiftShaft;
@@ -48,6 +82,10 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
   onDemolish,
 }: LiftShaftMeshProps) {
   const fullBadgeTex = useMemo(() => getBadgeTexture("FULL", "#ef4444", "#ffffff", "#fef2f2"), []);
+  const svcBadgeTex = useMemo(
+    () => (shaft.type === "service" ? getBadgeTexture("SVC", SERVICE_AMBER, SERVICE_DARK, "#fef3c7") : null),
+    [shaft.type],
+  );
   const downPosRef = useRef<{ x: number; y: number } | null>(null);
   const pulleyRef = useRef<THREE.Mesh | null>(null);
   const selectRef = useRef<THREE.MeshBasicMaterial | null>(null);
@@ -62,7 +100,10 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
   const settleClockRef = useRef<number>(99);
 
   const isExpress = shaft.type === "express";
-  const accentColor = isExpress ? LIFT_DEFS.express.color : LIFT_DEFS.standard.color;
+  const isService = shaft.type === "service";
+  const accentColor = (LIFT_DEFS[shaft.type] ?? LIFT_DEFS.standard).color;
+  // Service lifts: gunmetal steel cabin & frame with hazard-amber trim
+  const cabinColor = isService ? SERVICE_STEEL : accentColor;
   const shaftX = colToWorldX(shaft.col);
   const shaftZ = rowToWorldZ(shaft.row);
   const doorRotY = dirToRotationY(shaft.doorFacing);
@@ -188,9 +229,9 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
           key={idx}
           position={[px, baseY + shaftHeight / 2, pz]}
           castShadow
-          material={getToonMaterial("#334155")}
+          material={getToonMaterial(isService ? SERVICE_AMBER : "#334155")}
         >
-          <boxGeometry args={[0.13, shaftHeight, 0.13]} />
+          <boxGeometry args={[isService ? 0.16 : 0.13, shaftHeight, isService ? 0.16 : 0.13]} />
         </mesh>
       ))}
 
@@ -198,7 +239,7 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
       <mesh
         position={[0, baseY + shaftHeight / 2, -halfWell + 0.05]}
         receiveShadow
-        material={getToonMaterial(isExpress ? "#1e3a5f" : "#475569")}
+        material={getToonMaterial(isExpress ? "#1e3a5f" : isService ? "#334155" : "#475569")}
       >
         <boxGeometry args={[wellSize, shaftHeight, 0.1]} />
       </mesh>
@@ -208,7 +249,7 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
         <mesh key={idx} position={[sx, baseY + shaftHeight / 2, 0]}>
           <boxGeometry args={[0.06, shaftHeight, wellSize - 0.16]} />
           <meshStandardMaterial
-            color={isExpress ? "#7dd3fc" : "#fde68a"}
+            color={isExpress ? "#7dd3fc" : isService ? "#94a3b8" : "#fde68a"}
             transparent
             opacity={0.18}
             depthWrite={false}
@@ -239,6 +280,22 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
           <boxGeometry args={[wellSize - 0.25, 0.12, wellSize - 0.25]} />
           <Edges color={INK_OUTLINE_COLOR} threshold={15} />
         </mesh>
+        {/* Service lift: hazard-striped penthouse band + crisp "SVC" shaft badge */}
+        {isService && (
+          <>
+            <HazardStripe
+              length={wellSize + 0.16}
+              height={0.14}
+              depth={0.04}
+              position={[0, 0.1, (wellSize + 0.12) / 2 + 0.02]}
+            />
+            {svcBadgeTex && (
+              <sprite position={[0, 1.22, 0]} scale={[1.1, 0.5, 1]}>
+                <spriteMaterial map={svcBadgeTex} transparent depthTest={false} />
+              </sprite>
+            )}
+          </>
+        )}
         {/* Spinning hoist pulley */}
         <mesh
           ref={pulleyRef}
@@ -294,6 +351,24 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
               <boxGeometry args={[wellSize - 0.12, 0.1, 0.18]} />
             </mesh>
 
+            {/* Service lift: gunmetal header beam with hazard-amber stripes framing each landing */}
+            {isService && (
+              <>
+                <mesh
+                  position={[0, FLOOR_HEIGHT - 0.1, halfWell - 0.02]}
+                  material={getToonMaterial(SERVICE_STEEL)}
+                >
+                  <boxGeometry args={[wellSize, 0.16, 0.12]} />
+                </mesh>
+                <HazardStripe
+                  length={wellSize - 0.1}
+                  height={0.1}
+                  depth={0.03}
+                  position={[0, FLOOR_HEIGHT - 0.1, halfWell + 0.055]}
+                />
+              </>
+            )}
+
             {/* Hall Lantern Header Box with crisp ▲ / ▼ directional indicators */}
             <group position={[0, FLOOR_HEIGHT - 0.42, halfWell + 0.07]}>
               <mesh material={getToonMaterial("#1e293b")}>
@@ -332,7 +407,13 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
                   rotation={[-Math.PI / 2, 0, 0]}
                   receiveShadow
                   material={getToonMaterial(
-                    waiting >= car.capacity ? "#fecaca" : isExpress ? "#e0f2fe" : "#fef3c7",
+                    waiting >= car.capacity
+                      ? "#fecaca"
+                      : isExpress
+                        ? "#e0f2fe"
+                        : isService
+                          ? "#cbd5e1"
+                          : "#fef3c7",
                   )}
                 >
                   <planeGeometry args={[TILE_SIZE * 0.62, 1.55]} />
@@ -382,7 +463,7 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
           <mesh
             position={[0, carH / 2, -carD / 2 + 0.06]}
             castShadow
-            material={getToonMaterial(accentColor)}
+            material={getToonMaterial(cabinColor)}
           >
             <boxGeometry args={[carW, carH, 0.1]} />
             <Edges color={INK_OUTLINE_COLOR} threshold={15} />
@@ -392,12 +473,27 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
               key={idx}
               position={[sx, carH / 2, 0]}
               castShadow
-              material={getToonMaterial(accentColor)}
+              material={getToonMaterial(cabinColor)}
             >
               <boxGeometry args={[0.09, carH, carD - 0.12]} />
               <Edges color={INK_OUTLINE_COLOR} threshold={15} />
             </mesh>
           ))}
+
+          {/* Service cabin: hazard-amber kick-plate trim on back wall & amber roof rail */}
+          {isService && (
+            <>
+              <HazardStripe
+                length={carW - 0.1}
+                height={0.16}
+                depth={0.03}
+                position={[0, 0.24, -carD / 2 + 0.125]}
+              />
+              <mesh position={[0, carH + 0.02, 0]} material={getToonMaterial(SERVICE_AMBER)}>
+                <boxGeometry args={[carW + 0.1, 0.05, carD + 0.1]} />
+              </mesh>
+            </>
+          )}
 
           {/* Illuminated cabin ceiling */}
           <mesh

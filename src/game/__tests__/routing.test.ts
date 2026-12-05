@@ -140,35 +140,35 @@ describe("2D corridor routes", () => {
     ).toBe(6);
   });
 
-  it("routes stairs from the lower side to the OPPOSITE side on the floor above (never the same side)", () => {
-    // Stair at (0, 2, 2) faces South -> enters from (0, 2, 3) South -> MUST arrive at opposite North (1, 2, 1)!
-    const oppositeRooms = [
-      room("lobby", 0, 2, 3),
-      room("stairs", 0, 2, 2),
-      room("corridor", 1, 2, 1),
-    ];
-    const route = computeRoute(0, 2, 3, 1, 2, 1, oppositeRooms, []);
-    expect(route?.[0].kind).toBe("stairs");
-    expect(route?.[0].col).toBe(2);
-    expect(route?.[0].row).toBe(1);
-    expect(
-      updateRoomConnectivity(oppositeRooms, []).find((r) => r.type === "stairs")
-        ?.connected,
-    ).toBe(true);
-
-    // Same-side landing (1, 2, 3) South does NOT connect (must be opposite side North!)
+  it("routes U-shaped stairs from the lower side to the SAME side on the floor above (never the opposite side)", () => {
+    // Stair at (0, 2, 2) faces South -> enters from (0, 2, 3) South -> switchback -> arrives same-side South (1, 2, 3)
     const sameSideRooms = [
       room("lobby", 0, 2, 3),
       room("stairs", 0, 2, 2),
       room("corridor", 1, 2, 3),
     ];
-    expect(computeRoute(0, 2, 3, 1, 2, 3, sameSideRooms, [])).toBeNull();
+    const route = computeRoute(0, 2, 3, 1, 2, 3, sameSideRooms, []);
+    expect(route?.[0].kind).toBe("stairs");
+    expect(route?.[0].col).toBe(2);
+    expect(route?.[0].row).toBe(3);
     expect(
       updateRoomConnectivity(sameSideRooms, []).find((r) => r.type === "stairs")
         ?.connected,
+    ).toBe(true);
+
+    // Opposite-side landing (1, 2, 1) North does NOT connect
+    const oppositeRooms = [
+      room("lobby", 0, 2, 3),
+      room("stairs", 0, 2, 2),
+      room("corridor", 1, 2, 1),
+    ];
+    expect(computeRoute(0, 2, 3, 1, 2, 1, oppositeRooms, [])).toBeNull();
+    expect(
+      updateRoomConnectivity(oppositeRooms, []).find((r) => r.type === "stairs")
+        ?.connected,
     ).toBe(false);
 
-    // A corridor directly ON (1, 2, 2) does NOT count as an opposite upper landing
+    // A corridor directly ON (1, 2, 2) does NOT count as an upper landing
     const coveredRooms = [
       room("lobby", 0, 2, 3),
       room("stairs", 0, 2, 2),

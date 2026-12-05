@@ -1,3 +1,7 @@
+export type Season = "spring" | "summer" | "autumn" | "winter";
+export type RentTier = "low" | "normal" | "high";
+export interface QuarterlyReport { year: number; quarter: 1 | 2 | 3 | 4; season: Season; income: number; upkeep: number; netProfit: number; population: number; avgSatisfaction: number; vacantCount: number; grade: "S" | "A" | "B" | "C" | "D"; }
+
 export type Language = "en" | "zh";
 
 export type CardinalDir = "n" | "s" | "e" | "w";
@@ -13,12 +17,24 @@ export type RoomType =
   | "stairs"
   | "toilet"
   | "utility"
+  | "housekeeping"
   | "security"
+  | "hotel_counter"
+  | "hotel_single"
   | "hotel"
+  | "gym"
+  | "pool"
+  | "conference"
+  | "hotel_restaurant"
+  | "medical"
   | "cinema"
-  | "helipad";
+  | "helipad"
+  | "metro"
+  | "cathedral";
 
-export type LiftType = "standard" | "express";
+export type RoomCleanliness = "clean" | "dirty" | "infested";
+
+export type LiftType = "standard" | "express" | "service";
 
 export type LiftPolicy = "balanced" | "up_peak" | "down_peak" | "express_mall";
 
@@ -29,6 +45,9 @@ export type SynergyTag =
   | "amenity_boost"
   | "restroom_comfort"
   | "security_calm"
+  | "medical_care"
+  | "hotel_amenity"
+  | "no_hotel_counter"
   | "noise_penalty"
   | "no_corridor";
 
@@ -39,7 +58,8 @@ export type BuildTool =
   | "demolish"
   | RoomType
   | "lift_standard"
-  | "lift_express";
+  | "lift_express"
+  | "lift_service";
 
 export type OverlayMode = "none" | "traffic" | "satisfaction" | "zones";
 
@@ -60,7 +80,13 @@ export type RushPhase =
   | "evening_rush"
   | "nightlife";
 
-export type PersonRole = "worker" | "resident" | "shopper" | "vip";
+export type PersonRole =
+  | "worker"
+  | "resident"
+  | "shopper"
+  | "vip"
+  | "housekeeper"
+  | "firefighter";
 
 export type PersonState =
   | "walking"
@@ -95,6 +121,9 @@ export interface RoomDef {
 export interface RoomInstance {
   id: string;
   type: RoomType;
+  rentTier?: RentTier;
+  vacant?: boolean;
+  lowSatSeconds?: number;
   floor: number;
   col: number; // leftmost column (X)
   row: number; // back-most row (Z, 0 = north/back, GRID_ROWS-1 = south/front)
@@ -109,6 +138,13 @@ export interface RoomInstance {
   variant: number; // 0..3 visual variety seed
   synergyBonus?: number; // percentage modifier e.g. -12..+28
   synergyTags?: SynergyTag[];
+  // Classic SimTower room lifecycle states
+  cleanliness?: RoomCleanliness; // Hotel housekeeping state ("clean" | "dirty" | "infested")
+  dirtySeconds?: number; // Seconds spent uncleaned (turns infested past 60s)
+  onFire?: boolean; // Active SimTower fire emergency
+  fireProgress?: number; // 0..100 fire intensity (firefighters drain to 0)
+  metroTrainTimer?: number; // >0 shows animated subway train docked at B2 Metro Station
+  salePrice?: number; // Upfront sale price earned when a residential condo flat was sold
 }
 
 export interface LiftCar {
@@ -173,6 +209,7 @@ export interface PersonAgent {
   targetRow: number;
   homeRoomId: string | null;
   destinationRoomId: string | null;
+  pendingHotelRoomId?: string | null; // Assigned hotel room awaiting front-desk check-in
   carId: string | null; // if arrived by car
   state: PersonState;
   stress: number; // 0..100
@@ -239,7 +276,17 @@ export interface ManagementContract {
 
 export interface VisualEffectEvent {
   id: number;
-  kind: "build" | "demolish" | "cash" | "vip" | "full";
+  kind:
+    | "build"
+    | "demolish"
+    | "cash"
+    | "vip"
+    | "full"
+    | "fire"
+    | "clean"
+    | "metro"
+    | "wedding"
+    | "treasure";
   floor: number;
   col: number;
   row: number;
@@ -269,6 +316,11 @@ export interface SelectedEntity {
 }
 
 export interface GameMetrics {
+  year: number;
+  quarter: 1 | 2 | 3 | 4;
+  season: Season;
+  vacantRoomCount: number;
+  santaActive: boolean;
   population: number;
   workers: number;
   residents: number;
@@ -295,6 +347,14 @@ export interface GameMetrics {
   disconnectedRooms: number;
   bottleneckLiftId: string | null;
   bottleneckFloor: number | null;
+  // Classic SimTower progression, calendar, hotel cleanliness & emergency telemetry
+  towerRating: boolean;
+  isWeekend: boolean;
+  dayOfWeek: number; // 0=Mon .. 6=Sun
+  activeFireRoomId: string | null;
+  activeFireFloor: number | null;
+  dirtyHotelCount: number;
+  infestedHotelCount: number;
   floorStats: Record<number, FloorTrafficStats>;
 }
 
@@ -311,7 +371,15 @@ export interface SoundEvent {
     | "vip"
     | "angry"
     | "click"
-    | "error";
+    | "error"
+    | "fire_alarm"
+    | "extinguish"
+    | "clean"
+    | "metro_arrive"
+    | "wedding_bells"
+    | "quarter_report"
+    | "treasure"
+    | "santa_bells";
 }
 
 export interface SaveSlotMeta {
@@ -337,9 +405,14 @@ export interface SerializedTowerState {
   rooms: RoomInstance[];
   lifts: LiftShaft[];
   contracts?: ManagementContract[];
+  treasureFound?: boolean;
 }
 
 export interface GameStoreState {
+  quarterlyReport: QuarterlyReport | null;
+  treasureFound: boolean;
+  dismissQuarterlyReport: () => void;
+  setRoomRentTier: (roomId: string, tier: RentTier) => void;
   // Core world
   funds: number;
   day: number;
@@ -419,6 +492,8 @@ export interface GameStoreState {
   undo: () => boolean;
   jumpToBottleneck: () => void;
   triggerVipInspection: () => boolean;
+  triggerFireDrill: () => boolean;
+  callFireHelicopter: () => boolean;
   setLiftPolicy: (shaftId: string, policy: LiftPolicy) => void;
   setLiftZoneMode: (shaftId: string, zoneMode: LiftZoneMode) => void;
   toggleLiftAutoSchedule: (shaftId: string) => void;
@@ -434,3 +509,7 @@ export interface GameStoreState {
   importTowerJson: (raw: string) => boolean;
   dismissNotification: (id: string) => void;
 }
+
+export type SoundEventKind = SoundEvent["type"];
+export type VisualEffectKind = VisualEffectEvent["kind"];
+export type TowerMetrics = GameMetrics;

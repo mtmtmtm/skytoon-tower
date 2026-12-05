@@ -12,7 +12,9 @@ import {
 import type { CarAgent, LiftShaft, PersonAgent } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 import {
+  HAIR_PALETTE,
   dirToRotationY,
+  getCartoonFaceTexture,
   getCommercialWorkstations,
   getSkyPalette,
   getSpeechBubbleTexture,
@@ -21,7 +23,9 @@ import {
 } from "./CartoonMaterials";
 
 // Shared geometries for high-FPS cartoon agents
-const HEAD_GEOM = new THREE.SphereGeometry(0.16, 10, 10);
+const HEAD_GEOM = new THREE.SphereGeometry(0.165, 12, 12);
+const FACE_DECAL_GEOM = new THREE.PlaneGeometry(0.24, 0.24);
+const HAIR_CAP_GEOM = new THREE.SphereGeometry(0.174, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56);
 const TORSO_GEOM = new THREE.CylinderGeometry(0.14, 0.17, 0.42, 8);
 const LEG_GEOM = new THREE.BoxGeometry(0.1, 0.28, 0.1);
 const SEATED_THIGH_GEOM = new THREE.BoxGeometry(0.1, 0.24, 0.1);
@@ -36,6 +40,25 @@ const HIT_CYL_GEOM = new THREE.CylinderGeometry(0.32, 0.32, 1.12, 8);
 const SELECT_RING_GEOM = new THREE.TorusGeometry(0.42, 0.045, 8, 24);
 const SELECT_PIP_GEOM = new THREE.BoxGeometry(0.1, 0.06, 0.1);
 const VIP_AURA_GEOM = new THREE.RingGeometry(0.24, 0.34, 18);
+
+// Shared geometries for staff outfits & props (Housekeeper / Firefighter)
+const APRON_GEOM = new THREE.BoxGeometry(0.22, 0.3, 0.03);
+const APRON_POCKET_GEOM = new THREE.BoxGeometry(0.12, 0.06, 0.02);
+const APRON_STRAP_GEOM = new THREE.BoxGeometry(0.035, 0.14, 0.02);
+const KERCHIEF_GEOM = new THREE.SphereGeometry(0.165, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+const MINI_CART_BODY_GEOM = new THREE.BoxGeometry(0.2, 0.16, 0.16);
+const MINI_CART_WHEEL_GEOM = new THREE.CylinderGeometry(0.035, 0.035, 0.03, 8);
+const MOP_HANDLE_GEOM = new THREE.CylinderGeometry(0.014, 0.014, 0.6, 6);
+const MOP_HEAD_GEOM = new THREE.CylinderGeometry(0.05, 0.07, 0.07, 8);
+const TOWEL_STACK_GEOM = new THREE.BoxGeometry(0.14, 0.05, 0.11);
+const HELMET_DOME_GEOM = new THREE.SphereGeometry(0.18, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+const HELMET_BRIM_GEOM = new THREE.CylinderGeometry(0.24, 0.24, 0.025, 14);
+const HELMET_CREST_GEOM = new THREE.BoxGeometry(0.035, 0.07, 0.24);
+const HELMET_VISOR_GEOM = new THREE.BoxGeometry(0.2, 0.07, 0.025);
+const REFLECTIVE_BAND_GEOM = new THREE.CylinderGeometry(0.158, 0.163, 0.045, 10);
+const EXTINGUISHER_GEOM = new THREE.CylinderGeometry(0.055, 0.055, 0.24, 10);
+const EXTINGUISHER_CAP_GEOM = new THREE.SphereGeometry(0.055, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+const EXTINGUISHER_NOZZLE_GEOM = new THREE.BoxGeometry(0.03, 0.03, 0.1);
 
 const WHEEL_GEOM = new THREE.CylinderGeometry(0.22, 0.22, 0.14, 10);
 const HEADLIGHT_GEOM = new THREE.BoxGeometry(0.14, 0.12, 0.08);
@@ -92,19 +115,33 @@ const PersonMesh = React.memo(function PersonMesh({
   });
 
   const isVip = person.role === "vip" || Boolean(person.isVipInspector);
+  const isHousekeeper = person.role === "housekeeper";
+  const isFirefighter = person.role === "firefighter";
   const isSeated = Boolean(officeSeat && person.state === "inside_room");
   const isAngry =
-    (person.state === "waiting_lift" || person.state === "leaving") &&
-    person.stress >= 60;
+    ((person.state === "waiting_lift" || person.state === "leaving") &&
+      person.stress >= 60) ||
+    person.rejectedByFullTimer > 0;
   const isImpatient =
     !isAngry && person.state === "waiting_lift" && person.stress >= 28;
+  const faceMood = isAngry
+    ? "angry"
+    : isVip
+      ? "vip"
+      : isImpatient
+        ? "impatient"
+        : "happy";
+  const faceTex = useMemo(() => getCartoonFaceTexture(faceMood), [faceMood]);
 
-  const phaseSeed = useMemo(() => {
+  const { phaseSeed, hairColor } = useMemo(() => {
     let h = 0;
     for (let i = 0; i < person.id.length; i++) {
       h = (h * 31 + person.id.charCodeAt(i)) % 997;
     }
-    return (h / 997) * Math.PI * 2;
+    return {
+      phaseSeed: (h / 997) * Math.PI * 2,
+      hairColor: HAIR_PALETTE[h % HAIR_PALETTE.length],
+    };
   }, [person.id]);
 
   useFrame(({ clock }, delta) => {
@@ -331,13 +368,35 @@ const PersonMesh = React.memo(function PersonMesh({
         />
       )}
 
-      {/* Head (flushes bright crimson when angry from waiting too long!) */}
-      <mesh
-        geometry={HEAD_GEOM}
-        position={[0, isSeated ? 0.66 : 0.84, isSeated ? 0.0 : 0]}
-        castShadow
-        material={getToonMaterial(headColor)}
-      />
+      {/* Head (flushes bright crimson-red when angry + expressive cartoon face decal & hair cap!) */}
+      <group position={[0, isSeated ? 0.66 : 0.84, isSeated ? 0.0 : 0]}>
+        <mesh
+          geometry={HEAD_GEOM}
+          castShadow
+          material={getToonMaterial(headColor)}
+        />
+        {/* Expressive front-facing cartoon facial expression (+Z forward) */}
+        {faceTex && (
+          <mesh geometry={FACE_DECAL_GEOM} position={[0, -0.005, 0.158]}>
+            <meshBasicMaterial
+              map={faceTex}
+              transparent
+              alphaTest={0.05}
+              depthWrite={false}
+            />
+          </mesh>
+        )}
+        {/* Cute cartoon hair cap (hidden when wearing Firefighter helmet or Housekeeper kerchief) */}
+        {!isFirefighter && !isHousekeeper && (
+          <mesh
+            geometry={HAIR_CAP_GEOM}
+            position={[0, 0.015, -0.012]}
+            rotation={[-0.22, 0, 0]}
+            castShadow
+            material={getToonMaterial(hairColor)}
+          />
+        )}
+      </group>
 
       {/* Cartoon fuming rage steam puffs above angry commuters */}
       {isAngry && (
@@ -371,6 +430,116 @@ const PersonMesh = React.memo(function PersonMesh({
           castShadow
           material={getToonMaterial("#f472b6")}
         />
+      )}
+
+      {/* HOUSEKEEPER: crisp white apron with pink pocket, lavender kerchief & mini rolling cart + mop */}
+      {person.role === "housekeeper" && !isVip && (
+        <>
+          <mesh
+            geometry={APRON_GEOM}
+            position={[0, isSeated ? 0.3 : 0.43, isSeated ? 0.15 : 0.17]}
+            material={getToonMaterial("#ffffff")}
+          />
+          <mesh
+            geometry={APRON_POCKET_GEOM}
+            position={[0, isSeated ? 0.24 : 0.37, isSeated ? 0.17 : 0.19]}
+            material={getToonMaterial("#f9a8d4")}
+          />
+          {[-0.07, 0.07].map((sx) => (
+            <mesh
+              key={sx}
+              geometry={APRON_STRAP_GEOM}
+              position={[sx, isSeated ? 0.47 : 0.63, isSeated ? 0.13 : 0.15]}
+              material={getToonMaterial("#ffffff")}
+            />
+          ))}
+          <mesh
+            geometry={KERCHIEF_GEOM}
+            position={[0, isSeated ? 0.69 : 0.87, 0]}
+            material={getToonMaterial("#c084fc")}
+          />
+          {!isSeated && person.state !== "riding_lift" && (
+            <group position={[0.34, 0, 0.06]}>
+              {[-0.07, 0.07].map((wx) =>
+                [-0.055, 0.055].map((wz) => (
+                  <mesh
+                    key={`${wx}-${wz}`}
+                    geometry={MINI_CART_WHEEL_GEOM}
+                    position={[wx, 0.035, wz]}
+                    rotation={[0, 0, Math.PI / 2]}
+                    material={getToonMaterial("#1e293b")}
+                  />
+                )),
+              )}
+              <mesh
+                geometry={MINI_CART_BODY_GEOM}
+                position={[0, 0.15, 0]}
+                castShadow
+                material={getToonMaterial("#d946ef")}
+              />
+              <mesh
+                geometry={TOWEL_STACK_GEOM}
+                position={[-0.02, 0.255, 0]}
+                material={getToonMaterial("#fdf2f8")}
+              />
+              <group position={[0.11, 0.3, -0.04]} rotation={[0, 0, -0.18]}>
+                <mesh geometry={MOP_HANDLE_GEOM} material={getToonMaterial("#a16207")} />
+                <mesh
+                  geometry={MOP_HEAD_GEOM}
+                  position={[0, -0.31, 0]}
+                  material={getToonMaterial("#e0f2fe")}
+                />
+              </group>
+            </group>
+          )}
+        </>
+      )}
+
+      {/* FIREFIGHTER: bright red helmet with gold visor & crest, reflective band & red extinguisher */}
+      {person.role === "firefighter" && !isVip && (
+        <>
+          <group position={[0, isSeated ? 0.7 : 0.88, 0]}>
+            <mesh geometry={HELMET_DOME_GEOM} castShadow material={getToonMaterial("#dc2626")} />
+            <mesh
+              geometry={HELMET_BRIM_GEOM}
+              position={[0, 0.005, -0.02]}
+              material={getToonMaterial("#b91c1c")}
+            />
+            <mesh
+              geometry={HELMET_CREST_GEOM}
+              position={[0, 0.17, 0]}
+              material={getToonMaterial("#facc15")}
+            />
+            <mesh geometry={HELMET_VISOR_GEOM} position={[0, -0.03, 0.17]}>
+              <meshStandardMaterial
+                color="#fde047"
+                emissive="#f59e0b"
+                emissiveIntensity={0.45}
+                metalness={0.6}
+                roughness={0.25}
+              />
+            </mesh>
+          </group>
+          <mesh
+            geometry={REFLECTIVE_BAND_GEOM}
+            position={[0, isSeated ? 0.28 : 0.44, isSeated ? -0.02 : 0]}
+          >
+            <meshStandardMaterial color="#fef08a" emissive="#facc15" emissiveIntensity={0.6} />
+          </mesh>
+          <group position={isSeated ? [0.25, 0.02, 0.02] : [0.23, 0.3, 0.05]}>
+            <mesh geometry={EXTINGUISHER_GEOM} castShadow material={getToonMaterial("#ef4444")} />
+            <mesh
+              geometry={EXTINGUISHER_CAP_GEOM}
+              position={[0, 0.12, 0]}
+              material={getToonMaterial("#1e293b")}
+            />
+            <mesh
+              geometry={EXTINGUISHER_NOZZLE_GEOM}
+              position={[0, 0.15, 0.05]}
+              material={getToonMaterial("#1e293b")}
+            />
+          </group>
+        </>
       )}
 
       {/* VIP / VIP Inspector Floating Spinning Crown + Shimmering Floor Halo */}

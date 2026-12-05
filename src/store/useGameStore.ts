@@ -1,8 +1,12 @@
 import { create } from "zustand";
 import {
+  CONDO_BUYBACK_MULTIPLIER,
+  TREASURE_REWARD, supportsRentTier,
+  CONDO_SALE_PRICE,
   createInitialContracts,
   createInitialVipInspection,
   formatFloorLabel,
+  FIRE_HELICOPTER_COST,
   getMaxUnlockedFloor,
   getRotatedDimensions,
   GRID_COLS,
@@ -207,6 +211,8 @@ function reconcile(
           p.targetRow,
           rooms,
           lifts,
+          undefined,
+          p.role === "housekeeper" || p.role === "firefighter",
         );
         const source = getLiftDoorCell(shaft, first.fromFloor);
         if (
@@ -238,6 +244,8 @@ function reconcile(
       p.targetRow,
       rooms,
       lifts,
+      undefined,
+      p.role === "housekeeper" || p.role === "firefighter",
     );
     if (!route) return [];
     p.route = route;
@@ -281,6 +289,8 @@ function reconcile(
       cars,
       state.metrics,
       state.timeMinutes,
+      state.day,
+      state.stars,
     ),
   };
 }
@@ -305,6 +315,7 @@ function buildSavePayload(
     timeMinutes: s.timeMinutes,
     stars: s.stars,
     sandboxMode: s.sandboxMode,
+    treasureFound: s.treasureFound,
     rooms: s.rooms,
     lifts: s.lifts,
     contracts: s.contracts,
@@ -337,6 +348,8 @@ function hydrateTowerState(data: SerializedTowerState) {
     lifts,
   );
   return {
+    quarterlyReport: null,
+    treasureFound: data.treasureFound ?? false,
     funds: data.funds,
     day: data.day,
     timeMinutes: data.timeMinutes,
@@ -350,7 +363,7 @@ function hydrateTowerState(data: SerializedTowerState) {
     telemetryHistory: [],
     vipInspection: createInitialVipInspection(),
     visualEffects: [],
-    metrics: computeMetrics(rooms, lifts, [], [], undefined, data.timeMinutes),
+    metrics: computeMetrics(rooms, lifts, [], [], undefined, data.timeMinutes, data.day, data.stars),
     activeFloor: 0,
     canUndo: false,
     selected: null,
@@ -363,6 +376,15 @@ const initial = createFreshTowerState();
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
   ...initial,
+  quarterlyReport: null,
+  treasureFound: false,
+  dismissQuarterlyReport: () => set({ quarterlyReport: null }),
+  setRoomRentTier: (roomId, tier) => {
+    const s = get();
+    if (!s.rooms.some((r) => r.id === roomId && supportsRentTier(r.type)) || !["low", "normal", "high"].includes(tier)) return;
+    const rooms = s.rooms.map((r) => r.id === roomId ? { ...r, rentTier: tier } : r);
+    set(reconcile(s, rooms, s.lifts));
+  },
   speed: 1,
   activeFloor: 0,
   cutawayEnabled: false,
@@ -384,8 +406,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   lastSoundEvent: null,
 
   tick: (dt) => {
-    if (get().speed && Number.isFinite(dt) && dt > 0)
-      set(stepSimulation(get(), dt));
+    if (get().speed && Number.isFinite(dt) && dt > 0) {
+      let remaining = Math.min(dt, 10);
+      while (remaining > 0) {
+        const step = Math.min(remaining, 0.25);
+        set(stepSimulation(get(), step));
+        remaining -= step;
+      }
+    }
   },
 
   setTool: (tool) =>
@@ -520,9 +548,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         }
       }
     } else {
-      if (tool !== "lift_standard" && tool !== "lift_express")
+      if (tool !== "lift_standard" && tool !== "lift_express" && tool !== "lift_service")
         return fail("Unknown build tool.", "未知建造工具。");
-      const d = LIFT_DEFS[tool === "lift_standard" ? "standard" : "express"];
+      const d = LIFT_DEFS[tool === "lift_standard" ? "standard" : tool === "lift_service" ? "service" : "express"];
       if (!s.sandboxMode && s.stars < d.minStars)
         return fail(
           `Requires ${d.minStars}★ Tower (or Sandbox mode).`,
@@ -597,7 +625,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       fxCol = created.col + (created.width - 1) / 2;
       fxRow = created.row + (created.depth - 1) / 2;
     } else {
-      const type = s.activeTool === "lift_standard" ? "standard" : "express",
+      const type = s.activeTool === "lift_standard" ? "standard" : s.activeTool === "lift_service" ? "service" : "express",
         extent = span(
           floor,
           getMaxUnlockedFloor(s.stars, s.sandboxMode),
@@ -608,21 +636,44 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       lifts = [...lifts, lift];
     }
     const spent = check.cost ?? 0;
+    const isSoldCondo = s.activeTool === "residential";
+    const saleProceeds = !s.sandboxMode && isSoldCondo ? CONDO_SALE_PRICE : 0;
+    const foundTreasure = !s.treasureFound && floor <= -2;
+    const nextFunds = s.funds - spent + saleProceeds + (foundTreasure && !s.sandboxMode ? TREASURE_REWARD : 0);
+    let nextEffects = appendVisualEffect(
+      s.visualEffects,
+      createVisualEffect(
+        isSoldCondo ? "cash" : "build",
+        floor,
+        fxCol,
+        fxRow,
+        isSoldCondo && saleProceeds > 0
+          ? `SOLD +$${saleProceeds.toLocaleString()}`
+          : spent > 0
+            ? `-$${spent.toLocaleString()}`
+            : undefined,
+      ),
+    );
+    if (foundTreasure) nextEffects = appendVisualEffect(nextEffects, createVisualEffect("treasure", floor, fxCol, fxRow, "+$25,000 TREASURE!"));
+    let nextNotifications = isSoldCondo
+      ? [
+          createNotification(
+            "success",
+            `Sold Condo flat for +$${CONDO_SALE_PRICE.toLocaleString()}! Earns $${ROOM_DEFS.residential.baseRentOrFee}/day management fee (buyback if deleted: $${Math.round(CONDO_SALE_PRICE * CONDO_BUYBACK_MULTIPLIER).toLocaleString()}).`,
+            `住宅已立即售出獲得 +$${CONDO_SALE_PRICE.toLocaleString()}！每日收取 $${ROOM_DEFS.residential.baseRentOrFee} 管理費（拆除須向屋主買回 $${Math.round(CONDO_SALE_PRICE * CONDO_BUYBACK_MULTIPLIER).toLocaleString()}）。`,
+          ),
+          ...s.notifications,
+        ].slice(0, 12)
+      : s.notifications;
+    if (foundTreasure) nextNotifications = [createNotification("success", "You unearthed a buried Golden Treasure Chest! +$25,000!", "地下開挖發現埋藏的黃金寶箱！獲得 +$25,000！"), ...nextNotifications].slice(0, 12);
     set({
       ...reconcile(s, rooms, lifts),
-      funds: s.funds - spent,
+      treasureFound: s.treasureFound || foundTreasure,
+      funds: nextFunds,
       canUndo: undoStack.length > 0,
-      visualEffects: appendVisualEffect(
-        s.visualEffects,
-        createVisualEffect(
-          "build",
-          floor,
-          fxCol,
-          fxRow,
-          spent > 0 ? `-$${spent.toLocaleString()}` : undefined,
-        ),
-      ),
-      lastSoundEvent: createSoundEvent("build"),
+      visualEffects: nextEffects,
+      notifications: nextNotifications,
+      lastSoundEvent: createSoundEvent(foundTreasure ? "treasure" : isSoldCondo ? "cash" : "build"),
     });
     return true;
   },
@@ -639,6 +690,64 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           floor <= l.maxFloor,
       );
     if (!room && !lift) return false;
+
+    // Sold Residential Condo flats require buying back from the owner at a higher price than sale price!
+    if (room?.type === "residential") {
+      const salePrice = room.salePrice ?? CONDO_SALE_PRICE;
+      const buybackCost = s.sandboxMode
+        ? 0
+        : Math.round(salePrice * CONDO_BUYBACK_MULTIPLIER);
+      if (!s.sandboxMode && s.funds < buybackCost) {
+        set({
+          lastSoundEvent: createSoundEvent("error"),
+          notifications: [
+            createNotification(
+              "warning",
+              `Need $${buybackCost.toLocaleString()} to buy back this sold condo from its owner before deleting!`,
+              `拆除已售出住宅需支付 $${buybackCost.toLocaleString()} 向屋主買回產權！`,
+            ),
+            ...s.notifications,
+          ].slice(0, 12),
+        });
+        return false;
+      }
+      pushUndoSnapshot(s);
+      const fxCol = room.col + (room.width - 1) / 2;
+      const fxRow = room.row + (room.depth - 1) / 2;
+      set({
+        ...reconcile(
+          s,
+          s.rooms.filter((r) => r.id !== room.id),
+          s.lifts,
+        ),
+        funds: s.funds - buybackCost,
+        selected: null,
+        canUndo: undoStack.length > 0,
+        visualEffects: appendVisualEffect(
+          s.visualEffects,
+          createVisualEffect(
+            "demolish",
+            floor,
+            fxCol,
+            fxRow,
+            buybackCost > 0 ? `-$${buybackCost.toLocaleString()}` : undefined,
+          ),
+        ),
+        notifications: buybackCost > 0
+          ? [
+              createNotification(
+                "info",
+                `Paid $${buybackCost.toLocaleString()} condo buyback to owner and removed flat.`,
+                `已支付 $${buybackCost.toLocaleString()} 向屋主買回並拆除住宅。`,
+              ),
+              ...s.notifications,
+            ].slice(0, 12)
+          : s.notifications,
+        lastSoundEvent: createSoundEvent("demolish"),
+      });
+      return true;
+    }
+
     pushUndoSnapshot(s);
     const refund = s.sandboxMode
       ? 0
@@ -698,6 +807,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     const toBuild: RoomInstance[] = [];
     let totalCost = 0;
+    let totalCondoSales = 0;
 
     for (const r of sourceRooms) {
       const def = ROOM_DEFS[r.type];
@@ -721,6 +831,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       cloned.facing = r.facing;
       toBuild.push(cloned);
       totalCost += def.cost;
+      if (r.type === "residential") {
+        totalCondoSales += cloned.salePrice ?? CONDO_SALE_PRICE;
+      }
     }
 
     if (!toBuild.length) {
@@ -739,6 +852,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
 
     const charge = s.sandboxMode ? 0 : totalCost;
+    const condoBonus = s.sandboxMode ? 0 : totalCondoSales;
     if (!s.sandboxMode && s.funds < charge) {
       set({
         lastSoundEvent: createSoundEvent("error"),
@@ -758,7 +872,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const nextRooms = [...s.rooms, ...toBuild];
     set({
       ...reconcile(s, nextRooms, s.lifts),
-      funds: s.funds - charge,
+      funds: s.funds - charge + condoBonus,
       activeFloor: targetFloor,
       cutawayEnabled: true,
       canUndo: undoStack.length > 0,
@@ -918,6 +1032,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         s.cars,
         s.metrics,
         s.timeMinutes,
+        s.day,
+        s.stars,
       ),
       vipInspection: {
         active: true,
@@ -938,6 +1054,62 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           `VIP Inspector arrived! Deliver them to ${formatFloorLabel(chosenDest.floor)} with ≤${maxWaitAllowed}s wait for ${targetStar}★!`,
           `VIP 評鑑員已抵達大廳！請在候梯 ≤${maxWaitAllowed} 秒內送達 ${formatFloorLabel(chosenDest.floor)} 爭取 ${targetStar}★！`,
         ),
+        ...s.notifications,
+      ].slice(0, 12),
+    });
+    return true;
+  },
+
+  triggerFireDrill: () => {
+    const s = get();
+    if (s.rooms.some((r) => r.onFire)) return false;
+    const eligible = s.rooms.filter((r) =>
+      r.connected &&
+      [
+        "commercial",
+        "residential",
+        "hotel",
+        "hotel_single",
+        "mall",
+        "foodcourt",
+        "cinema",
+        "gym",
+        "pool",
+        "conference",
+        "hotel_restaurant",
+      ].includes(r.type),
+    );
+    if (!eligible.length) return false;
+    const target = eligible[Math.floor(Math.random() * eligible.length)];
+    const rooms = s.rooms.map((r) => r.id === target.id ? { ...r, onFire: true, fireProgress: 100 } : r);
+    set({
+      rooms,
+      metrics: computeMetrics(rooms, s.lifts, s.people, s.cars, s.metrics, s.timeMinutes, s.day, s.stars),
+      lastSoundEvent: createSoundEvent("fire_alarm"),
+      visualEffects: appendVisualEffect(s.visualEffects, createVisualEffect("fire", target.floor, target.col, target.row, "FIRE!")),
+      notifications: [
+        createNotification("warning", "Fire drill: fire reported!", "消防演練：火警通報！"),
+        ...s.notifications,
+      ].slice(0, 12),
+    });
+    return true;
+  },
+
+  callFireHelicopter: () => {
+    const s = get();
+    const fires = s.rooms.filter((r) => r.onFire);
+    if (!fires.length || (!s.sandboxMode && s.funds < FIRE_HELICOPTER_COST)) return false;
+    const rooms = s.rooms.map((r) => r.onFire ? { ...r, onFire: false, fireProgress: 0 } : r);
+    let effects = s.visualEffects;
+    for (const r of fires) effects = appendVisualEffect(effects, createVisualEffect("clean", r.floor, r.col, r.row, "EXTINGUISHED!"));
+    set({
+      rooms,
+      funds: s.funds - (s.sandboxMode ? 0 : FIRE_HELICOPTER_COST),
+      metrics: computeMetrics(rooms, s.lifts, s.people, s.cars, s.metrics, s.timeMinutes, s.day, s.stars),
+      visualEffects: effects,
+      lastSoundEvent: createSoundEvent("extinguish"),
+      notifications: [
+        createNotification("success", "Fire helicopter extinguished the fires.", "消防直升機已撲滅火勢！"),
         ...s.notifications,
       ].slice(0, 12),
     });
@@ -1047,6 +1219,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     undoStack = [];
     set((s) => ({
       ...createDemoTowerState(),
+      quarterlyReport: null, treasureFound: false,
       speed: 1,
       activeFloor: 0,
       cutawayEnabled: true,
@@ -1065,6 +1238,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     undoStack = [];
     set((s) => ({
       ...createFreshTowerState(),
+      quarterlyReport: null, treasureFound: false,
       speed: 1,
       activeFloor: 0,
       cutawayEnabled: true,

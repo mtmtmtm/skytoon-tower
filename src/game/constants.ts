@@ -1,5 +1,7 @@
 import type {
   CardinalDir,
+  RentTier,
+  Season,
   EfficiencyGrade,
   LiftPolicy,
   LiftType,
@@ -26,6 +28,9 @@ export const TOWER_DEPTH = GRID_ROWS * TILE_SIZE; // 22.0
 
 export const INITIAL_FUNDS = 55000;
 export const BASE_GRID_POWER_KW = 45;
+export const FIRE_HELICOPTER_COST = 8000;
+export const CONDO_SALE_PRICE = 12000;
+export const CONDO_BUYBACK_MULTIPLIER = 1.25; // $15,000 buyback (> $12,000 sale price!)
 export const SAVE_STORAGE_KEY = "skytoon_tower_save_v2";
 
 // Star progression thresholds
@@ -226,8 +231,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     depth: 2,
     walkable: false,
     cost: 7200,
-    dailyUpkeep: 320,
-    baseRentOrFee: 2150,
+    dailyUpkeep: 260,
+    baseRentOrFee: 620,
     capacity: 8,
     powerDrawKw: 3,
     minFloor: 2,
@@ -235,10 +240,10 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     minStars: 1,
     color: "#86efac",
     accentColor: "#16a34a",
-    labelEn: "Condo Apt (3×2)",
-    labelZh: "景觀住宅 (3×2)",
-    descEn: "Steady rent (-3 kW)! +12% View Bonus on outer walls; -12% if touching noisy Mall/Power.",
-    descZh: "穩定租金（耗電3 kW）！靠外牆享 +12% 景觀加成；緊鄰商場或機電房將扣分（按 R 旋轉）。",
+    labelEn: "Condo Flat (3×2)",
+    labelZh: "出售住宅 (3×2)",
+    descEn: "Sell flat immediately for +$12,000 & collect $620/day management fee! Deleting requires $15,000 owner buyback.",
+    descZh: "完工立即出售獲利 +$12,000 並每日收取 $620 管理費！拆除需支付 $15,000 向屋主買回產權。",
   },
   stairs: {
     type: "stairs",
@@ -301,6 +306,26 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     descEn: "Supplies +60 kW to prevent brownouts & keep lifts at 100% speed! Noisy near condos.",
     descZh: "提供 +60 kW 電力維持電梯滿速運作！請遠離住宅區避免噪音扣分。",
   },
+  housekeeping: {
+    type: "housekeeping",
+    width: 2,
+    depth: 1,
+    walkable: false,
+    cost: 3600,
+    dailyUpkeep: 180,
+    baseRentOrFee: 0,
+    capacity: 4,
+    powerDrawKw: 2,
+    minFloor: MIN_FLOOR,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 2,
+    color: "#f5d0fe",
+    accentColor: "#c026d3",
+    labelEn: "Housekeeping (2×1)",
+    labelZh: "房務清潔室 (2×1)",
+    descEn: "2★ Unlock (-2 kW). Dispatches Housekeepers via Service Lifts to clean dirty Hotel suites before pests infest!",
+    descZh: "2★ 解鎖（耗電2 kW）。派遣房務員搭乘勤務電梯清潔退房後的飯店套房，防止蟲害停業！",
+  },
   security: {
     type: "security",
     width: 2,
@@ -321,6 +346,46 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     descEn: "2★ Unlock (-3 kW). Calms lift queues within 1 floor (-45% stress!) & gives +6% room synergy.",
     descZh: "2★ 解鎖（耗電3 kW）。安撫鄰近樓層候梯焦躁（-45% 壓力），並提供房間 +6% 安心加成。",
   },
+  hotel_counter: {
+    type: "hotel_counter",
+    width: 2,
+    depth: 1,
+    walkable: false,
+    cost: 3200,
+    dailyUpkeep: 150,
+    baseRentOrFee: 120,
+    capacity: 8,
+    powerDrawKw: 2,
+    minFloor: 0,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 2,
+    color: "#fde68a",
+    accentColor: "#d97706",
+    labelEn: "Hotel Counter (2×1)",
+    labelZh: "飯店櫃檯 (2×1)",
+    descEn: "2★ Unlock (-2 kW). Required front desk! Arriving hotel guests must check in here before heading to their room.",
+    descZh: "2★ 解鎖（耗電2 kW）。飯店接待櫃檯！住客抵達大樓後必須先來此辦理入住，才能前往客房。",
+  },
+  hotel_single: {
+    type: "hotel_single",
+    width: 2,
+    depth: 1,
+    walkable: false,
+    cost: 4200,
+    dailyUpkeep: 190,
+    baseRentOrFee: 1150,
+    capacity: 1,
+    powerDrawKw: 2,
+    minFloor: 2,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 2,
+    color: "#e9d5ff",
+    accentColor: "#a855f7",
+    labelEn: "Single Hotel Room (2×1 · 1p)",
+    labelZh: "單人飯店套房 (2×1 · 1人)",
+    descEn: "2★ Unlock (-2 kW). Cozy single-bed room for 1 guest. Requires a Hotel Counter for check-in & Housekeeping after checkout!",
+    descZh: "2★ 解鎖（耗電2 kW）。舒適單人床客房（1人），需設飯店櫃檯辦理入住，退房後須房務清潔。",
+  },
   hotel: {
     type: "hotel",
     width: 2,
@@ -328,18 +393,118 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     walkable: false,
     cost: 6200,
     dailyUpkeep: 290,
-    baseRentOrFee: 1850,
-    capacity: 6,
+    baseRentOrFee: 1950,
+    capacity: 4,
     powerDrawKw: 4,
     minFloor: 2,
     maxFloor: MAX_FLOOR_CAP,
     minStars: 2,
     color: "#d8b4fe",
     accentColor: "#9333ea",
-    labelEn: "Hotel Suite (2×2)",
-    labelZh: "精品飯店套房 (2×2)",
-    descEn: "2★ Unlock (-4 kW). Lucrative evening check-ins & morning check-outs; loves quiet outer views!",
-    descZh: "2★ 解鎖（耗電4 kW）。晚間入住、早晨退房帶來豐厚住宿營收，喜愛安靜外牆景觀。",
+    labelEn: "Double Hotel Suite (2×2 · 4p)",
+    labelZh: "四人雙床飯店套房 (2×2 · 4人)",
+    descEn: "2★ Unlock (-4 kW). Spacious twin double-bed suite for 4 guests. Requires a Hotel Counter for check-in & Housekeeping!",
+    descZh: "2★ 解鎖（耗電4 kW）。寬敞雙大床套房（4人），需設飯店櫃檯辦理入住並搭配房務清潔與飯店設施。",
+  },
+  gym: {
+    type: "gym",
+    width: 2,
+    depth: 2,
+    walkable: false,
+    cost: 5400,
+    dailyUpkeep: 240,
+    baseRentOrFee: 180,
+    capacity: 10,
+    powerDrawKw: 4,
+    minFloor: 0,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 2,
+    color: "#fed7aa",
+    accentColor: "#ea580c",
+    labelEn: "Gym Room (2×2)",
+    labelZh: "健身房 (2×2)",
+    descEn: "2★ Unlock (-4 kW). Treadmills & weights for hotel guests & tenants ($180 fee); gives +8% Hotel Facility synergy!",
+    descZh: "2★ 解鎖（耗電4 kW）。配備跑步機與重訓設備（收費 $180），給予 3 層內飯店客房 +8% 設施加成！",
+  },
+  pool: {
+    type: "pool",
+    width: 3,
+    depth: 2,
+    walkable: false,
+    cost: 8800,
+    dailyUpkeep: 380,
+    baseRentOrFee: 260,
+    capacity: 14,
+    powerDrawKw: 6,
+    minFloor: 1,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 3,
+    color: "#67e8f9",
+    accentColor: "#0284c7",
+    labelEn: "Swimming Pool (3×2)",
+    labelZh: "空中游泳池 (3×2)",
+    descEn: "3★ Unlock (-6 kW). Resort pool & sun loungers ($260 fee); boosts nearby hotel suites (+8% synergy) & weekend crowds!",
+    descZh: "3★ 解鎖（耗電6 kW）。度假風泳池與躺椅（收費 $260），大幅提升飯店評價與週末觀光人潮！",
+  },
+  conference: {
+    type: "conference",
+    width: 3,
+    depth: 2,
+    walkable: false,
+    cost: 8200,
+    dailyUpkeep: 350,
+    baseRentOrFee: 340,
+    capacity: 16,
+    powerDrawKw: 5,
+    minFloor: 1,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 3,
+    color: "#c7d2fe",
+    accentColor: "#4f46e5",
+    labelEn: "Conference Room (3×2)",
+    labelZh: "會議廳 (3×2)",
+    descEn: "3★ Unlock (-5 kW). Executive seminar & meeting hall ($340 fee) attracting business hotel guests & office teams!",
+    descZh: "3★ 解鎖（耗電5 kW）。商務會議與研討大廳（收費 $340），吸引飯店商務客與上班族前來開會！",
+  },
+  hotel_restaurant: {
+    type: "hotel_restaurant",
+    width: 3,
+    depth: 2,
+    walkable: false,
+    cost: 7400,
+    dailyUpkeep: 330,
+    baseRentOrFee: 290,
+    capacity: 16,
+    powerDrawKw: 5,
+    minFloor: 0,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 2,
+    color: "#fecdd3",
+    accentColor: "#be123c",
+    labelEn: "Hotel Restaurant (3×2)",
+    labelZh: "飯店高級餐廳 (3×2)",
+    descEn: "2★ Unlock (-5 kW). Fine-dining hall ($290/diner) for hotel guests & tower visitors; grants +8% Hotel Facility synergy!",
+    descZh: "2★ 解鎖（耗電5 kW）。高級景觀餐飲廳（每位 $290），接待飯店住客與訪客並提供 +8% 飯店設施加成！",
+  },
+  medical: {
+    type: "medical",
+    width: 2,
+    depth: 2,
+    walkable: false,
+    cost: 7600,
+    dailyUpkeep: 340,
+    baseRentOrFee: 0,
+    capacity: 6,
+    powerDrawKw: 4,
+    minFloor: 0,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 3,
+    color: "#fecaca",
+    accentColor: "#dc2626",
+    labelEn: "Medical Center (2×2)",
+    labelZh: "醫療中心 (2×2)",
+    descEn: "3★ Unlock (-4 kW). Grants +8% Medical Care synergy within 2 floors & reduces commuter stress buildup by 30%!",
+    descZh: "3★ 解鎖（耗電4 kW）。給予鄰近 2 層房間 +8% 醫療保障加成，並降低 30% 候梯壓力累積！",
   },
   cinema: {
     type: "cinema",
@@ -380,6 +545,46 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     labelZh: "頂樓停機坪 (3×3)",
     descEn: "4★ Unlock (-6 kW). Lands cartoon helicopters carrying wealthy VIPs straight to upper floors ($650/landing)!",
     descZh: "4★ 解鎖（耗電6 kW）。卡通直升機直降高樓層接送貴賓 VIP，每次降落賺取 $650！",
+  },
+  metro: {
+    type: "metro",
+    width: 4,
+    depth: 2,
+    walkable: false,
+    cost: 24000,
+    dailyUpkeep: 780,
+    baseRentOrFee: 450,
+    capacity: 24,
+    powerDrawKw: 10,
+    minFloor: MIN_FLOOR,
+    maxFloor: MIN_FLOOR,
+    minStars: 4,
+    color: "#bfdbfe",
+    accentColor: "#1d4ed8",
+    labelEn: "Metro Station (4×2 · B2)",
+    labelZh: "地下捷運站 (4×2 · B2)",
+    descEn: "4★ Unlock (B2 only, -10 kW). Arriving subway trains flood your tower with high-spending shoppers & diners!",
+    descZh: "4★ 解鎖（限 B2 層、耗電10 kW）。定時進站的捷運列車為商場、美食街與電影院帶來海量人潮！",
+  },
+  cathedral: {
+    type: "cathedral",
+    width: 4,
+    depth: 3,
+    walkable: false,
+    cost: 42000,
+    dailyUpkeep: 950,
+    baseRentOrFee: 1400,
+    capacity: 30,
+    powerDrawKw: 8,
+    minFloor: 6,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 5,
+    color: "#fef08a",
+    accentColor: "#b45309",
+    labelEn: "Sky Cathedral (4×3 · 5★)",
+    labelZh: "雲端大教堂 (4×3 · 5★)",
+    descEn: "5★ Ultimate Crown (6F+, -8 kW). Unlocks the legendary 👑 TOWER Rating & hosts joyous Weekend Weddings!",
+    descZh: "5★ 終極地標（6F以上、耗電8 kW）。解鎖傳奇 👑 TOWER 評級，週末舉辦盛大婚禮與鐘聲慶典！",
   },
 };
 
@@ -432,6 +637,22 @@ export const LIFT_DEFS: Record<LiftType, LiftDef> = {
     labelZh: "特快電梯井",
     descEn: "1 high-speed car per well (10 pax, -8 kW). Express trunk serving Basement, Lobby, Sky Lobbies & top.",
     descZh: "單井高速車廂（載重10人、耗電8 kW），直達地下室、大廳、空中大廳與頂層。",
+  },
+  service: {
+    type: "service",
+    baseCost: 5400,
+    extendCost: 900,
+    carCapacity: 10,
+    speedFloorsPerSec: 3.8,
+    dailyUpkeep: 240,
+    powerDrawKw: 5,
+    minStars: 2,
+    defaultSpan: 8,
+    color: "#f59e0b",
+    labelEn: "Service Lift Well",
+    labelZh: "勤務專用電梯井",
+    descEn: "2★ Unlock (-5 kW). Staff-only elevator exclusively for Housekeepers & Security Firefighters!",
+    descZh: "2★ 解鎖（耗電5 kW）。員工專用電梯，僅供房務員與消防保全迅速穿梭各樓層，不受乘客排隊阻擋！",
   },
 };
 
@@ -621,6 +842,37 @@ export function formatClock(timeMinutes: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
+/** SimTower 7-day calendar: 0=Mon..4=Fri (Weekday), 5=Sat, 6=Sun (Weekend). */
+export function getDayOfWeek(day: number): number {
+  const d = Math.max(1, Math.floor(day));
+  return (d - 1) % 7;
+}
+
+export function isWeekendDay(day: number): boolean {
+  return getDayOfWeek(day) >= 5;
+}
+
+const WEEKDAY_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+const WEEKDAY_ZH = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"] as const;
+
+export function formatDayOfWeek(day: number, lang: "en" | "zh"): string {
+  const idx = getDayOfWeek(day);
+  return lang === "zh" ? WEEKDAY_ZH[idx] : WEEKDAY_EN[idx];
+}
+
+export function isHotelRoomType(type: RoomType): boolean {
+  return type === "hotel" || type === "hotel_single";
+}
+
+export function isHotelFacilityType(type: RoomType): boolean {
+  return (
+    type === "gym" ||
+    type === "pool" ||
+    type === "conference" ||
+    type === "hotel_restaurant"
+  );
+}
+
 export function colToWorldX(col: number): number {
   return (col - GRID_COLS / 2 + 0.5) * TILE_SIZE;
 }
@@ -676,4 +928,22 @@ export function isExpressStopFloor(
   if (floor % 5 === 0) return true; // Sky lobby every 5 floors
   if (skyLobbyFloors?.has(floor)) return true; // Any player-built Sky Lobby!
   return false;
+}
+
+export const DAYS_PER_QUARTER = 3;
+export const TREASURE_REWARD = 25000;
+export const RENT_TIER_META: Record<RentTier, { rentMult: number; satDelta: number; labelEn: string; labelZh: string }> = {
+  low: { rentMult: 0.8, satDelta: 8, labelEn: "Low (-20%)", labelZh: "低廉 (-20%)" },
+  normal: { rentMult: 1, satDelta: 0, labelEn: "Normal", labelZh: "標準" },
+  high: { rentMult: 1.25, satDelta: -10, labelEn: "High (+25%)", labelZh: "高價 (+25%)" },
+};
+export function getYearAndQuarter(day: number): { year: number; quarter: 1 | 2 | 3 | 4 } {
+  const q = Math.floor((Math.max(1, Math.floor(day)) - 1) / DAYS_PER_QUARTER);
+  return { year: Math.floor(q / 4) + 1, quarter: (q % 4 + 1) as 1 | 2 | 3 | 4 };
+}
+export function getSeasonForQuarter(quarter: 1 | 2 | 3 | 4): Season {
+  return (["spring", "summer", "autumn", "winter"] as const)[quarter - 1];
+}
+export function supportsRentTier(type: RoomType): boolean {
+  return ["commercial", "mall", "foodcourt", "hotel", "hotel_single", "cinema", "gym", "pool", "conference", "hotel_restaurant"].includes(type);
 }

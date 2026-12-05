@@ -98,6 +98,7 @@ export function serializeTowerToJson(payload: SerializedTowerState): string {
     timeMinutes: payload.timeMinutes,
     stars: payload.stars,
     sandboxMode: payload.sandboxMode,
+    treasureFound: payload.treasureFound,
     rooms: payload.rooms,
     lifts: payload.lifts,
     ...(payload.contracts ? { contracts: payload.contracts } : {}),
@@ -173,6 +174,8 @@ export function parseAndMigrateTowerJson(
       (r.width === def.width && r.depth === def.depth) ||
       (r.width === def.depth && r.depth === def.width);
 
+    const capacityValid =
+      r.capacity === def.capacity || (r.type === "hotel" && r.capacity === 6);
     if (
       ![r.floor, r.col, r.row].every(Number.isInteger) ||
       r.floor < def.minFloor ||
@@ -183,7 +186,7 @@ export function parseAndMigrateTowerJson(
       r.col + r.width > GRID_COLS ||
       r.row + r.depth > GRID_ROWS ||
       !VALID_DIRS.has(r.facing) ||
-      r.capacity !== def.capacity ||
+      !capacityValid ||
       ![r.satisfaction, r.dailyRevenue, r.variant].every(Number.isFinite) ||
       r.satisfaction < 0 ||
       r.satisfaction > 100
@@ -212,6 +215,15 @@ export function parseAndMigrateTowerJson(
       satisfaction: r.satisfaction,
       dailyRevenue: r.dailyRevenue,
       variant: r.variant,
+      ...(r.cleanliness === "clean" || r.cleanliness === "dirty" || r.cleanliness === "infested" ? { cleanliness: r.cleanliness } : {}),
+      ...(Number.isFinite(r.dirtySeconds) && r.dirtySeconds! >= 0 ? { dirtySeconds: r.dirtySeconds } : {}),
+      ...(typeof r.onFire === "boolean" ? { onFire: r.onFire } : {}),
+      ...(Number.isFinite(r.fireProgress) && r.fireProgress! >= 0 ? { fireProgress: r.fireProgress } : {}),
+      ...(Number.isFinite(r.metroTrainTimer) && r.metroTrainTimer! >= 0 ? { metroTrainTimer: r.metroTrainTimer } : {}),
+      ...(Number.isFinite(r.salePrice) && r.salePrice! > 0 ? { salePrice: r.salePrice } : {}),
+      ...(r.rentTier === "low" || r.rentTier === "normal" || r.rentTier === "high" ? { rentTier: r.rentTier } : {}),
+      ...(typeof r.vacant === "boolean" ? { vacant: r.vacant } : {}),
+      ...(Number.isFinite(r.lowSatSeconds) && r.lowSatSeconds! >= 0 ? { lowSatSeconds: r.lowSatSeconds } : {}),
       synergyBonus: Number.isFinite(r.synergyBonus) ? r.synergyBonus : 0,
       synergyTags: Array.isArray(r.synergyTags) ? [...r.synergyTags] : [],
     });
@@ -337,6 +349,7 @@ export function parseAndMigrateTowerJson(
     timeMinutes: d.timeMinutes,
     stars: d.stars,
     sandboxMode: d.sandboxMode,
+    treasureFound: d.treasureFound === true,
     rooms: migratedRooms,
     lifts: migratedLifts,
     ...(contracts ? { contracts } : {}),

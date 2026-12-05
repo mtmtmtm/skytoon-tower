@@ -3,7 +3,8 @@ import {
   GRID_COLS,
   GRID_ROWS,
   isExpressStopFloor,
-  oppositeCardinal,
+  isHotelFacilityType,
+  isHotelRoomType,
   ROOM_DEFS,
 } from "./constants";
 import type {
@@ -178,11 +179,11 @@ export function chooseRoomFacing(
   const dirs: CardinalDir[] = [room.facing, "s", "n", "e", "w"];
   if (room.type === "stairs") {
     const upperStub: RoomInstance = { ...room, floor: room.floor + 1 };
-    // Prefer an orientation where lower entry (dir) AND opposite upper exit (oppositeCardinal(dir)) both have walkable tiles
+    // U-shaped switchback: prefer an orientation where lower entry AND same-side upper exit (dir) both have walkable tiles
     const fullMatch = dirs.find(
       (dir) =>
         getRoomDoor(room, rooms, dir) &&
-        getRoomDoor(upperStub, rooms, oppositeCardinal(dir)),
+        getRoomDoor(upperStub, rooms, dir),
     );
     if (fullMatch) return fullMatch;
   }
@@ -190,16 +191,16 @@ export function chooseRoomFacing(
 }
 
 /**
- * Finds the walkable corridor/lobby landing on the OPPOSITE side of the floor ABOVE a stair (stair.floor + 1).
- * A stair entered from `stair.facing` (e.g. South) rises across the 1x1 stairwell and ALWAYS arrives on
- * the opposite side `oppositeCardinal(stair.facing)` (e.g. North) on `stair.floor + 1`!
+ * Finds the walkable corridor/lobby landing on the floor ABOVE a stair (stair.floor + 1).
+ * Stairs are U-shaped switchbacks: entered from `stair.facing` (e.g. South), they climb to a mid landing,
+ * turn 180° and arrive on the SAME side `stair.facing` (e.g. South) on `stair.floor + 1`.
  */
 export function getStairUpperLanding(
   stair: RoomInstance,
   rooms: RoomInstance[],
 ): { cell: Cell; dir: CardinalDir } | null {
   const upperStub: RoomInstance = { ...stair, floor: stair.floor + 1 };
-  const exitDir = oppositeCardinal(stair.facing);
+  const exitDir = stair.facing;
   const door = getRoomDoor(upperStub, rooms, exitDir);
   return door ? { cell: door, dir: exitDir } : null;
 }
@@ -217,27 +218,45 @@ const TENANT_SYNERGY_TYPES: ReadonlySet<RoomType> = new Set([
   "commercial",
   "residential",
   "hotel",
+  "hotel_single",
   "mall",
   "foodcourt",
   "cinema",
+  "gym",
+  "pool",
+  "conference",
+  "hotel_restaurant",
 ]);
 
 /**
  * Factorio-style 2D floorplate spatial synergy evaluator:
  * - Outer perimeter Window View (+12%) for Commercial, Residential & Hotel
  * - Connected Food Court / Mall within 2 floors (+10%) for Commercial Offices
+ * - Connected Toilet within 1 floor (+8%) for tenant rooms
  * - Connected Security Hub within 1 floor (+6%) for tenant rooms
+ * - Connected Medical Center within 2 floors (+8%) for tenant rooms
+ * - Connected Hotel Facilities (Gym/Pool/Conference/Hotel Restaurant) within 3 floors (+8%) for Hotel rooms
+ * - Missing Hotel Counter warning (-25%) for Hotel rooms with no connected Reception Counter
  * - Noise Isolation penalty (-12%) for Residential & Hotel touching Mall / Food Court / Cinema / Utility
  */
 export function computeSpatialSynergies(rooms: RoomInstance[]): RoomInstance[] {
   const connectedAmenities = rooms.filter(
     (r) => r.connected && (r.type === "foodcourt" || r.type === "mall"),
   );
+  const connectedHotelCounters = rooms.filter(
+    (r) => r.connected && r.type === "hotel_counter",
+  );
+  const connectedHotelFacilities = rooms.filter(
+    (r) => r.connected && isHotelFacilityType(r.type),
+  );
   const connectedToilets = rooms.filter(
     (r) => r.connected && r.type === "toilet",
   );
   const connectedSecurity = rooms.filter(
     (r) => r.connected && r.type === "security",
+  );
+  const connectedMedical = rooms.filter(
+    (r) => r.connected && r.type === "medical",
   );
   const noisyRooms = rooms.filter(
     (r) =>
@@ -252,7 +271,13 @@ export function computeSpatialSynergies(rooms: RoomInstance[]): RoomInstance[] {
       ROOM_DEFS[r.type].walkable ||
       r.type === "utility" ||
       r.type === "carpark" ||
-      r.type === "toilet"
+      r.type === "toilet" ||
+      r.type === "security" ||
+      r.type === "housekeeping" ||
+      r.type === "hotel_counter" ||
+      r.type === "medical" ||
+      r.type === "metro" ||
+      r.type === "cathedral"
     ) {
       return { ...r, synergyBonus: 0, synergyTags: [] };
     }
@@ -273,7 +298,7 @@ export function computeSpatialSynergies(rooms: RoomInstance[]): RoomInstance[] {
 
     if (
       touchesPerimeter &&
-      (r.type === "commercial" || r.type === "residential" || r.type === "hotel")
+      (r.type === "commercial" || r.type === "residential" || isHotelRoomType(r.type))
     ) {
       bonus += 12;
       tags.push("window_view");
@@ -289,11 +314,25 @@ export function computeSpatialSynergies(rooms: RoomInstance[]): RoomInstance[] {
       }
     }
 
-    if (r.type === "residential" || r.type === "hotel") {
+    if (r.type === "residential" || isHotelRoomType(r.type)) {
       const hasAdjacentNoise = noisyRooms.some((n) => roomsAreAdjacent2D(r, n));
       if (hasAdjacentNoise) {
         bonus -= 12;
         tags.push("noise_penalty");
+      }
+    }
+
+    if (isHotelRoomType(r.type)) {
+      if (connectedHotelCounters.length === 0) {
+        bonus -= 25;
+        tags.push("no_hotel_counter");
+      }
+      const hasNearbyFacility = connectedHotelFacilities.some(
+        (fac) => Math.abs(fac.floor - r.floor) <= 3,
+      );
+      if (hasNearbyFacility) {
+        bonus += 8;
+        tags.push("hotel_amenity");
       }
     }
 
@@ -311,6 +350,13 @@ export function computeSpatialSynergies(rooms: RoomInstance[]): RoomInstance[] {
       if (hasSecurityCalm) {
         bonus += 6;
         tags.push("security_calm");
+      }
+      const hasMedicalCare = connectedMedical.some(
+        (med) => Math.abs(r.floor - med.floor) <= 2,
+      );
+      if (hasMedicalCare) {
+        bonus += 8;
+        tags.push("medical_care");
       }
     }
 
@@ -332,6 +378,7 @@ function buildGraph(
   rooms: RoomInstance[],
   lifts: LiftShaft[],
   queuePressure?: Map<string, number>,
+  staffOnly = false,
 ) {
   const cells = getWalkableCells(rooms);
   const edges = new Map<string, Edge[]>();
@@ -402,20 +449,29 @@ function buildGraph(
     }
   const skyLobbyFloors = getSkyLobbyFloors(rooms);
   for (const s of lifts) {
+    // Classic SimTower Service Lift: strictly staff-only (Housekeepers & Security Firefighters)
+    if (!staffOnly && s.type === "service") continue;
+    const isService = s.type === "service";
     const stops = getLiftServedFloors(s, skyLobbyFloors).map((f) =>
       getLiftDoorCell(s, f),
     );
     for (const a of stops) {
       const qCount = queuePressure?.get(`${s.id}:${a.floor}`) ?? 0;
       const queuePenalty = (qCount / Math.max(1, s.car.capacity)) * 5.0;
-      const waitCost = Math.max(2.0, Math.min(20, s.avgWaitSec || 3.8)) + queuePenalty;
+      const waitCost = isService
+        ? Math.max(1.0, Math.min(14, (s.avgWaitSec || 2.0) * 0.65)) +
+          queuePenalty * 0.5
+        : Math.max(2.0, Math.min(20, s.avgWaitSec || 3.8)) + queuePenalty;
+      const boardOverhead = isService ? 0.6 : 1.1;
       for (const b of stops)
         if (a.floor !== b.floor)
           add(
             a,
             b,
             "lift",
-            waitCost + Math.abs(a.floor - b.floor) / s.speedFloorsPerSec + 1.1,
+            waitCost +
+              Math.abs(a.floor - b.floor) / s.speedFloorsPerSec +
+              boardOverhead,
             s.id,
           );
     }
@@ -431,7 +487,7 @@ export function updateRoomConnectivity(
     ...r,
     facing: chooseRoomFacing(r, rooms),
   }));
-  const { cells, edges } = buildGraph(oriented, lifts);
+  const { cells, edges } = buildGraph(oriented, lifts, undefined, false);
   const seeds = oriented
     .filter((r) => r.floor === 0 && r.type === "lobby")
     .map((r) => cellKey(0, r.col, r.row));
@@ -443,6 +499,23 @@ export function updateRoomConnectivity(
         seen.add(e.to);
         pending.push(e.to);
       }
+
+  // Staff connectivity (includes Service Lifts) so Housekeeping rooms stay connected via Service Lifts too
+  let staffSeen = seen;
+  const hasServiceLifts = lifts.some((l) => l.type === "service");
+  const hasStaffRooms = oriented.some((r) => r.type === "housekeeping");
+  if (hasServiceLifts && hasStaffRooms) {
+    const staffGraph = buildGraph(oriented, lifts, undefined, true);
+    staffSeen = new Set(seeds);
+    const staffPending = [...seeds];
+    for (let i = 0; i < staffPending.length; i++)
+      for (const e of staffGraph.edges.get(staffPending[i]) ?? [])
+        if (!staffSeen.has(e.to)) {
+          staffSeen.add(e.to);
+          staffPending.push(e.to);
+        }
+  }
+
   const connectedRooms = oriented.map((r) => {
     if (r.type === "stairs") {
       const lowerDoor = getRoomDoor(r, oriented);
@@ -459,12 +532,13 @@ export function updateRoomConnectivity(
       };
     }
     const door = ROOM_DEFS[r.type].walkable ? r : getRoomDoor(r, oriented);
+    const reachSet = r.type === "housekeeping" ? staffSeen : seen;
     return {
       ...r,
       connected:
         !!door &&
         cells.has(cellKey(door.floor, door.col, door.row)) &&
-        seen.has(cellKey(door.floor, door.col, door.row)),
+        reachSet.has(cellKey(door.floor, door.col, door.row)),
     };
   });
   return computeSpatialSynergies(connectedRooms);
@@ -481,8 +555,9 @@ export function computeRoute(
   rooms: RoomInstance[],
   lifts: LiftShaft[],
   queuePressure?: Map<string, number>,
+  staffOnly = false,
 ): RouteStep[] | null {
-  const { cells, edges } = buildGraph(rooms, lifts, queuePressure);
+  const { cells, edges } = buildGraph(rooms, lifts, queuePressure, staffOnly);
   function resolve(f: number, c: number, r: number): Cell | null {
     const cell = {
       floor: Math.round(f),

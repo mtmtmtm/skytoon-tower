@@ -34,6 +34,10 @@ let lastLiftDingMs = -Infinity;
 let lastLiftFullMs = -Infinity;
 let lastAngryMs = -Infinity;
 let lastRelayClickMs = -Infinity;
+let lastFireAlarmMs = -Infinity;
+let lastMetroMs = -Infinity;
+let lastCleanMs = -Infinity;
+let lastSantaBellsMs = -Infinity;
 let currentVolume = 0.85;
 
 let ambientNodes: AmbientNodes | null = null;
@@ -49,6 +53,10 @@ const LIFT_DING_COOLDOWN_MS = 1200;
 const LIFT_FULL_COOLDOWN_MS = 1800;
 const ANGRY_COOLDOWN_MS = 1400;
 const RELAY_CLICK_COOLDOWN_MS = 350;
+const FIRE_ALARM_COOLDOWN_MS = 1800;
+const METRO_COOLDOWN_MS = 2500;
+const CLEAN_COOLDOWN_MS = 900;
+const SANTA_BELLS_COOLDOWN_MS = 2000;
 
 function resolveAudioContextCtor(): AudioContextCtor | null {
   const scope = (
@@ -594,6 +602,10 @@ export function resetAudioState(): void {
   lastLiftFullMs = -Infinity;
   lastAngryMs = -Infinity;
   lastRelayClickMs = -Infinity;
+  lastFireAlarmMs = -Infinity;
+  lastMetroMs = -Infinity;
+  lastCleanMs = -Infinity;
+  lastSantaBellsMs = -Infinity;
   currentVolume = 0.85;
   desiredAmbient = { enabled: false, muted: true, volume: 0.85 };
   desiredLiftMotor = { movingCount: 0, avgNormSpeed: 0, muted: true, volume: 0.85 };
@@ -986,6 +998,358 @@ function playContract(ctx: AudioContext, now: number): void {
   });
 }
 
+function playFireAlarm(ctx: AudioContext, now: number): void {
+  const perfNow =
+    typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (perfNow - lastFireAlarmMs < FIRE_ALARM_COOLDOWN_MS) return;
+  lastFireAlarmMs = perfNow;
+
+  // Classic urgent two-tone SimTower klaxon pulse: 880Hz -> 660Hz -> 880Hz (filtered at 1600Hz)
+  playTone(ctx, {
+    type: "square",
+    freqStart: 880,
+    freqEnd: 870,
+    startTime: now,
+    duration: 0.14,
+    peakGain: 0.085,
+    attack: 0.008,
+    filterFreq: 1600,
+  });
+  playTone(ctx, {
+    type: "sawtooth",
+    freqStart: 660,
+    freqEnd: 650,
+    startTime: now + 0.16,
+    duration: 0.14,
+    peakGain: 0.085,
+    attack: 0.008,
+    filterFreq: 1600,
+  });
+  playTone(ctx, {
+    type: "square",
+    freqStart: 880,
+    freqEnd: 870,
+    startTime: now + 0.32,
+    duration: 0.16,
+    peakGain: 0.09,
+    attack: 0.008,
+    filterFreq: 1600,
+  });
+}
+
+function playExtinguish(ctx: AudioContext, now: number): void {
+  // Filtered white-noise water spray / steam whoosh (graceful fallback if createBuffer is absent)
+  if (
+    typeof ctx.createBuffer === "function" &&
+    typeof ctx.createBufferSource === "function"
+  ) {
+    try {
+      const sampleRate = ctx.sampleRate || 44100;
+      const length = Math.max(512, Math.floor(sampleRate * 0.46));
+      const buffer = ctx.createBuffer(1, length, sampleRate);
+      const channel = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) {
+        channel[i] = Math.random() * 2 - 1;
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(2400, now);
+      filter.frequency.exponentialRampToValueAtTime(880, now + 0.42);
+      if (filter.Q?.setValueAtTime) {
+        filter.Q.setValueAtTime(1.2, now);
+      }
+
+      const gain = ctx.createGain();
+      const peak = Math.max(0.0002, 0.11 * currentVolume);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.46);
+    } catch {
+      // Gracefully ignore noise buffer errors on minimal Web Audio mocks
+    }
+  }
+
+  // Soft uplifting two-note relief chime: C5 (523.25Hz) -> G5 (783.99Hz)
+  playTone(ctx, {
+    type: "sine",
+    freqStart: 523.25,
+    startTime: now + 0.14,
+    duration: 0.22,
+    peakGain: 0.11,
+    attack: 0.01,
+  });
+  playTone(ctx, {
+    type: "sine",
+    freqStart: 783.99,
+    startTime: now + 0.27,
+    duration: 0.36,
+    peakGain: 0.13,
+    attack: 0.01,
+  });
+  playTone(ctx, {
+    type: "triangle",
+    freqStart: 1567.98,
+    startTime: now + 0.27,
+    duration: 0.24,
+    peakGain: 0.04,
+    attack: 0.008,
+  });
+}
+
+function playClean(ctx: AudioContext, now: number): void {
+  const perfNow =
+    typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (perfNow - lastCleanMs < CLEAN_COOLDOWN_MS) return;
+  lastCleanMs = perfNow;
+
+  // Sparkling housekeeping shimmer arpeggio: C6 -> E6 -> G6 -> C7
+  const sparkle = [
+    { freq: 1046.5, type: "sine" as OscillatorType, delay: 0, dur: 0.14, gain: 0.08 },
+    { freq: 1318.51, type: "triangle" as OscillatorType, delay: 0.055, dur: 0.15, gain: 0.075 },
+    { freq: 1567.98, type: "sine" as OscillatorType, delay: 0.11, dur: 0.18, gain: 0.085 },
+    { freq: 2093.0, type: "triangle" as OscillatorType, delay: 0.165, dur: 0.28, gain: 0.09 },
+  ];
+
+  for (const note of sparkle) {
+    playTone(ctx, {
+      type: note.type,
+      freqStart: note.freq,
+      startTime: now + note.delay,
+      duration: note.dur,
+      peakGain: note.gain,
+      attack: 0.004,
+    });
+  }
+}
+
+function playMetroArrive(ctx: AudioContext, now: number): void {
+  const perfNow =
+    typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (perfNow - lastMetroMs < METRO_COOLDOWN_MS) return;
+  lastMetroMs = perfNow;
+
+  // Deep underground subway train rumble: 55Hz -> 72Hz -> 48Hz filtered sawtooth
+  playTone(ctx, {
+    type: "sawtooth",
+    freqStart: 55,
+    freqEnd: 72,
+    startTime: now,
+    duration: 0.34,
+    peakGain: 0.095,
+    attack: 0.05,
+    filterFreq: 260,
+  });
+  playTone(ctx, {
+    type: "sawtooth",
+    freqStart: 72,
+    freqEnd: 48,
+    startTime: now + 0.32,
+    duration: 0.42,
+    peakGain: 0.085,
+    attack: 0.03,
+    filterFreq: 210,
+  });
+
+  // Pleasant two-tone Japanese / metro station departure chime: E5 (659.25Hz) -> A5 (880Hz)
+  playTone(ctx, {
+    type: "sine",
+    freqStart: 659.25,
+    startTime: now + 0.36,
+    duration: 0.26,
+    peakGain: 0.11,
+    attack: 0.008,
+  });
+  playTone(ctx, {
+    type: "triangle",
+    freqStart: 1318.51,
+    startTime: now + 0.36,
+    duration: 0.16,
+    peakGain: 0.032,
+    attack: 0.005,
+  });
+
+  playTone(ctx, {
+    type: "sine",
+    freqStart: 880.0,
+    startTime: now + 0.56,
+    duration: 0.42,
+    peakGain: 0.125,
+    attack: 0.008,
+  });
+  playTone(ctx, {
+    type: "triangle",
+    freqStart: 1760.0,
+    startTime: now + 0.56,
+    duration: 0.26,
+    peakGain: 0.036,
+    attack: 0.005,
+  });
+}
+
+function playQuarterReport(ctx: AudioContext, now: number): void {
+  // Crisp 3-note brass + marimba fanfare when the Quarterly Evaluation Report arrives: C5, E5, G5
+  const fanfare = [
+    { freq: 523.25, delay: 0, dur: 0.16, gain: 0.12 },
+    { freq: 659.25, delay: 0.11, dur: 0.16, gain: 0.13 },
+    { freq: 783.99, delay: 0.22, dur: 0.46, gain: 0.15 },
+  ];
+
+  for (const note of fanfare) {
+    const t = now + note.delay;
+    playTone(ctx, {
+      type: "sawtooth",
+      freqStart: note.freq,
+      startTime: t,
+      duration: note.dur,
+      peakGain: note.gain * 0.55,
+      attack: 0.012,
+      filterFreq: 1800,
+    });
+    playTone(ctx, {
+      type: "triangle",
+      freqStart: note.freq,
+      startTime: t,
+      duration: note.dur * 0.85,
+      peakGain: note.gain * 0.5,
+      attack: 0.005,
+    });
+  }
+}
+
+function playTreasure(ctx: AudioContext, now: number): void {
+  // Sparkling ascending golden coin arpeggio: E5 -> G5 -> B5 -> E6, then a bright shimmer chime
+  const coins = [
+    { freq: 659.25, delay: 0, dur: 0.11, gain: 0.1 },
+    { freq: 783.99, delay: 0.07, dur: 0.12, gain: 0.11 },
+    { freq: 987.77, delay: 0.14, dur: 0.13, gain: 0.12 },
+    { freq: 1318.51, delay: 0.21, dur: 0.3, gain: 0.14 },
+  ];
+
+  for (const note of coins) {
+    playTone(ctx, {
+      type: "sine",
+      freqStart: note.freq,
+      startTime: now + note.delay,
+      duration: note.dur,
+      peakGain: note.gain,
+      attack: 0.004,
+    });
+  }
+
+  playTone(ctx, {
+    type: "triangle",
+    freqStart: 2637.02,
+    startTime: now + 0.21,
+    duration: 0.24,
+    peakGain: 0.05,
+    attack: 0.003,
+  });
+  playTone(ctx, {
+    type: "sine",
+    freqStart: 3951.07,
+    startTime: now + 0.21,
+    duration: 0.18,
+    peakGain: 0.022,
+    attack: 0.002,
+  });
+}
+
+function playSantaBells(ctx: AudioContext, now: number): void {
+  const perfNow =
+    typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (perfNow - lastSantaBellsMs < SANTA_BELLS_COOLDOWN_MS) return;
+  lastSantaBellsMs = perfNow;
+
+  // Joyful high-pitched jingle-bell sleigh shimmer: B6 -> D7 -> F#7 -> B7
+  const bells = [
+    { freq: 1975.53, delay: 0, dur: 0.16, gain: 0.07 },
+    { freq: 2349.32, delay: 0.08, dur: 0.16, gain: 0.075 },
+    { freq: 2959.96, delay: 0.16, dur: 0.18, gain: 0.08 },
+    { freq: 3951.07, delay: 0.26, dur: 0.34, gain: 0.085 },
+  ];
+
+  for (const bell of bells) {
+    const t = now + bell.delay;
+    playTone(ctx, {
+      type: "sine",
+      freqStart: bell.freq,
+      startTime: t,
+      duration: bell.dur,
+      peakGain: bell.gain,
+      attack: 0.003,
+    });
+    playTone(ctx, {
+      type: "triangle",
+      freqStart: bell.freq * 2,
+      startTime: t,
+      duration: bell.dur * 0.55,
+      peakGain: bell.gain * 0.35,
+      attack: 0.002,
+    });
+  }
+}
+
+function playWeddingBells(ctx: AudioContext, now: number): void {
+  // Resonant festive Cathedral church bell carillon: C5, E5, G5, C6 with rich bell overtones
+  const bells = [
+    { freq: 523.25, delay: 0, dur: 0.72, gain: 0.11 },
+    { freq: 659.25, delay: 0.18, dur: 0.75, gain: 0.115 },
+    { freq: 783.99, delay: 0.36, dur: 0.8, gain: 0.12 },
+    { freq: 1046.5, delay: 0.56, dur: 1.15, gain: 0.135 },
+  ];
+
+  for (const bell of bells) {
+    const t = now + bell.delay;
+    // Fundamental warm bell body
+    playTone(ctx, {
+      type: "sine",
+      freqStart: bell.freq,
+      startTime: t,
+      duration: bell.dur,
+      peakGain: bell.gain,
+      attack: 0.005,
+    });
+    // Octave metallic harmonic
+    playTone(ctx, {
+      type: "triangle",
+      freqStart: bell.freq * 2,
+      startTime: t,
+      duration: bell.dur * 0.7,
+      peakGain: bell.gain * 0.42,
+      attack: 0.004,
+    });
+    // Shimmering church-bell inharmonic partial (~2.76x)
+    playTone(ctx, {
+      type: "sine",
+      freqStart: bell.freq * 2.756,
+      startTime: t,
+      duration: bell.dur * 0.45,
+      peakGain: bell.gain * 0.18,
+      attack: 0.003,
+    });
+  }
+
+  // Warm sustaining Cathedral harmony bed
+  playTone(ctx, {
+    type: "sine",
+    freqStart: 392.0,
+    startTime: now + 0.56,
+    duration: 1.05,
+    peakGain: 0.06,
+    attack: 0.02,
+  });
+}
+
 export function playSound(
   type: SoundEvent["type"],
   muted: boolean,
@@ -1031,6 +1395,30 @@ export function playSound(
       break;
     case "error":
       playError(ctx, now);
+      break;
+    case "fire_alarm":
+      playFireAlarm(ctx, now);
+      break;
+    case "extinguish":
+      playExtinguish(ctx, now);
+      break;
+    case "clean":
+      playClean(ctx, now);
+      break;
+    case "metro_arrive":
+      playMetroArrive(ctx, now);
+      break;
+    case "wedding_bells":
+      playWeddingBells(ctx, now);
+      break;
+    case "quarter_report":
+      playQuarterReport(ctx, now);
+      break;
+    case "treasure":
+      playTreasure(ctx, now);
+      break;
+    case "santa_bells":
+      playSantaBells(ctx, now);
       break;
   }
 }

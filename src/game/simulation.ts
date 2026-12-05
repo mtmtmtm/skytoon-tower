@@ -1,11 +1,17 @@
 import {
   BASE_GRID_POWER_KW,
+  DAYS_PER_QUARTER, getYearAndQuarter, getSeasonForQuarter, RENT_TIER_META, supportsRentTier,
   colToWorldX,
   createInitialVipInspection,
   floorToWorldY,
+  formatFloorLabel,
+  getDayOfWeek,
   getEfficiencyGrade,
   getRushPhase,
   GRID_COLS,
+  isHotelFacilityType,
+  isHotelRoomType,
+  isWeekendDay,
   LIFT_DEFS,
   ROOM_DEFS,
   rowToWorldZ,
@@ -37,6 +43,7 @@ import type {
   TelemetrySample,
   VipInspectionState,
   VisualEffectEvent,
+  QuarterlyReport,
 } from "./types";
 
 export type SimulationInputState = Pick<
@@ -58,7 +65,7 @@ export type SimulationInputState = Pick<
   | "visualEffects"
   | "notifications"
   | "lastSoundEvent"
->;
+> & { quarterlyReport?: QuarterlyReport | null };
 
 export type SimulationStepResult = Omit<
   SimulationInputState,
@@ -75,6 +82,20 @@ const CAR_COLORS = ["#f59e0b", "#3b82f6", "#ef4444", "#10b981", "#8b5cf6", "#ec4
 const CAR_STYLES: CarAgent["style"][] = ["sedan", "hatch", "van", "taxi"];
 
 let sequence = 1000;
+
+/**
+ * Finds the Ground Floor South Main Entrance Door lobby tile (highest row, closest to col 4)
+ * so commuters ALWAYS arrive and leave the tower through the Main Entrance Door!
+ */
+export function getMainEntranceLobby(rooms: RoomInstance[]): RoomInstance | undefined {
+  const groundLobbies = rooms.filter(
+    (r) => r.type === "lobby" && r.floor === 0 && r.connected,
+  );
+  if (!groundLobbies.length) return undefined;
+  return groundLobbies.sort(
+    (a, b) => b.row - a.row || Math.abs(a.col - 4) - Math.abs(b.col - 4),
+  )[0];
+}
 const entitySession =
   globalThis.crypto?.randomUUID?.() ??
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -127,6 +148,20 @@ export function getRoomCenterRow(room: RoomInstance): number {
 }
 
 export function makePersonAppearance(role: PersonRole) {
+  if (role === "housekeeper") {
+    return {
+      shirtColor: "#0d9488",
+      pantsColor: "#f472b6",
+      skinColor: ["#fde6c4", "#e0ac69", "#c68642"][Math.floor(Math.random() * 3)],
+    };
+  }
+  if (role === "firefighter") {
+    return {
+      shirtColor: "#dc2626",
+      pantsColor: "#1e293b",
+      skinColor: ["#fde6c4", "#e0ac69", "#c68642"][Math.floor(Math.random() * 3)],
+    };
+  }
   return {
     shirtColor:
       role === "worker"
@@ -165,6 +200,7 @@ export function makePerson(
 ): PersonAgent | null {
   const targetCol = getRoomCenterCol(room),
     targetRow = getRoomCenterRow(room);
+  const isStaff = role === "housekeeper" || role === "firefighter";
   const route = computeRoute(
     start.floor,
     start.col,
@@ -175,6 +211,7 @@ export function makePerson(
     rooms,
     lifts,
     queuePressure,
+    isStaff,
   );
   if (!route) return null;
   return {
@@ -210,6 +247,8 @@ export function computeMetrics(
   cars: CarAgent[],
   prev?: Pick<GameMetrics, "angryLeaversToday" | "servedToday">,
   timeMinutes = 480,
+  day = 1,
+  stars = 1,
 ): GameMetrics {
   const floorStats: GameMetrics["floorStats"] = {};
   let bottleneckLiftId: string | null = null;
@@ -282,7 +321,13 @@ export function computeMetrics(
       r.type !== "carpark" &&
       r.type !== "security" &&
       r.type !== "toilet" &&
-      r.type !== "helipad",
+      r.type !== "helipad" &&
+      r.type !== "housekeeping" &&
+      r.type !== "hotel_counter" &&
+      r.type !== "medical" &&
+      r.type !== "metro" &&
+      r.type !== "cathedral" &&
+      r.type !== "stairs",
   );
   const avgSynergyBonus = synergyTenants.length
     ? Math.round(
@@ -304,10 +349,18 @@ export function computeMetrics(
     ...Object.values(floorStats).map((f) => f.maxQueueLength),
   );
 
+  const hasConnectedHotelCounter = rooms.some(
+    (r) => r.type === "hotel_counter" && r.connected,
+  );
   const dailyIncome = rooms.reduce((s, r) => {
+    if (r.vacant) return s;
     if (
       r.connected &&
-      (r.type === "commercial" || r.type === "residential" || r.type === "hotel")
+      (r.type === "commercial" ||
+        r.type === "residential" ||
+        (isHotelRoomType(r.type) &&
+          hasConnectedHotelCounter &&
+          r.cleanliness !== "infested"))
     ) {
       const synergyMult = 1 + (r.synergyBonus ?? 0) / 100;
       return (
@@ -315,11 +368,17 @@ export function computeMetrics(
         Math.round(
           ((ROOM_DEFS[r.type].baseRentOrFee * r.satisfaction) / 100) *
             synergyMult *
-            powerMultiplier,
+            powerMultiplier * RENT_TIER_META[r.rentTier ?? "normal"].rentMult,
         )
       );
     }
-    return s + r.dailyRevenue;
+    return (
+      s +
+      (isHotelRoomType(r.type) &&
+      (!hasConnectedHotelCounter || r.cleanliness === "infested")
+        ? 0
+        : r.dailyRevenue)
+    );
   }, 0);
 
   const dailyExpenses =
@@ -353,7 +412,27 @@ export function computeMetrics(
   );
   const efficiencyGrade = getEfficiencyGrade(efficiencyScore);
 
+  // Classic SimTower progression, calendar, hotel cleanliness & fire emergency telemetry
+  const dayOfWeek = getDayOfWeek(day);
+  const isWeekend = isWeekendDay(day);
+  const towerRating =
+    stars >= 5 && rooms.some((r) => r.type === "cathedral" && r.connected);
+  const activeFireRoom = rooms.find((r) => r.onFire) ?? null;
+  const activeFireRoomId = activeFireRoom?.id ?? null;
+  const activeFireFloor = activeFireRoom ? activeFireRoom.floor : null;
+  const dirtyHotelCount = rooms.filter(
+    (r) => isHotelRoomType(r.type) && r.cleanliness === "dirty",
+  ).length;
+  const infestedHotelCount = rooms.filter(
+    (r) => isHotelRoomType(r.type) && r.cleanliness === "infested",
+  ).length;
+
+  const { year, quarter } = getYearAndQuarter(day);
+  const season = getSeasonForQuarter(quarter);
   return {
+    year, quarter, season,
+    vacantRoomCount: rooms.filter((r) => Boolean(r.vacant)).length,
+    santaActive: season === "winter" && timeMinutes >= 21 * 60 && timeMinutes < 24 * 60,
     population: people.length,
     workers,
     residents,
@@ -381,6 +460,13 @@ export function computeMetrics(
     disconnectedRooms,
     bottleneckLiftId,
     bottleneckFloor,
+    towerRating,
+    isWeekend,
+    dayOfWeek,
+    activeFireRoomId,
+    activeFireFloor,
+    dirtyHotelCount,
+    infestedHotelCount,
     floorStats,
   };
 }
@@ -477,6 +563,7 @@ export function stepSimulation(
     timeMinutes = state.timeMinutes + dt * 4,
     lastSoundEvent = state.lastSoundEvent,
     notifications = state.notifications;
+  let quarterlyReport = state.quarterlyReport ?? null;
   let servedToday = state.metrics.servedToday,
     angryLeaversToday = state.metrics.angryLeaversToday;
 
@@ -494,18 +581,34 @@ export function stepSimulation(
   if (timeMinutes >= 1440) {
     timeMinutes -= 1440;
     day++;
+    const completed = getYearAndQuarter(state.day);
+    const nextQuarter = getYearAndQuarter(day);
+    if (completed.year !== nextQuarter.year || completed.quarter !== nextQuarter.quarter) {
+      const income = state.metrics.dailyIncome * DAYS_PER_QUARTER;
+      const upkeep = state.metrics.dailyExpenses * DAYS_PER_QUARTER;
+      const netProfit = income - upkeep;
+      const vacantCount = state.metrics.vacantRoomCount ?? 0;
+      const score = state.metrics.avgSatisfaction - vacantCount * 5 + (netProfit < 0 ? -15 : 0);
+      quarterlyReport = { ...completed, season: getSeasonForQuarter(completed.quarter), income, upkeep, netProfit, population: state.metrics.population, avgSatisfaction: state.metrics.avgSatisfaction, vacantCount, grade: getEfficiencyGrade(score) };
+      notifications = [createNotification("info", `Year ${completed.year} Q${completed.quarter} evaluation report is ready!`, `第 ${completed.year} 年第 ${completed.quarter} 季營運評估報告已出爐！`), ...notifications].slice(0, 12);
+    }
     const rentPowerMult = 0.6 + 0.4 * powerRatio;
+    const hasCounterForRent = rooms.some(
+      (r) => r.type === "hotel_counter" && r.connected,
+    );
     funds +=
       rooms.reduce((sum, r) => {
         const rent =
-          r.connected &&
+          r.connected && !r.vacant &&
           (r.type === "commercial" ||
             r.type === "residential" ||
-            r.type === "hotel")
+            (isHotelRoomType(r.type) &&
+              hasCounterForRent &&
+              r.cleanliness !== "infested"))
             ? Math.round(
                 ((ROOM_DEFS[r.type].baseRentOrFee * r.satisfaction) / 100) *
                   (1 + (r.synergyBonus ?? 0) / 100) *
-                  rentPowerMult,
+                  rentPowerMult * RENT_TIER_META[r.rentTier ?? "normal"].rentMult,
               )
             : 0;
         return sum + rent - ROOM_DEFS[r.type].dailyUpkeep;
@@ -533,7 +636,14 @@ export function stepSimulation(
       ),
       ...notifications,
     ].slice(0, 12);
-    lastSoundEvent = createSoundEvent("cash");
+    lastSoundEvent = createSoundEvent(quarterlyReport !== state.quarterlyReport ? "quarter_report" : "cash");
+  }
+
+  const calendar = getYearAndQuarter(day);
+  const santaActive = getSeasonForQuarter(calendar.quarter) === "winter" && timeMinutes >= 21 * 60 && timeMinutes < 1440;
+  if (santaActive && !state.metrics.santaActive) {
+    lastSoundEvent = createSoundEvent("santa_bells");
+    notifications = [createNotification("info", "Ho Ho Ho! Santa's sleigh is flying over your tower!", "聖誕老人雪橇飛越天空卡通大樓，全棟住戶滿意度提升！"), ...notifications].slice(0, 12);
   }
 
   const phase = getRushPhase(timeMinutes),
@@ -571,6 +681,7 @@ export function stepSimulation(
 
   function assignTrip(p: PersonAgent, target: RoomInstance | null): boolean {
     let destination: { floor: number; col: number; row: number };
+    if (target?.vacant) return false;
     if (target)
       destination = {
         floor: target.floor,
@@ -582,15 +693,13 @@ export function stepSimulation(
       const parking = car?.parkedRoomId
         ? roomMap.get(car.parkedRoomId)
         : undefined;
-      const lobby = rooms.find(
-        (r) => r.type === "lobby" && r.floor === 0 && r.connected,
-      );
+      const lobby = getMainEntranceLobby(rooms);
       const exit = parking ?? lobby;
       if (!exit) return false;
       destination = {
         floor: exit.floor,
         col: getRoomCenterCol(exit),
-        row: getRoomCenterRow(exit),
+        row: parking ? getRoomCenterRow(exit) : getRoomCenterRow(exit) + 0.42,
       };
     }
     const route = computeRoute(
@@ -603,6 +712,7 @@ export function stepSimulation(
       rooms,
       lifts,
       queuePressure,
+      p.role === "housekeeper" || p.role === "firefighter",
     );
     if (!route) return false;
     p.targetFloor = destination.floor;
@@ -617,6 +727,70 @@ export function stepSimulation(
     return true;
   }
 
+  // Room lifecycle and dispatch: one staff member per target avoids duplicate jobs.
+  for (const room of rooms) {
+    if (isHotelRoomType(room.type) && room.cleanliness === "dirty") {
+      room.dirtySeconds = (room.dirtySeconds ?? 0) + dt;
+      if (room.dirtySeconds >= 60) {
+        room.cleanliness = "infested";
+        room.satisfaction = Math.max(0, room.satisfaction - 15);
+      }
+    }
+    if (room.type === "metro") room.metroTrainTimer = Math.max(0, (room.metroTrainTimer ?? 0) - dt);
+  }
+  const tenantTypes = [
+    "commercial",
+    "residential",
+    "hotel",
+    "hotel_single",
+    "mall",
+    "foodcourt",
+    "cinema",
+    "gym",
+    "pool",
+    "conference",
+    "hotel_restaurant",
+  ];
+  if (stars >= 2 && !rooms.some((r) => r.onFire) && Math.random() < 0.00005 * dt) {
+    const candidates = rooms.filter((r) => r.connected && tenantTypes.includes(r.type));
+    const target = candidates[Math.floor(Math.random() * candidates.length)];
+    if (target) {
+      target.onFire = true; target.fireProgress = 100;
+      lastSoundEvent = createSoundEvent("fire_alarm");
+      pushVisualEffect("fire", target.floor, target.col, target.row, "FIRE!");
+      notifications = [createNotification("warning", "Fire reported in the tower!", "大樓發生火警！"), ...notifications].slice(0, 12);
+    }
+  }
+  for (const target of rooms) {
+    const role: PersonRole | null = target.onFire ? "firefighter" : isHotelRoomType(target.type) && (target.cleanliness === "dirty" || target.cleanliness === "infested") ? "housekeeper" : null;
+    if (!role || people.some((p) => p.role === role && p.destinationRoomId === target.id)) continue;
+    for (const station of rooms.filter((r) => r.connected && r.type === (role === "firefighter" ? "security" : "housekeeping"))) {
+      const staff = makePerson(role, { floor: station.floor, col: getRoomCenterCol(station), row: getRoomCenterRow(station) }, target, rooms, lifts, null, queuePressure);
+      if (staff) { people.push(staff); personMap.set(staff.id, staff); break; }
+    }
+  }
+  for (const metro of rooms.filter((r) => r.type === "metro" && r.connected && r.floor === -2)) {
+    if ((metro.metroTrainTimer ?? 0) > 0 || Math.random() >= 0.015 * dt) continue;
+    metro.metroTrainTimer = 6; funds += ROOM_DEFS.metro.baseRentOrFee; metro.dailyRevenue += ROOM_DEFS.metro.baseRentOrFee;
+    lastSoundEvent = createSoundEvent("metro_arrive"); pushVisualEffect("metro", metro.floor, metro.col, metro.row, "METRO!");
+    const destinations = rooms.filter((r) => r.connected && !r.vacant && ["mall", "foodcourt", "cinema", "commercial", "hotel_restaurant", "gym", "pool", "conference"].includes(r.type));
+    const count = 4 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < count && destinations.length; i++) {
+      const dest = destinations[Math.floor(Math.random() * destinations.length)];
+      const guest = makePerson("shopper", { floor: metro.floor, col: getRoomCenterCol(metro), row: getRoomCenterRow(metro) }, dest, rooms, lifts, null, queuePressure);
+      if (guest) { people.push(guest); personMap.set(guest.id, guest); }
+    }
+  }
+  if (stars >= 5 && isWeekendDay(day) && Math.random() < 0.008 * dt) {
+    const cathedral = rooms.find((r) => r.type === "cathedral" && r.connected);
+    const lobby = getMainEntranceLobby(rooms);
+    if (cathedral && lobby) {
+      funds += ROOM_DEFS.cathedral.baseRentOrFee; cathedral.dailyRevenue += ROOM_DEFS.cathedral.baseRentOrFee;
+      lastSoundEvent = createSoundEvent("wedding_bells"); pushVisualEffect("wedding", cathedral.floor, cathedral.col, cathedral.row, "WEDDING!");
+      for (let i = 0; i < 5; i++) { const guest = makePerson("shopper", lobby, cathedral, rooms, lifts, null, queuePressure); if (guest) { people.push(guest); personMap.set(guest.id, guest); } }
+    }
+  }
+
   // Advance walkers along each orthogonal tile segment
   for (const p of people) {
     p.rejectedByFullTimer = Math.max(0, p.rejectedByFullTimer - dt);
@@ -626,26 +800,102 @@ export function stepSimulation(
         : undefined;
       // Hotel guests check out promptly during morning rush
       const stayDrain =
-        phase === "morning_rush" && currentRoom?.type === "hotel" ? dt * 4 : dt;
+        phase === "morning_rush" && currentRoom && isHotelRoomType(currentRoom.type)
+          ? dt * 4
+          : dt;
       p.staySeconds -= stayDrain;
+      if (p.role === "firefighter") {
+        if (currentRoom?.onFire) {
+          currentRoom.fireProgress = (currentRoom.fireProgress ?? 100) - dt * 26;
+          if (currentRoom.fireProgress <= 0) {
+            currentRoom.onFire = false; currentRoom.fireProgress = 0;
+            lastSoundEvent = createSoundEvent("extinguish");
+            pushVisualEffect("clean", currentRoom.floor, currentRoom.col, currentRoom.row, "SAFE!");
+            notifications = [createNotification("success", "Fire extinguished.", "火勢已撲滅！"), ...notifications].slice(0, 12);
+            remove.add(p.id);
+          }
+        } else remove.add(p.id);
+        continue;
+      }
+      if (p.role === "housekeeper" && p.staySeconds <= 0) {
+        if (currentRoom && currentRoom.cleanliness !== "clean") {
+          currentRoom.cleanliness = "clean"; currentRoom.dirtySeconds = 0;
+          currentRoom.satisfaction = Math.min(100, currentRoom.satisfaction + 10);
+          lastSoundEvent = createSoundEvent("clean");
+          pushVisualEffect("clean", currentRoom.floor, currentRoom.col, currentRoom.row, "CLEAN!");
+        }
+        remove.add(p.id); continue;
+      }
       if (p.staySeconds <= 0) {
+        // After checking in at the Hotel Counter, route directly to the guest's assigned Hotel Room!
+        if (currentRoom?.type === "hotel_counter" && p.pendingHotelRoomId) {
+          const targetHotel = roomMap.get(p.pendingHotelRoomId);
+          p.pendingHotelRoomId = null;
+          if (
+            targetHotel &&
+            targetHotel.connected &&
+            targetHotel.cleanliness !== "infested" && !targetHotel.vacant &&
+            !targetHotel.onFire &&
+            assignTrip(p, targetHotel)
+          ) {
+            const checkInFee = Math.round(
+              ROOM_DEFS.hotel_counter.baseRentOrFee * (0.65 + 0.35 * powerRatio),
+            );
+            currentRoom.dailyRevenue += checkInFee;
+            funds += checkInFee;
+            pushVisualEffect(
+              "cash",
+              currentRoom.floor,
+              getRoomCenterCol(currentRoom),
+              getRoomCenterRow(currentRoom),
+              "CHECK-IN!",
+            );
+            continue;
+          }
+        }
+
         const nearbyToilets = connectedToilets.filter(
           (wc) => Math.abs(wc.floor - Math.round(p.floor)) <= 2,
         );
         const wantsToilet =
           currentRoom &&
           currentRoom.type !== "toilet" &&
+          currentRoom.type !== "hotel_counter" &&
           nearbyToilets.length > 0 &&
-          Math.random() < (currentRoom.type === "foodcourt" ? 0.32 : 0.18);
+          Math.random() < (currentRoom.type === "foodcourt" || currentRoom.type === "hotel_restaurant" ? 0.32 : 0.18);
+        const hotelFacilities = rooms.filter(
+          (r) =>
+            r.connected &&
+            isHotelFacilityType(r.type) &&
+            !r.onFire &&
+            people.filter((other) => other.destinationRoomId === r.id).length < r.capacity,
+        );
+        const wantsHotelFacility =
+          currentRoom &&
+          isHotelRoomType(currentRoom.type) &&
+          hotelFacilities.length > 0 &&
+          Math.random() < 0.55;
         const shopping = rooms.filter(
-          (r) => r.connected && (r.type === "mall" || r.type === "foodcourt"),
+          (r) =>
+            r.connected && !r.vacant &&
+            (r.type === "mall" ||
+              r.type === "foodcourt" ||
+              r.type === "hotel_restaurant" ||
+              r.type === "conference" ||
+              r.type === "gym"),
         );
         const next = wantsToilet
           ? nearbyToilets[Math.floor(Math.random() * nearbyToilets.length)]
-          : phase === "lunch_rush" && p.role === "worker" && shopping.length
-            ? shopping[Math.floor(Math.random() * shopping.length)]
-            : null;
+          : wantsHotelFacility
+            ? hotelFacilities[Math.floor(Math.random() * hotelFacilities.length)]
+            : phase === "lunch_rush" && p.role === "worker" && shopping.length
+              ? shopping[Math.floor(Math.random() * shopping.length)]
+              : null;
         if (!assignTrip(p, next)) p.staySeconds = 10;
+        else if (currentRoom && isHotelRoomType(currentRoom.type)) {
+          currentRoom.cleanliness = "dirty";
+          currentRoom.dirtySeconds = 0;
+        }
       }
       continue;
     }
@@ -665,6 +915,7 @@ export function stepSimulation(
       if (p.waitSeconds > 18) stressRate *= 1.4;
       if (nearSecurity) stressRate *= 0.55;
       if (hasFloorToilet) stressRate *= 0.8;
+      if (rooms.some((r) => r.type === "medical" && r.connected && Math.abs(r.floor - pf) <= 2)) stressRate *= 0.7;
       p.stress = Math.min(100, p.stress + dt * stressRate);
 
       // Play grumpy sound the moment a waiting commuter crosses into visible anger!
@@ -717,28 +968,44 @@ export function stepSimulation(
       if (room) {
         p.state = "inside_room";
         p.staySeconds =
-          room.type === "toilet"
-            ? 6
-            : room.type === "commercial"
-              ? 70
-              : room.type === "residential"
-                ? 90
-                : room.type === "hotel"
-                  ? 85
-                  : room.type === "cinema"
-                    ? 35
-                    : 18;
+          p.role === "housekeeper" ? 4 : p.role === "firefighter" ? 4 :
+          room.type === "hotel_counter"
+            ? 4
+            : room.type === "toilet"
+              ? 6
+              : room.type === "commercial"
+                ? 70
+                : room.type === "residential"
+                  ? 90
+                  : room.type === "hotel_single"
+                    ? 75
+                    : room.type === "hotel"
+                      ? 85
+                      : room.type === "cinema" || room.type === "conference"
+                        ? 35
+                        : isHotelFacilityType(room.type)
+                          ? 24
+                          : 18;
         p.stress = Math.max(0, p.stress - (room.type === "toilet" ? 25 : 15));
         servedToday++;
-        if (room.type === "mall" || room.type === "foodcourt") {
+        if (
+          room.type === "mall" ||
+          room.type === "foodcourt" ||
+          room.type === "gym" ||
+          room.type === "hotel_restaurant"
+        ) {
           const fee = Math.round(
-            ROOM_DEFS[room.type].baseRentOrFee * (0.65 + 0.35 * powerRatio),
+            ROOM_DEFS[room.type].baseRentOrFee * (room.vacant ? 0 : RENT_TIER_META[room.rentTier ?? "normal"].rentMult) * (0.65 + 0.35 * powerRatio),
           );
           room.dailyRevenue += fee;
           funds += fee;
-        } else if (room.type === "cinema") {
+        } else if (
+          room.type === "cinema" ||
+          room.type === "pool" ||
+          room.type === "conference"
+        ) {
           const fee = Math.round(
-            ROOM_DEFS.cinema.baseRentOrFee * (0.65 + 0.35 * powerRatio),
+            ROOM_DEFS[room.type].baseRentOrFee * (room.vacant ? 0 : RENT_TIER_META[room.rentTier ?? "normal"].rentMult) * (0.65 + 0.35 * powerRatio),
           );
           room.dailyRevenue += fee;
           funds += fee;
@@ -1265,7 +1532,7 @@ export function stepSimulation(
         // Balance driver destinations across all connected offices/malls/foodcourts!
         const destCandidates = rooms.filter(
           (r) =>
-            r.connected &&
+            r.connected && !r.vacant &&
             (r.type === "commercial" || r.type === "mall" || r.type === "foodcourt"),
         );
         const dest = destCandidates.length
@@ -1344,7 +1611,7 @@ export function stepSimulation(
           : phase === "late_night"
             ? 0
             : 0.85;
-  if (people.length < 140 && Math.random() < spawnRate * dt) {
+  if (people.length < 140 && Math.random() < spawnRate * (isWeekendDay(day) ? 1.4 : 1) * dt) {
     const preferred =
       phase === "morning_rush"
         ? Math.random() < 0.8
@@ -1363,14 +1630,13 @@ export function stepSimulation(
               : "commercial";
     const candidates = rooms.filter(
         (r) =>
-          r.connected &&
+          r.connected && !r.vacant &&
           r.type === preferred &&
+          !(isWeekendDay(day) && r.type === "commercial" && Math.random() < 0.75) &&
           people.filter((p) => p.destinationRoomId === r.id).length <
             r.capacity,
       ),
-      lobby = rooms.find(
-        (r) => r.type === "lobby" && r.floor === 0 && r.connected,
-      );
+      lobby = getMainEntranceLobby(rooms);
     if (candidates.length && lobby) {
       const dest = candidates[Math.floor(Math.random() * candidates.length)],
         role: PersonRole =
@@ -1384,81 +1650,91 @@ export function stepSimulation(
     }
   }
 
-  // Boutique Hotel evening check-ins (evening_rush / nightlife) & morning check-outs (morning_rush)
+  // Hotel Guests: NEVER suddenly spawn inside hotel rooms!
+  // Guests ALWAYS arrive at the Ground Lobby, travel to a connected Hotel Counter to check in,
+  // and ONLY THEN proceed to their assigned Single (2x1, 1p) or Double (2x2, 4p) Hotel Room!
   const connectedHotels = rooms.filter(
-    (r) => r.type === "hotel" && r.connected,
+    (r) => isHotelRoomType(r.type) && r.connected && !r.onFire && !r.vacant,
   );
-  if (connectedHotels.length > 0 && people.length < 140) {
-    const lobby = rooms.find(
-      (r) => r.type === "lobby" && r.floor === 0 && r.connected,
-    );
-    if (
-      lobby &&
-      (phase === "evening_rush" || phase === "nightlife") &&
-      Math.random() < 1.15 * dt
-    ) {
-      const openHotels = connectedHotels.filter(
-        (h) =>
-          people.filter((p) => p.destinationRoomId === h.id).length <
-          h.capacity,
-      );
+  const connectedHotelCounters = rooms.filter(
+    (r) => r.type === "hotel_counter" && r.connected && !r.onFire,
+  );
+  if (
+    connectedHotels.length > 0 &&
+    connectedHotelCounters.length > 0 &&
+    people.length < 140
+  ) {
+    const lobby = getMainEntranceLobby(rooms);
+    const checkInRate =
+      phase === "evening_rush" || phase === "nightlife"
+        ? isWeekendDay(day)
+          ? 1.9
+          : 1.25
+        : phase === "afternoon" || phase === "midday"
+          ? isWeekendDay(day)
+            ? 0.95
+            : 0.55
+          : 0;
+    if (lobby && checkInRate > 0 && Math.random() < checkInRate * dt) {
+      const openHotels = connectedHotels.filter((h) => {
+        if (h.cleanliness === "infested" || h.cleanliness === "dirty") return false;
+        const booked = people.filter(
+          (p) => p.destinationRoomId === h.id || p.pendingHotelRoomId === h.id,
+        ).length;
+        return booked < h.capacity;
+      });
       if (openHotels.length > 0) {
-        const dest = openHotels[Math.floor(Math.random() * openHotels.length)];
+        const assignedRoom =
+          openHotels[Math.floor(Math.random() * openHotels.length)];
+        const counter =
+          connectedHotelCounters[
+            Math.floor(Math.random() * connectedHotelCounters.length)
+          ];
+        // Guest arrives at Ground Lobby and walks/rides lift to the Hotel Reception Counter first!
         const guest = makePerson(
           "resident",
           lobby,
-          dest,
+          counter,
           rooms,
           lifts,
           null,
           queuePressure,
         );
-        if (guest) people.push(guest);
+        if (guest) {
+          guest.pendingHotelRoomId = assignedRoom.id;
+          people.push(guest);
+        }
       }
-    } else if (
-      lobby &&
-      phase === "morning_rush" &&
-      Math.random() < 0.55 * dt
-    ) {
-      const hotel =
-        connectedHotels[Math.floor(Math.random() * connectedHotels.length)];
-      const routeOut = computeRoute(
-        hotel.floor,
-        getRoomCenterCol(hotel),
-        getRoomCenterRow(hotel),
-        lobby.floor,
-        getRoomCenterCol(lobby),
-        getRoomCenterRow(lobby),
+    }
+  }
+
+  // Hotel Facilities (Gym, Swimming Pool, Conference Room, Hotel Restaurant) also attract walk-in tower visitors!
+  const connectedHotelFacilities = rooms.filter(
+    (r) => isHotelFacilityType(r.type) && r.connected && !r.onFire,
+  );
+  if (
+    connectedHotelFacilities.length > 0 &&
+    phase !== "late_night" &&
+    people.length < 140 &&
+    Math.random() < (isWeekendDay(day) ? 1.15 : 0.72) * dt
+  ) {
+    const lobby = getMainEntranceLobby(rooms);
+    const openFacilities = connectedHotelFacilities.filter(
+      (f) => people.filter((p) => p.destinationRoomId === f.id).length < f.capacity,
+    );
+    if (lobby && openFacilities.length > 0) {
+      const dest =
+        openFacilities[Math.floor(Math.random() * openFacilities.length)];
+      const visitor = makePerson(
+        dest.type === "conference" ? "worker" : "shopper",
+        lobby,
+        dest,
         rooms,
         lifts,
+        null,
         queuePressure,
       );
-      if (routeOut) {
-        people.push({
-          id: nextEntityId("person"),
-          role: "resident",
-          floor: hotel.floor,
-          col: getRoomCenterCol(hotel),
-          row: getRoomCenterRow(hotel),
-          targetFloor: lobby.floor,
-          targetCol: getRoomCenterCol(lobby),
-          targetRow: getRoomCenterRow(lobby),
-          homeRoomId: hotel.id,
-          destinationRoomId: null,
-          carId: null,
-          state: "walking",
-          stress: 0,
-          waitSeconds: 0,
-          staySeconds: 0,
-          ...makePersonAppearance("resident"),
-          ridingCarId: null,
-          waitingShaftId: null,
-          queueIndex: -1,
-          queueTimestamp: 0,
-          rejectedByFullTimer: 0,
-          route: routeOut,
-        });
-      }
+      if (visitor) people.push(visitor);
     }
   }
 
@@ -1467,16 +1743,14 @@ export function stepSimulation(
   const inCinemaShowtime = CINEMA_SHOWTIMES.some(
     (showtime) => Math.abs(timeMinutes - showtime) <= 20,
   );
-  if (inCinemaShowtime && people.length < 140 && Math.random() < 3.6 * dt) {
+  if (inCinemaShowtime && people.length < 140 && Math.random() < (isWeekendDay(day) ? 5.2 : 3.6) * dt) {
     const cinemaCandidates = rooms.filter(
       (r) =>
         r.connected &&
         r.type === "cinema" &&
         people.filter((p) => p.destinationRoomId === r.id).length < r.capacity,
     );
-    const lobby = rooms.find(
-      (r) => r.type === "lobby" && r.floor === 0 && r.connected,
-    );
+    const lobby = getMainEntranceLobby(rooms);
     if (cinemaCandidates.length && lobby) {
       const dest =
         cinemaCandidates[Math.floor(Math.random() * cinemaCandidates.length)];
@@ -1645,16 +1919,33 @@ export function stepSimulation(
           Math.min(
             100,
             90 +
-              synergyOffset -
+              synergyOffset + (supportsRentTier(room.type) ? RENT_TIER_META[room.rentTier ?? "normal"].satDelta : 0) -
               brownoutPenalty -
               stress / Math.max(1, targeting.length),
           ),
         )
       : 15;
+    if (room.connected && ["commercial", "mall", "foodcourt", "hotel", "hotel_single"].includes(room.type)) {
+      if (room.vacant) {
+        room.lowSatSeconds = target >= 50 ? (room.lowSatSeconds ?? 0) + dt : 0;
+        if (room.lowSatSeconds >= 15) {
+          room.vacant = false; room.lowSatSeconds = 0; room.satisfaction = Math.max(room.satisfaction, 58);
+          notifications = [createNotification("info", "New tenant moved into a vacant space!", "空置單位已重新迎來新租戶！"), ...notifications].slice(0, 12);
+        }
+      } else if (!room.onFire && room.satisfaction < 35) {
+        room.lowSatSeconds = (room.lowSatSeconds ?? 0) + dt;
+        if (room.lowSatSeconds >= 45) {
+          room.vacant = true; room.lowSatSeconds = 0;
+          notifications = [createNotification("warning", "Tenant moved out due to low satisfaction!", "滿意度過低，租戶已退租空置！"), ...notifications].slice(0, 12);
+          lastSoundEvent = createSoundEvent("angry");
+        }
+      } else if (room.satisfaction >= 38) room.lowSatSeconds = Math.max(0, (room.lowSatSeconds ?? 0) - dt * 2);
+    }
     room.satisfaction += Math.max(
       -dt * 0.8,
       Math.min(dt * 0.8, target - room.satisfaction),
     );
+    if (santaActive && room.connected) room.satisfaction = Math.min(100, room.satisfaction + 0.35 * dt);
   }
 
   const metrics = computeMetrics(
@@ -1667,6 +1958,8 @@ export function stepSimulation(
       angryLeaversToday,
     },
     timeMinutes,
+    day,
+    stars,
   );
 
   // Sample rolling 24h telemetry every 15 in-game minutes
@@ -1764,6 +2057,7 @@ export function stepSimulation(
   return {
     timeMinutes,
     day,
+    quarterlyReport,
     funds,
     stars,
     rooms,

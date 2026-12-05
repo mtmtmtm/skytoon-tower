@@ -10,10 +10,13 @@ import {
   Clock,
   Coins,
   Crown,
+  Flame,
   Home,
   ShoppingBag,
+  Sparkles,
   Unlink,
   Users,
+  Wrench,
   X,
   Zap,
 } from "lucide-react";
@@ -54,6 +57,7 @@ export function TrafficDashboard() {
 
 function TrafficDashboardBody() {
   const timeMinutes = useGameStore((s) => s.timeMinutes);
+  const stars = useGameStore((s) => s.stars);
   const metrics = useGameStore((s) => s.metrics);
   const telemetryHistory = useGameStore((s) => s.telemetryHistory);
   const contracts = useGameStore((s) => s.contracts);
@@ -71,6 +75,7 @@ function TrafficDashboardBody() {
   const setActiveFloor = useGameStore((s) => s.setActiveFloor);
   const setCutawayEnabled = useGameStore((s) => s.setCutawayEnabled);
   const jumpToBottleneck = useGameStore((s) => s.jumpToBottleneck);
+  const triggerFireDrill = useGameStore((s) => s.triggerFireDrill);
 
   const handleSelectVip = () => {
     const vip =
@@ -96,6 +101,32 @@ function TrafficDashboardBody() {
       setSelected({ kind: "room", id: broken.id });
     } else {
       jumpToBottleneck();
+    }
+  };
+
+  const activeFireCount = rooms.filter((r) => r.onFire).length;
+  const totalDirtyHotels = metrics.dirtyHotelCount + metrics.infestedHotelCount;
+  const hasConnectedCathedral = rooms.some((r) => r.type === "cathedral" && r.connected);
+
+  const handleJumpToFire = () => {
+    if (metrics.activeFireFloor === null) return;
+    setActiveFloor(metrics.activeFireFloor);
+    setCutawayEnabled(true);
+    setTool("select");
+    if (metrics.activeFireRoomId) {
+      setSelected({ kind: "room", id: metrics.activeFireRoomId });
+    }
+  };
+
+  const handleJumpToDirtyHotel = () => {
+    const dirtyHotel =
+      rooms.find((r) => r.type === "hotel" && r.cleanliness === "infested") ??
+      rooms.find((r) => r.type === "hotel" && r.cleanliness === "dirty");
+    if (dirtyHotel) {
+      setActiveFloor(dirtyHotel.floor);
+      setCutawayEnabled(true);
+      setTool("select");
+      setSelected({ kind: "room", id: dirtyHotel.id });
     }
   };
 
@@ -301,6 +332,119 @@ function TrafficDashboardBody() {
               </svg>
             </div>
           )}
+        </section>
+
+        {/* Classic SimTower Operations & Milestones */}
+        <section className="bg-gradient-to-br from-amber-50 to-rose-50/50 border-2 border-slate-800 rounded-xl p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-extrabold text-[11px] uppercase tracking-wide text-slate-700 flex items-center gap-1">
+              <Crown className="w-3.5 h-3.5 text-amber-600" />
+              {t(language, "simTowerMilestones")}
+            </span>
+            <button
+              type="button"
+              onClick={() => triggerFireDrill()}
+              disabled={activeFireCount > 0}
+              title={
+                activeFireCount > 0 ? t(language, "fireDrillActiveHint") : t(language, "fireDrillHint")
+              }
+              className={`toon-btn rounded-lg px-2 py-0.5 text-white text-[10px] font-black flex items-center gap-1 ${
+                activeFireCount > 0
+                  ? "bg-slate-400 cursor-not-allowed opacity-70"
+                  : "bg-gradient-to-r from-orange-400 to-rose-500 hover:from-orange-500 hover:to-rose-600"
+              }`}
+            >
+              <Flame className="w-3 h-3 fill-amber-200 text-amber-200" />
+              <span>{t(language, "triggerFireDrillBtn")} 🔥</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={handleJumpToFire}
+              disabled={activeFireCount === 0}
+              className={`rounded-xl border-2 px-2 py-1.5 flex items-center justify-between text-left transition-colors ${
+                activeFireCount > 0
+                  ? "bg-rose-500 border-slate-900 text-white animate-pulse cursor-pointer"
+                  : "bg-white border-slate-300 text-slate-700 cursor-default"
+              }`}
+            >
+              <span className="text-[10px] font-extrabold flex items-center gap-1">
+                <Flame
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    activeFireCount > 0 ? "text-amber-200 fill-amber-200" : "text-slate-400"
+                  }`}
+                />
+                {t(language, "activeFiresLabel")}
+              </span>
+              <span className="font-black text-sm tabular-nums">{activeFireCount}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleJumpToDirtyHotel}
+              disabled={totalDirtyHotels === 0}
+              className={`rounded-xl border-2 px-2 py-1.5 flex items-center justify-between text-left transition-colors ${
+                metrics.infestedHotelCount > 0
+                  ? "bg-rose-100 border-rose-500 text-rose-950 cursor-pointer"
+                  : totalDirtyHotels > 0
+                    ? "bg-amber-100 border-amber-500 text-amber-950 cursor-pointer"
+                    : "bg-white border-slate-300 text-slate-700 cursor-default"
+              }`}
+            >
+              <span className="text-[10px] font-extrabold flex items-center gap-1">
+                <Sparkles
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    metrics.infestedHotelCount > 0
+                      ? "text-rose-600"
+                      : totalDirtyHotels > 0
+                        ? "text-amber-600"
+                        : "text-emerald-500"
+                  }`}
+                />
+                {t(language, "dirtyHotelsLabel")}
+              </span>
+              <span className="font-black text-sm tabular-nums">
+                {totalDirtyHotels}
+                {metrics.infestedHotelCount > 0 && (
+                  <span className="ml-0.5 text-[10px] text-rose-700">
+                    ({metrics.infestedHotelCount}!)
+                  </span>
+                )}
+              </span>
+            </button>
+          </div>
+
+          {/* 👑 TOWER Rating Milestone Row */}
+          <div
+            className={`rounded-xl border-2 px-2.5 py-1.5 flex items-center justify-between gap-2 ${
+              metrics.towerRating
+                ? "bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-300 border-slate-900 text-amber-950 shadow-[0_2px_0_#1e293b]"
+                : "bg-white border-slate-300 text-slate-700"
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="font-black text-[11px] flex items-center gap-1">
+                <span>👑 {t(language, "towerRatingBadge")}</span>
+              </div>
+              <div className="text-[10px] font-bold opacity-80 truncate">
+                {t(language, "towerRatingMilestoneHint")} ({stars}/5★
+                {hasConnectedCathedral ? " · ✓" : ""})
+              </div>
+            </div>
+            <span
+              className={`px-1.5 py-0.5 rounded-lg text-[10px] font-black shrink-0 ${
+                metrics.towerRating
+                  ? "bg-slate-900 text-amber-300"
+                  : "bg-slate-200 text-slate-600"
+              }`}
+            >
+              {metrics.towerRating
+                ? t(language, "towerRatingUnlocked")
+                : t(language, "towerRatingLocked")}
+            </span>
+          </div>
         </section>
 
         {/* Active Engineering Management Contracts */}
@@ -565,6 +709,8 @@ function TrafficDashboardBody() {
                       <span className="font-extrabold text-slate-900 flex items-center gap-1">
                         {shaft.type === "express" ? (
                           <Zap className="w-3.5 h-3.5 text-sky-600" />
+                        ) : shaft.type === "service" ? (
+                          <Wrench className="w-3.5 h-3.5 text-amber-700" />
                         ) : (
                           <ArrowUpDown className="w-3.5 h-3.5 text-amber-600" />
                         )}

@@ -6,6 +6,8 @@ import {
   ArrowUpDown,
   Bath,
   BedDouble,
+  BedSingle,
+  BellRing,
   Briefcase,
   Building2,
   Camera,
@@ -14,25 +16,34 @@ import {
   ChevronDown,
   ChevronUp,
   CopyPlus,
+  Crown,
   DoorOpen,
+  Dumbbell,
   Eye,
   Film,
   Flame,
   Footprints,
   Grid3X3,
   Heart,
+  HeartPulse,
   Home,
   Layers,
   Lock,
   MousePointer2,
   Plane,
+  Presentation,
   RotateCw,
   Route,
   Shield,
   ShoppingBag,
+  Sparkles,
+  TrainFront,
   Trash2,
   Undo2,
   Utensils,
+  UtensilsCrossed,
+  Waves,
+  Wrench,
   Zap,
 } from "lucide-react";
 import {
@@ -48,7 +59,7 @@ import { useGameStore } from "@/store/useGameStore";
 
 interface ToolItem {
   tool: BuildTool;
-  group: "tools" | "zones" | "transit";
+  group: "tools" | "zones" | "hotel" | "services" | "transit";
   labelKey: Parameters<typeof t>[1];
   shortcut?: string;
   swatch: string;
@@ -139,7 +150,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "toilet",
-    group: "zones",
+    group: "services",
     labelKey: "toolToilet",
     swatch: ROOM_DEFS.toilet.color,
     icon: <Bath className="w-4 h-4 text-cyan-950" />,
@@ -148,7 +159,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "utility",
-    group: "zones",
+    group: "services",
     labelKey: "toolUtility",
     shortcut: "U",
     swatch: ROOM_DEFS.utility.color,
@@ -157,8 +168,17 @@ const TOOL_ITEMS: ToolItem[] = [
     minStars: ROOM_DEFS.utility.minStars,
   },
   {
+    tool: "housekeeping",
+    group: "services",
+    labelKey: "toolHousekeeping",
+    swatch: ROOM_DEFS.housekeeping.color,
+    icon: <Sparkles className="w-4 h-4 text-fuchsia-950" />,
+    cost: ROOM_DEFS.housekeeping.cost,
+    minStars: ROOM_DEFS.housekeeping.minStars,
+  },
+  {
     tool: "security",
-    group: "zones",
+    group: "services",
     labelKey: "toolSecurity",
     swatch: ROOM_DEFS.security.color,
     icon: <Shield className="w-4 h-4 text-blue-950" />,
@@ -166,13 +186,76 @@ const TOOL_ITEMS: ToolItem[] = [
     minStars: ROOM_DEFS.security.minStars,
   },
   {
+    tool: "hotel_counter",
+    group: "hotel",
+    labelKey: "toolHotelCounter",
+    swatch: ROOM_DEFS.hotel_counter.color,
+    icon: <BellRing className="w-4 h-4 text-amber-950" />,
+    cost: ROOM_DEFS.hotel_counter.cost,
+    minStars: ROOM_DEFS.hotel_counter.minStars,
+  },
+  {
+    tool: "hotel_single",
+    group: "hotel",
+    labelKey: "toolHotelSingle",
+    swatch: ROOM_DEFS.hotel_single.color,
+    icon: <BedSingle className="w-4 h-4 text-purple-950" />,
+    cost: ROOM_DEFS.hotel_single.cost,
+    minStars: ROOM_DEFS.hotel_single.minStars,
+  },
+  {
     tool: "hotel",
-    group: "zones",
+    group: "hotel",
     labelKey: "toolHotel",
     swatch: ROOM_DEFS.hotel.color,
     icon: <BedDouble className="w-4 h-4 text-purple-950" />,
     cost: ROOM_DEFS.hotel.cost,
     minStars: ROOM_DEFS.hotel.minStars,
+  },
+  {
+    tool: "gym",
+    group: "hotel",
+    labelKey: "toolGym",
+    swatch: ROOM_DEFS.gym.color,
+    icon: <Dumbbell className="w-4 h-4 text-emerald-950" />,
+    cost: ROOM_DEFS.gym.cost,
+    minStars: ROOM_DEFS.gym.minStars,
+  },
+  {
+    tool: "pool",
+    group: "hotel",
+    labelKey: "toolPool",
+    swatch: ROOM_DEFS.pool.color,
+    icon: <Waves className="w-4 h-4 text-sky-950" />,
+    cost: ROOM_DEFS.pool.cost,
+    minStars: ROOM_DEFS.pool.minStars,
+  },
+  {
+    tool: "conference",
+    group: "hotel",
+    labelKey: "toolConference",
+    swatch: ROOM_DEFS.conference.color,
+    icon: <Presentation className="w-4 h-4 text-indigo-950" />,
+    cost: ROOM_DEFS.conference.cost,
+    minStars: ROOM_DEFS.conference.minStars,
+  },
+  {
+    tool: "hotel_restaurant",
+    group: "hotel",
+    labelKey: "toolHotelRestaurant",
+    swatch: ROOM_DEFS.hotel_restaurant.color,
+    icon: <UtensilsCrossed className="w-4 h-4 text-amber-950" />,
+    cost: ROOM_DEFS.hotel_restaurant.cost,
+    minStars: ROOM_DEFS.hotel_restaurant.minStars,
+  },
+  {
+    tool: "medical",
+    group: "services",
+    labelKey: "toolMedical",
+    swatch: ROOM_DEFS.medical.color,
+    icon: <HeartPulse className="w-4 h-4 text-rose-950" />,
+    cost: ROOM_DEFS.medical.cost,
+    minStars: ROOM_DEFS.medical.minStars,
   },
   {
     tool: "cinema",
@@ -185,12 +268,30 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "helipad",
-    group: "zones",
+    group: "services",
     labelKey: "toolHelipad",
     swatch: ROOM_DEFS.helipad.color,
     icon: <Plane className="w-4 h-4 text-amber-950" />,
     cost: ROOM_DEFS.helipad.cost,
     minStars: ROOM_DEFS.helipad.minStars,
+  },
+  {
+    tool: "metro",
+    group: "services",
+    labelKey: "toolMetro",
+    swatch: ROOM_DEFS.metro.color,
+    icon: <TrainFront className="w-4 h-4 text-blue-950" />,
+    cost: ROOM_DEFS.metro.cost,
+    minStars: ROOM_DEFS.metro.minStars,
+  },
+  {
+    tool: "cathedral",
+    group: "services",
+    labelKey: "toolCathedral",
+    swatch: ROOM_DEFS.cathedral.color,
+    icon: <Crown className="w-4 h-4 text-amber-950" />,
+    cost: ROOM_DEFS.cathedral.cost,
+    minStars: ROOM_DEFS.cathedral.minStars,
   },
   {
     tool: "stairs",
@@ -218,6 +319,15 @@ const TOOL_ITEMS: ToolItem[] = [
     swatch: LIFT_DEFS.express.color,
     icon: <Zap className="w-4 h-4 text-sky-950" />,
     cost: LIFT_DEFS.express.baseCost,
+  },
+  {
+    tool: "lift_service",
+    group: "transit",
+    labelKey: "toolLiftService",
+    swatch: LIFT_DEFS.service.color,
+    icon: <Wrench className="w-4 h-4 text-amber-950" />,
+    cost: LIFT_DEFS.service.baseCost,
+    minStars: LIFT_DEFS.service.minStars,
   },
 ];
 
@@ -371,6 +481,10 @@ export function BuildDock() {
 
   const toolsGroup = TOOL_ITEMS.filter((i) => i.group === "tools");
   const zonesGroup = TOOL_ITEMS.filter((i) => i.group === "zones");
+  const hotelGroup = TOOL_ITEMS.filter((i) => i.group === "hotel");
+  const servicesGroup = TOOL_ITEMS.filter((i) => i.group === "services");
+  const burningFloors = new Set(rooms.filter((r) => r.onFire).map((r) => r.floor));
+  if (metrics.activeFireFloor !== null) burningFloors.add(metrics.activeFireFloor);
   const transitGroup = TOOL_ITEMS.filter((i) => i.group === "transit");
 
   const getTooltipMeta = (item: ToolItem) => {
@@ -396,8 +510,17 @@ export function BuildDock() {
         lockNote: null as string | null,
       };
     }
-    if (item.tool === "lift_standard" || item.tool === "lift_express") {
-      const def = item.tool === "lift_standard" ? LIFT_DEFS.standard : LIFT_DEFS.express;
+    if (
+      item.tool === "lift_standard" ||
+      item.tool === "lift_express" ||
+      item.tool === "lift_service"
+    ) {
+      const def =
+        item.tool === "lift_standard"
+          ? LIFT_DEFS.standard
+          : item.tool === "lift_express"
+            ? LIFT_DEFS.express
+            : LIFT_DEFS.service;
       return {
         title: language === "zh" ? def.labelZh : def.labelEn,
         desc: language === "zh" ? def.descZh : def.descEn,
@@ -407,7 +530,10 @@ export function BuildDock() {
     }
     const def = ROOM_DEFS[item.tool];
     const footprint = `${def.width}×${def.depth}`;
-    const range = `${t(language, "floorRange")} ${formatFloorLabel(def.minFloor)}–${formatFloorLabel(def.maxFloor)}`;
+    const range =
+      def.minFloor === def.maxFloor
+        ? `${t(language, "floorOnly")} ${formatFloorLabel(def.minFloor)}`
+        : `${t(language, "floorRange")} ${formatFloorLabel(def.minFloor)}–${formatFloorLabel(def.maxFloor)}`;
     const extraHint = !def.walkable ? ` · ${t(language, "corridorConnectHint")}` : "";
     return {
       title: language === "zh" ? def.labelZh : def.labelEn,
@@ -596,6 +722,7 @@ export function BuildDock() {
           <div className="w-full max-h-44 overflow-y-auto flex flex-col gap-1 pr-0.5 pt-0.5 border-t border-slate-200">
             {floorList.map((f) => {
               const isCurrent = f === activeFloor;
+              const isBurningFloor = burningFloors.has(f);
               const stats = metrics.floorStats[f];
               const waiting = stats?.waitingCount ?? 0;
               const maxQ = stats?.maxQueueLength ?? 0;
@@ -608,18 +735,24 @@ export function BuildDock() {
                   onClick={() => setActiveFloor(f)}
                   aria-pressed={isCurrent}
                   title={
-                    waiting > 0
-                      ? `${formatFloorLabel(f)} · ${waiting} ${t(language, "queueWaitingShort")}`
-                      : formatFloorLabel(f)
+                    isBurningFloor
+                      ? `${formatFloorLabel(f)} · ${t(language, "fireAlertTitle")}`
+                      : waiting > 0
+                        ? `${formatFloorLabel(f)} · ${waiting} ${t(language, "queueWaitingShort")}`
+                        : formatFloorLabel(f)
                   }
                   className={`w-full rounded-lg px-1.5 py-0.5 text-[11px] font-extrabold tabular-nums flex items-center justify-between border transition-colors ${
-                    isCurrent
-                      ? "bg-amber-300 border-slate-900 text-slate-950 shadow-[0_1px_0_#1e293b]"
-                      : "bg-white border-slate-300 text-slate-700 hover:bg-sky-50 hover:border-slate-700"
+                    isBurningFloor
+                      ? "bg-rose-500 border-slate-900 text-white animate-pulse shadow-[0_1px_0_#1e293b]"
+                      : isCurrent
+                        ? "bg-amber-300 border-slate-900 text-slate-950 shadow-[0_1px_0_#1e293b]"
+                        : "bg-white border-slate-300 text-slate-700 hover:bg-sky-50 hover:border-slate-700"
                   }`}
                 >
                   <span>{formatFloorLabel(f)}</span>
-                  {waiting > 0 ? (
+                  {isBurningFloor ? (
+                    <Flame className="w-3 h-3 text-amber-200 fill-amber-200 shrink-0" />
+                  ) : waiting > 0 ? (
                     <span
                       className={`inline-flex items-center gap-0.5 text-[9px] font-black px-1 rounded-full ${
                         isHeavy
@@ -767,6 +900,10 @@ export function BuildDock() {
             </div>
             <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
             {renderGroup("catZones", zonesGroup)}
+            <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
+            {renderGroup("catHotel", hotelGroup)}
+            <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
+            {renderGroup("catServices", servicesGroup)}
             <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
             {renderGroup("catTransit", transitGroup)}
           </div>

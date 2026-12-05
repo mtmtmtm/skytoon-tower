@@ -5,14 +5,11 @@ import { ThreeEvent, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
   FLOOR_HEIGHT,
-  GRID_COLS,
-  GRID_ROWS,
+  INITIAL_PLOT_BOUNDS,
   LIFT_DEFS,
   MIN_FLOOR,
   ROOM_DEFS,
   TILE_SIZE,
-  TOWER_DEPTH,
-  TOWER_WIDTH,
   colToWorldX,
   floorToWorldY,
   getMaxUnlockedFloor,
@@ -24,6 +21,7 @@ import {
 import type { BuildTool, RoomType } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 import { dirToRotationY } from "./CartoonMaterials";
+import { getPlotFrame } from "./RoomModels";
 
 function isRoomTool(tool: BuildTool): tool is RoomType {
   return tool in ROOM_DEFS;
@@ -54,6 +52,11 @@ export function BuildGhost() {
   const rooms = useGameStore((s) => s.rooms);
   const lifts = useGameStore((s) => s.lifts);
   const funds = useGameStore((s) => s.funds);
+  const plotBounds = useGameStore((s) => s.plotBounds) ?? INITIAL_PLOT_BOUNDS;
+  const frame = getPlotFrame(plotBounds);
+  // Expandable complex: the raycast plane & hover bounds follow the current land plot
+  const inPlot = (col: number, row: number) =>
+    col >= plotBounds.minCol && col <= plotBounds.maxCol && row >= plotBounds.minRow && row <= plotBounds.maxRow;
 
   const downPosRef = useRef<{ x: number; y: number } | null>(null);
   const shiftPaintingRef = useRef<boolean>(false);
@@ -86,7 +89,7 @@ export function BuildGhost() {
     e.stopPropagation();
 
     const { col, row } = worldToGrid(e.point.x, e.point.z);
-    if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) {
+    if (!inPlot(col, row)) {
       if (hoveredCell !== null) setHoveredCell(null);
       return;
     }
@@ -129,7 +132,7 @@ export function BuildGhost() {
       e.stopPropagation();
       shiftPaintingRef.current = true;
       const { col, row } = worldToGrid(e.point.x, e.point.z);
-      if (col >= 0 && col < GRID_COLS && row >= 0 && row < GRID_ROWS) {
+      if (inPlot(col, row)) {
         lastPaintedKeyRef.current = `${activeFloor}:${col}:${row}`;
         placeAt(activeFloor, col, row);
       }
@@ -155,7 +158,7 @@ export function BuildGhost() {
 
     e.stopPropagation();
     const { col, row } = worldToGrid(e.point.x, e.point.z);
-    if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return;
+    if (!inPlot(col, row)) return;
 
     if (activeTool === "demolish") {
       demolishAt(activeFloor, col, row);
@@ -223,9 +226,22 @@ export function BuildGhost() {
       const { width, depth } = getRotatedDimensions(def, buildRotation);
       const w = width * TILE_SIZE;
       const d = depth * TILE_SIZE;
-      const isFlatTile = activeTool === "corridor" || activeTool === "lobby";
+      const isFlatTile =
+        activeTool === "corridor" ||
+        activeTool === "lobby" ||
+        activeTool === "garden" ||
+        activeTool === "road" ||
+        activeTool === "carpark";
       const isStairs = activeTool === "stairs";
-      const h = isFlatTile ? 0.34 : isStairs ? FLOOR_HEIGHT - 0.08 : FLOOR_HEIGHT * 0.72;
+      // Double-height 3×2×2 halls preview 2 floors tall; car ramps rise one full floor to B1
+      const isDoubleHeight = (def.heightFloors ?? 1) >= 2;
+      const h = isFlatTile
+        ? 0.34
+        : isDoubleHeight
+          ? FLOOR_HEIGHT * 2 - 0.12
+          : isStairs || activeTool === "car_ramp"
+            ? FLOOR_HEIGHT - 0.08
+            : FLOOR_HEIGHT * 0.72;
       const centerCol = col + (width - 1) / 2;
       const centerRow = row + (depth - 1) / 2;
       const centerY = floorToWorldY(floor) + h / 2 + 0.04;
@@ -246,7 +262,7 @@ export function BuildGhost() {
     }
 
     return null;
-  }, [activeTool, activeFloor, buildRotation, hoveredCell, canPlaceAt, maxUnlockedFloor, rooms, lifts, funds, sandboxMode]);
+  }, [activeTool, activeFloor, buildRotation, hoveredCell, canPlaceAt, maxUnlockedFloor, rooms, lifts, funds, sandboxMode, plotBounds]);
 
   if (activeTool === "select") return null;
 
@@ -254,14 +270,14 @@ export function BuildGhost() {
     <group>
       {/* Horizontal 2D build raycast plane on activeFloor */}
       <mesh
-        position={[0, planeY, 0]}
+        position={[frame.cx, planeY, frame.cz]}
         rotation={[-Math.PI / 2, 0, 0]}
         onPointerMove={handlePointerMove}
         onPointerOut={handlePointerOut}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
       >
-        <planeGeometry args={[TOWER_WIDTH, TOWER_DEPTH]} />
+        <planeGeometry args={[frame.w, frame.d]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
       </mesh>
 

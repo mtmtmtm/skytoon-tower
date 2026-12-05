@@ -1,9 +1,9 @@
 import {
-  GRID_COLS,
-  GRID_ROWS,
+  INITIAL_PLOT_BOUNDS,
   LIFT_DEFS,
   MAX_FLOOR_CAP,
   MIN_FLOOR,
+  PLOT_LIMITS,
   ROOM_DEFS,
   SAVE_STORAGE_KEY,
 } from "./constants";
@@ -13,6 +13,7 @@ import type {
   LiftShaft,
   LiftZoneMode,
   ManagementContract,
+  PlotBounds,
   RoomInstance,
   SaveSlotMeta,
   SerializedTowerState,
@@ -99,6 +100,7 @@ export function serializeTowerToJson(payload: SerializedTowerState): string {
     stars: payload.stars,
     sandboxMode: payload.sandboxMode,
     treasureFound: payload.treasureFound,
+    ...(payload.plotBounds ? { plotBounds: payload.plotBounds } : {}),
     rooms: payload.rooms,
     lifts: payload.lifts,
     ...(payload.contracts ? { contracts: payload.contracts } : {}),
@@ -155,6 +157,27 @@ export function parseAndMigrateTowerJson(
     return true;
   };
 
+  const rawBounds = d.plotBounds;
+  const plotBounds: PlotBounds =
+    rawBounds &&
+    typeof rawBounds === "object" &&
+    [rawBounds.minCol, rawBounds.maxCol, rawBounds.minRow, rawBounds.maxRow].every(
+      Number.isInteger,
+    ) &&
+    rawBounds.minCol >= PLOT_LIMITS.minCol &&
+    rawBounds.maxCol <= PLOT_LIMITS.maxCol &&
+    rawBounds.minRow >= PLOT_LIMITS.minRow &&
+    rawBounds.maxRow <= PLOT_LIMITS.maxRow &&
+    rawBounds.minCol <= rawBounds.maxCol &&
+    rawBounds.minRow <= rawBounds.maxRow
+      ? {
+          minCol: rawBounds.minCol,
+          maxCol: rawBounds.maxCol,
+          minRow: rawBounds.minRow,
+          maxRow: rawBounds.maxRow,
+        }
+      : { ...INITIAL_PLOT_BOUNDS };
+
   const migratedRooms: RoomInstance[] = [];
   for (const r of d.rooms) {
     if (
@@ -170,21 +193,28 @@ export function parseAndMigrateTowerJson(
     ids.add(r.id);
 
     const def = ROOM_DEFS[r.type];
+    const isLegacy2x2Carpark =
+      r.type === "carpark" && r.width === 2 && r.depth === 2 && r.capacity === 4;
+    const resolvedWidth = isLegacy2x2Carpark ? 1 : r.width;
+    const resolvedDepth = isLegacy2x2Carpark ? 1 : r.depth;
     const dimsMatch =
-      (r.width === def.width && r.depth === def.depth) ||
-      (r.width === def.depth && r.depth === def.width);
+      isLegacy2x2Carpark ||
+      (resolvedWidth === def.width && resolvedDepth === def.depth) ||
+      (resolvedWidth === def.depth && resolvedDepth === def.width);
 
     const capacityValid =
-      r.capacity === def.capacity || (r.type === "hotel" && r.capacity === 6);
+      isLegacy2x2Carpark ||
+      r.capacity === def.capacity ||
+      (r.type === "hotel" && r.capacity === 6);
     if (
       ![r.floor, r.col, r.row].every(Number.isInteger) ||
       r.floor < def.minFloor ||
       r.floor > def.maxFloor ||
-      r.col < 0 ||
-      r.row < 0 ||
+      r.col < plotBounds.minCol ||
+      r.row < plotBounds.minRow ||
       !dimsMatch ||
-      r.col + r.width > GRID_COLS ||
-      r.row + r.depth > GRID_ROWS ||
+      r.col + resolvedWidth > plotBounds.maxCol + 1 ||
+      r.row + resolvedDepth > plotBounds.maxRow + 1 ||
       !VALID_DIRS.has(r.facing) ||
       !capacityValid ||
       ![r.satisfaction, r.dailyRevenue, r.variant].every(Number.isFinite) ||
@@ -194,8 +224,8 @@ export function parseAndMigrateTowerJson(
       return null;
     }
 
-    for (let col = r.col; col < r.col + r.width; col++) {
-      for (let row = r.row; row < r.row + r.depth; row++) {
+    for (let col = r.col; col < r.col + resolvedWidth; col++) {
+      for (let row = r.row; row < r.row + resolvedDepth; row++) {
         if (!takeCell(r.floor, col, row)) return null;
       }
     }
@@ -206,8 +236,9 @@ export function parseAndMigrateTowerJson(
       floor: r.floor,
       col: r.col,
       row: r.row,
-      width: r.width,
-      depth: r.depth,
+      width: resolvedWidth,
+      depth: resolvedDepth,
+      ...(def.heightFloors ? { heightFloors: def.heightFloors } : {}),
       facing: r.facing,
       connected: Boolean(r.connected),
       occupants: 0,
@@ -224,6 +255,8 @@ export function parseAndMigrateTowerJson(
       ...(r.rentTier === "low" || r.rentTier === "normal" || r.rentTier === "high" ? { rentTier: r.rentTier } : {}),
       ...(typeof r.vacant === "boolean" ? { vacant: r.vacant } : {}),
       ...(Number.isFinite(r.lowSatSeconds) && r.lowSatSeconds! >= 0 ? { lowSatSeconds: r.lowSatSeconds } : {}),
+      ...(Number.isFinite(r.leaseProgress) && r.leaseProgress! >= 0 ? { leaseProgress: r.leaseProgress } : {}),
+      ...(Number.isFinite(r.leaseAppeal) && r.leaseAppeal! >= 0 ? { leaseAppeal: r.leaseAppeal } : {}),
       synergyBonus: Number.isFinite(r.synergyBonus) ? r.synergyBonus : 0,
       synergyTags: Array.isArray(r.synergyTags) ? [...r.synergyTags] : [],
     });
@@ -246,10 +279,10 @@ export function parseAndMigrateTowerJson(
 
     if (
       ![l.col, l.row, l.minFloor, l.maxFloor].every(Number.isInteger) ||
-      l.col < 0 ||
-      l.row < 0 ||
-      l.col >= GRID_COLS ||
-      l.row >= GRID_ROWS ||
+      l.col < plotBounds.minCol ||
+      l.row < plotBounds.minRow ||
+      l.col > plotBounds.maxCol ||
+      l.row > plotBounds.maxRow ||
       l.minFloor < MIN_FLOOR ||
       l.maxFloor > MAX_FLOOR_CAP ||
       l.minFloor >= l.maxFloor ||
@@ -350,6 +383,7 @@ export function parseAndMigrateTowerJson(
     stars: d.stars,
     sandboxMode: d.sandboxMode,
     treasureFound: d.treasureFound === true,
+    plotBounds,
     rooms: migratedRooms,
     lifts: migratedLifts,
     ...(contracts ? { contracts } : {}),

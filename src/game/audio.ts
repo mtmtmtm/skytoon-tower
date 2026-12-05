@@ -1299,6 +1299,130 @@ function playSantaBells(ctx: AudioContext, now: number): void {
   }
 }
 
+function playNoiseBurst(
+  ctx: AudioContext,
+  now: number,
+  duration: number,
+  centerFreq: number,
+  q: number,
+  peakGain: number,
+): boolean {
+  if (
+    typeof ctx.createBuffer !== "function" ||
+    typeof ctx.createBufferSource !== "function"
+  ) {
+    return false;
+  }
+  try {
+    const sampleRate = ctx.sampleRate || 44100;
+    const length = Math.max(256, Math.floor(sampleRate * duration));
+    const buffer = ctx.createBuffer(1, length, sampleRate);
+    const channel = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      const env = 1 - i / length;
+      channel[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(centerFreq, now);
+    if (filter.Q?.setValueAtTime) {
+      filter.Q.setValueAtTime(q, now);
+    }
+    const gain = ctx.createGain();
+    const peak = Math.max(0.0002, peakGain * currentVolume);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + Math.min(0.004, duration * 0.25));
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + duration + 0.02);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function playCameraShutter(ctx: AudioContext, now: number): void {
+  // Crisp DSLR shutter: filtered noise click, mirror slap, and a short body snap
+  playNoiseBurst(ctx, now, 0.028, 3400, 1.6, 0.11);
+  playTone(ctx, {
+    type: "triangle",
+    freqStart: 2480,
+    freqEnd: 920,
+    startTime: now,
+    duration: 0.026,
+    peakGain: 0.075,
+    attack: 0.001,
+  });
+  playTone(ctx, {
+    type: "sine",
+    freqStart: 210,
+    freqEnd: 74,
+    startTime: now + 0.012,
+    duration: 0.055,
+    peakGain: 0.09,
+    attack: 0.002,
+    filterFreq: 720,
+  });
+}
+
+function playShopOpen(ctx: AudioContext, now: number): void {
+  // Cheerful storefront bell plus a bright C-major triad chime
+  playTone(ctx, {
+    type: "sine",
+    freqStart: 1567.98,
+    startTime: now,
+    duration: 0.28,
+    peakGain: 0.11,
+    attack: 0.004,
+  });
+  playTone(ctx, {
+    type: "triangle",
+    freqStart: 3135.96,
+    startTime: now,
+    duration: 0.14,
+    peakGain: 0.034,
+    attack: 0.003,
+  });
+  const triad = [1046.5, 1318.51, 1567.98];
+  triad.forEach((freq, i) => {
+    playTone(ctx, {
+      type: "sine",
+      freqStart: freq,
+      startTime: now + 0.06 + i * 0.05,
+      duration: 0.26,
+      peakGain: 0.09,
+      attack: 0.006,
+    });
+  });
+}
+
+function playLandExpand(ctx: AudioContext, now: number): void {
+  // Warm low-to-high architectural expansion chord (C3–C4 rising an octave)
+  const voices = [
+    { from: 130.81, to: 261.63, delay: 0, dur: 0.62, gain: 0.1 },
+    { from: 164.81, to: 329.63, delay: 0.05, dur: 0.64, gain: 0.09 },
+    { from: 196.0, to: 392.0, delay: 0.1, dur: 0.66, gain: 0.09 },
+    { from: 261.63, to: 523.25, delay: 0.16, dur: 0.78, gain: 0.11 },
+  ];
+  for (const voice of voices) {
+    playTone(ctx, {
+      type: "triangle",
+      freqStart: voice.from,
+      freqEnd: voice.to,
+      startTime: now + voice.delay,
+      duration: voice.dur,
+      peakGain: voice.gain,
+      attack: 0.02,
+      filterFreq: 1480,
+    });
+  }
+}
+
 function playWeddingBells(ctx: AudioContext, now: number): void {
   // Resonant festive Cathedral church bell carillon: C5, E5, G5, C6 with rich bell overtones
   const bells = [
@@ -1419,6 +1543,15 @@ export function playSound(
       break;
     case "santa_bells":
       playSantaBells(ctx, now);
+      break;
+    case "camera_shutter":
+      playCameraShutter(ctx, now);
+      break;
+    case "shop_open":
+      playShopOpen(ctx, now);
+      break;
+    case "land_expand":
+      playLandExpand(ctx, now);
       break;
   }
 }

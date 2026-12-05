@@ -4,13 +4,18 @@ import React, { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
+  B1_CAR_GATE_ROW,
   FLOOR_HEIGHT,
+  INITIAL_PLOT_BOUNDS,
   MIN_FLOOR,
   TILE_SIZE,
   TOWER_DEPTH,
-  TOWER_WIDTH,
+  colToWorldX,
+  rowToWorldZ,
 } from "@/game/constants";
+import { getMainEntranceLobby } from "@/game/simulation";
 import { useGameStore } from "@/store/useGameStore";
+import { getPlotFrame } from "./RoomModels";
 import {
   CARTOON_PALETTE,
   getBadgeTexture,
@@ -18,11 +23,9 @@ import {
   getToonGradientMap,
 } from "./CartoonMaterials";
 
-const TOWER_HALF_W = TOWER_WIDTH / 2;
-const TOWER_HALF_D = TOWER_DEPTH / 2;
 const PIT_DEPTH = Math.abs(MIN_FLOOR) * FLOOR_HEIGHT; // 5.2
-const ROAD_Z = TOWER_HALF_D + 4.2;
-const RAMP_X = -TOWER_HALF_W - 2.5;
+// The street stays where the simulation drives cars & commuters (STREET_IN_Z)
+const ROAD_Z = TOWER_DEPTH / 2 + 4.2;
 
 interface TreeSpec {
   x: number;
@@ -116,6 +119,37 @@ function CartoonTree({ spec, toonMap }: { spec: TreeSpec; toonMap: THREE.DataTex
 export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
   const toonMap = useMemo(() => getToonGradientMap(), []);
   const pSignTex = useMemo(() => getBadgeTexture("P", "#0284c7", "#ffffff", "#e0f2fe"), []);
+  const plotBounds = useGameStore((s) => s.plotBounds) ?? INITIAL_PLOT_BOUNDS;
+  // Primitive selector: only re-renders when the main entrance column actually moves
+  const entranceCol = useGameStore((s) => getMainEntranceLobby(s.rooms)?.col ?? 4);
+  const entranceX = colToWorldX(entranceCol);
+  // Pit, terrain cut-outs & the West car ramp follow the (expandable) plot every time it grows
+  const frame = getPlotFrame(plotBounds);
+  const pitMinX = frame.minX;
+  const pitMaxX = frame.maxX;
+  const pitMinZ = frame.minZ;
+  const pitMaxZ = frame.maxZ;
+  const pitW = frame.w;
+  const pitD = frame.d;
+  const pitCX = frame.cx;
+  const pitCZ = frame.cz;
+  const RAMP_X = pitMinX - 2.5;
+  // B1 West Gate portal row: the ramp lands & the retaining wall opens right here
+  const gateZ = rowToWorldZ(B1_CAR_GATE_ROW);
+  const gateOpenZ = gateZ + 0.5;
+  const visibleTrees = useMemo(
+    () =>
+      TREES.filter(
+        (t) =>
+          !(
+            t.x > pitMinX - 2.2 - 3.5 &&
+            t.x < pitMaxX + 2.2 &&
+            t.z > pitMinZ - 2.2 &&
+            t.z < pitMaxZ + 2.2
+          ),
+      ),
+    [pitMinX, pitMaxX, pitMinZ, pitMaxZ],
+  );
 
   const cloudRefs = useRef<(THREE.Group | null)[]>([]);
   const sunOrbRef = useRef<THREE.Mesh | null>(null);
@@ -223,7 +257,7 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
 
   // Ramp dimensions follow the 10x10 footprint, with its crest beside the road.
   const rampCrestZ = ROAD_Z - 1.6;
-  const rampLandingZ = 1.6;
+  const rampLandingZ = gateOpenZ;
   const rampRunZ = rampCrestZ - rampLandingZ;
   const rampLength = Math.hypot(rampRunZ, FLOOR_HEIGHT);
   const rampAngle = Math.atan2(FLOOR_HEIGHT, rampRunZ);
@@ -231,20 +265,27 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
 
   // Island outer bounds
   const islandHalfW = 42;
-  const sideTerrainW = islandHalfW - (TOWER_HALF_W + 0.35); // 29.65
-  const sideTerrainCenterX = TOWER_HALF_W + 0.35 + sideTerrainW / 2;
+  const sideTerrainW = Math.max(0.5, islandHalfW - (pitMaxX + 0.35));
+  const sideTerrainCenterX = pitMaxX + 0.35 + sideTerrainW / 2;
   const frontEdgeZ = ROAD_Z + 7.2; // 18.6
   const backEdgeZ = -32.0;
-  const backDepth = -TOWER_HALF_D - 0.3 - backEdgeZ; // 24.5
-  const backCenterZ = (-TOWER_HALF_D - 0.3 + backEdgeZ) / 2;
-  const sideDepth = frontEdgeZ - (-TOWER_HALF_D - 0.3); // 26.1
-  const sideCenterZ = (-TOWER_HALF_D - 0.3 + frontEdgeZ) / 2;
-  // Leave the western ramp and its basement entrance open to the sky.
+  const backDepth = pitMinZ - 0.3 - backEdgeZ;
+  const backCenterZ = (pitMinZ - 0.3 + backEdgeZ) / 2;
+  const sideDepth = frontEdgeZ - (pitMinZ - 0.3);
+  const sideCenterZ = (pitMinZ - 0.3 + frontEdgeZ) / 2;
+  // Leave the western ramp and its basement entrance open to the sky (strips between ramp & pit).
+  const westStripW = pitMinX - 0.35 - (RAMP_X + 1.7);
+  const westStripX = (RAMP_X + 1.7 + pitMinX - 0.35) / 2;
+  const northStripD = gateOpenZ - 1.8 - (pitMinZ - 0.3);
   const westTerrainRects = [
     { x: (-islandHalfW + RAMP_X - 1.7) / 2, z: sideCenterZ, w: islandHalfW + RAMP_X - 1.7, d: sideDepth },
-    { x: (RAMP_X - 1.7 - TOWER_HALF_W - 0.35) / 2, z: (-TOWER_HALF_D - 0.3 - 0.2) / 2, w: -TOWER_HALF_W - 0.35 - RAMP_X + 1.7, d: TOWER_HALF_D + 0.1 },
-    { x: (RAMP_X - 1.7 - TOWER_HALF_W - 0.35) / 2, z: (ROAD_Z + frontEdgeZ) / 2, w: -TOWER_HALF_W - 0.35 - RAMP_X + 1.7, d: frontEdgeZ - ROAD_Z },
-  ];
+    { x: westStripX, z: (pitMinZ - 0.3 + gateOpenZ - 1.8) / 2, w: westStripW, d: northStripD },
+    { x: westStripX, z: (ROAD_Z + frontEdgeZ) / 2, w: westStripW, d: frontEdgeZ - ROAD_Z },
+  ].filter((r) => r.w > 0.05 && r.d > 0.05);
+  const westWallSegments = [
+    { z0: pitMinZ - 0.18, z1: gateOpenZ - 1.8 },
+    { z0: gateOpenZ + 1.8, z1: pitMaxZ + 0.18 },
+  ].filter((seg) => seg.z1 - seg.z0 > 0.05);
 
   return (
     <group name="environment-backdrop">
@@ -273,8 +314,8 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
         <meshToonMaterial color={CARTOON_PALETTE.grassMid} gradientMap={toonMap} />
       </mesh>
       {/* Front grass verge south of the street */}
-      <mesh position={[0, -0.15, ROAD_Z + 4.9]} receiveShadow>
-        <boxGeometry args={[TOWER_WIDTH + 0.7, 0.3, 4.8]} />
+      <mesh position={[pitCX, -0.15, ROAD_Z + 4.9]} receiveShadow>
+        <boxGeometry args={[pitW + 0.7, 0.3, 4.8]} />
         <meshToonMaterial color={CARTOON_PALETTE.grassLight} gradientMap={toonMap} />
       </mesh>
 
@@ -299,21 +340,18 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
       </mesh>
 
       {/* Basement pit retaining walls (North, West, East) */}
-      <mesh position={[0, -PIT_DEPTH / 2, -TOWER_HALF_D - 0.16]} receiveShadow>
-        <boxGeometry args={[TOWER_WIDTH + 0.7, PIT_DEPTH, 0.28]} />
+      <mesh position={[pitCX, -PIT_DEPTH / 2, pitMinZ - 0.16]} receiveShadow>
+        <boxGeometry args={[pitW + 0.7, PIT_DEPTH, 0.28]} />
         <meshToonMaterial color={CARTOON_PALETTE.soilMid} gradientMap={toonMap} />
       </mesh>
-      {[
-        { z: (-TOWER_HALF_D - 0.18 - 0.2) / 2, depth: TOWER_HALF_D - 0.02 },
-        { z: (3.4 + TOWER_HALF_D + 0.18) / 2, depth: TOWER_HALF_D + 0.18 - 3.4 },
-      ].map((wall, i) => (
-        <mesh key={`west-wall-${i}`} position={[-TOWER_HALF_W - 0.18, -PIT_DEPTH / 2, wall.z]} receiveShadow>
-          <boxGeometry args={[0.36, PIT_DEPTH, wall.depth]} />
+      {westWallSegments.map((wall, i) => (
+        <mesh key={`west-wall-${i}`} position={[pitMinX - 0.18, -PIT_DEPTH / 2, (wall.z0 + wall.z1) / 2]} receiveShadow>
+          <boxGeometry args={[0.36, PIT_DEPTH, wall.z1 - wall.z0]} />
           <meshToonMaterial color={CARTOON_PALETTE.soilDeep} gradientMap={toonMap} />
         </mesh>
       ))}
-      <mesh position={[TOWER_HALF_W + 0.18, -PIT_DEPTH / 2, 0]} receiveShadow>
-        <boxGeometry args={[0.36, PIT_DEPTH, TOWER_DEPTH + 0.36]} />
+      <mesh position={[pitMaxX + 0.18, -PIT_DEPTH / 2, pitCZ]} receiveShadow>
+        <boxGeometry args={[0.36, PIT_DEPTH, pitD + 0.36]} />
         <meshToonMaterial color={CARTOON_PALETTE.soilDeep} gradientMap={toonMap} />
       </mesh>
 
@@ -323,25 +361,25 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
         <meshToonMaterial color={CARTOON_PALETTE.bedrock} gradientMap={toonMap} />
       </mesh>
       {/* Concrete basement pit floor slab at B2 bottom */}
-      <mesh position={[0, -PIT_DEPTH - 0.04, 0.2]} receiveShadow>
-        <boxGeometry args={[TOWER_WIDTH + 0.8, 0.12, TOWER_DEPTH + 1.2]} />
+      <mesh position={[pitCX, -PIT_DEPTH - 0.04, pitCZ + 0.2]} receiveShadow>
+        <boxGeometry args={[pitW + 0.8, 0.12, pitD + 1.2]} />
         <meshToonMaterial color="#64748b" gradientMap={toonMap} />
       </mesh>
 
       {/* === 2. SOUTH LOBBY ENTRANCE PLAZA (ALIGNED WITH COLS 4..5, ROW 5) === */}
       {/* Connecting sidewalk apron from tower South edge (Z=7.2) to street sidewalk (Z=9.4) */}
-      <mesh position={[0, -0.04, TOWER_HALF_D + 1.1]} receiveShadow>
+      <mesh position={[entranceX, -0.04, pitMaxZ + 1.1]} receiveShadow>
         <boxGeometry args={[TILE_SIZE * 2 + 1.2, 0.14, 2.25]} />
         <meshToonMaterial color={CARTOON_PALETTE.trimCream} gradientMap={toonMap} />
       </mesh>
       {/* Golden welcome strip leading directly into cols 4..5 */}
-      <mesh position={[0, 0.035, TOWER_HALF_D + 0.95]} receiveShadow>
+      <mesh position={[entranceX, 0.035, pitMaxZ + 0.95]} receiveShadow>
         <boxGeometry args={[TILE_SIZE * 2 - 0.3, 0.02, 1.9]} />
         <meshToonMaterial color="#fde68a" gradientMap={toonMap} />
       </mesh>
       {/* Cute planters flanking the South entrance */}
       {[-(TILE_SIZE + 0.45), TILE_SIZE + 0.45].map((px) => (
-        <group key={`planter-${px}`} position={[px, 0.2, TOWER_HALF_D + 1.05]}>
+        <group key={`planter-${px}`} position={[entranceX + px, 0.2, pitMaxZ + 1.05]}>
           <mesh castShadow receiveShadow>
             <boxGeometry args={[0.7, 0.4, 1.65]} />
             <meshToonMaterial color="#e2e8f0" gradientMap={toonMap} />
@@ -379,7 +417,7 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
         ))}
         {/* Cartoon Zebra Crosswalk directly aligned with cols 4..5 lobby entrance */}
         {[-1.1, -0.55, 0, 0.55, 1.1].map((cz, idx) => (
-          <mesh key={`cw-${idx}`} position={[0, 0.032, cz]}>
+          <mesh key={`cw-${idx}`} position={[entranceX, 0.032, cz]}>
             <boxGeometry args={[3.8, 0.02, 0.32]} />
             <meshToonMaterial color={CARTOON_PALETTE.crosswalk} gradientMap={toonMap} />
           </mesh>
@@ -483,19 +521,19 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
         </group>
 
         {/* Basement B1 horizontal tunnel connector into West side of tower */}
-        <mesh position={[1.3, -FLOOR_HEIGHT - 0.05, 1.6]} receiveShadow>
+        <mesh position={[1.3, -FLOOR_HEIGHT - 0.05, gateOpenZ]} receiveShadow>
           <boxGeometry args={[4.8, 0.2, 3.2]} />
           <meshToonMaterial color="#64748b" gradientMap={toonMap} />
         </mesh>
         {/* Lower B2 connector apron */}
-        <mesh position={[1.3, -FLOOR_HEIGHT * 2 - 0.05, 1.6]} receiveShadow>
+        <mesh position={[1.3, -FLOOR_HEIGHT * 2 - 0.05, gateOpenZ]} receiveShadow>
           <boxGeometry args={[4.8, 0.2, 3.2]} />
           <meshToonMaterial color="#475569" gradientMap={toonMap} />
         </mesh>
       </group>
 
       {/* === 5. CUTE LOW-POLY CARTOON TREES === */}
-      {TREES.map((spec, idx) => (
+      {visibleTrees.map((spec, idx) => (
         <CartoonTree key={`tree-${idx}`} spec={spec} toonMap={toonMap} />
       ))}
 

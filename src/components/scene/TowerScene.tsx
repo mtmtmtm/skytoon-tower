@@ -6,19 +6,18 @@ import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import {
   FLOOR_HEIGHT,
-  GRID_COLS,
-  GRID_ROWS,
+  INITIAL_PLOT_BOUNDS,
   MIN_FLOOR,
   TILE_SIZE,
-  TOWER_DEPTH,
-  TOWER_WIDTH,
+  colToWorldX,
   floorToWorldY,
 } from "@/game/constants";
-import type { CameraPreset, Season } from "@/game/types";
+import type { CameraPreset, PlotBounds, Season, WeatherType } from "@/game/types";
+import { getMainEntranceLobby } from "@/game/simulation";
 import { useGameStore } from "@/store/useGameStore";
 import { getSkyPalette } from "./CartoonMaterials";
 import { EnvironmentBackdrop } from "./EnvironmentBackdrop";
-import { RoomModels } from "./RoomModels";
+import { RoomModels, getPlotFrame } from "./RoomModels";
 import { LiftModels } from "./LiftModels";
 import { AgentsRenderer } from "./AgentsRenderer";
 import { BuildGhost } from "./BuildGhost";
@@ -65,6 +64,10 @@ const SEASON_GRADES: Record<Season, SeasonGrade> = {
 };
 
 const _gradeColor = new THREE.Color();
+const RAIN_SKY = new THREE.Color("#7b8ea3");
+const RAIN_FOG = new THREE.Color("#9aa9b8");
+const HEAT_SUN = new THREE.Color("#ffb347");
+const HEAT_SKY = new THREE.Color("#ffd8a8");
 
 function SceneAtmosphere() {
   const { scene } = useThree();
@@ -97,6 +100,8 @@ function SceneAtmosphere() {
     sunAmt: 0,
     sunMul: 1,
     hemiAmt: 0,
+    rain: 0,
+    heat: 0,
   });
 
   useFrame((_, delta) => {
@@ -116,13 +121,19 @@ function SceneAtmosphere() {
     g.sunAmt += (target.sunAmt - g.sunAmt) * k;
     g.sunMul += (target.sunMul - g.sunMul) * k;
     g.hemiAmt += (target.hemiAmt - g.hemiAmt) * k;
+    // Smoothly blended weather mood: overcast grey rain vs warm heatwave sunlight
+    const weather = state.metrics.weather ?? "sunny";
+    g.rain += ((weather === "rainy" ? 1 : 0) - g.rain) * k;
+    g.heat += ((weather === "heatwave" ? 1 : 0) - g.heat) * k;
     // Seasonal tint fades back at night so evening/night palettes stay legible
     const dayWeight = 1 - sky.nightGlow * 0.7;
 
     bgColorRef.current.set(sky.skyColor).lerp(g.sky, g.skyAmt * dayWeight);
+    bgColorRef.current.lerp(RAIN_SKY, g.rain * 0.55 * dayWeight).lerp(HEAT_SKY, g.heat * 0.22 * dayWeight);
     scene.background = bgColorRef.current;
     if (fogRef.current) {
-      fogRef.current.color.set(sky.fogColor).lerp(g.fog, g.fogAmt * dayWeight);
+      fogRef.current.color.set(sky.fogColor).lerp(g.fog, g.fogAmt * dayWeight).lerp(RAIN_FOG, g.rain * 0.5);
+      fogRef.current.near = 78 - g.rain * 30;
     }
 
     if (dirLightRef.current) {
@@ -131,8 +142,12 @@ function SceneAtmosphere() {
         sky.sunPosition[1],
         sky.sunPosition[2],
       );
-      dirLightRef.current.color.set(sky.sunColor).lerp(g.sun, g.sunAmt * dayWeight);
-      dirLightRef.current.intensity = sky.sunIntensity * (1 + (g.sunMul - 1) * dayWeight);
+      dirLightRef.current.color
+        .set(sky.sunColor)
+        .lerp(g.sun, g.sunAmt * dayWeight)
+        .lerp(HEAT_SUN, g.heat * 0.45 * dayWeight);
+      dirLightRef.current.intensity =
+        sky.sunIntensity * (1 + (g.sunMul - 1) * dayWeight) * (1 - g.rain * 0.38) * (1 + g.heat * 0.12);
     }
 
     if (hemiLightRef.current) {
@@ -228,8 +243,17 @@ function CameraRig() {
   }, []);
 
   // Trigger camera preset transition (reads maxBuiltFloor on demand so building never hijacks camera!)
+  const plotKey = useGameStore((s) => {
+    const b = s.plotBounds ?? INITIAL_PLOT_BOUNDS;
+    return `${b.minCol},${b.maxCol},${b.minRow},${b.maxRow}`;
+  });
+
   useEffect(() => {
-    const { rooms, lifts } = useGameStore.getState();
+    const { rooms, lifts, plotBounds } = useGameStore.getState();
+    // Frame the whole (expandable) complex plot, not just the 10x10 starter footprint
+    const frame = getPlotFrame(plotBounds ?? INITIAL_PLOT_BOUNDS);
+    const TOWER_WIDTH = frame.w;
+    const TOWER_DEPTH = frame.d;
     const minBuiltFloor = Math.min(
       0,
       ...rooms.map((room) => room.floor),
@@ -258,30 +282,30 @@ function CameraRig() {
       const distV = (TOWER_DEPTH / 2 + 2.8) / Math.tan(halfFovV);
       const distH = (TOWER_WIDTH / 2 + 2.8) / Math.tan(halfFovH);
       const dist = Math.max(distV, distH);
-      desiredPosRef.current.set(0, focusY + dist, 0.01);
-      desiredTargetRef.current.set(0, focusY, 0);
+      desiredPosRef.current.set(frame.cx, focusY + dist, frame.cz + 0.01);
+      desiredTargetRef.current.set(frame.cx, focusY, frame.cz);
     } else if (cameraPreset === "front_2d") {
       // Exact flat 2D front elevation framing the full tower width & height cleanly
       const elevationHeight = cutawayEnabled ? FLOOR_HEIGHT * 3.5 : fullHeight + 2.5;
       const distV = (elevationHeight / 2 + 1.8) / Math.tan(halfFovV);
       const distH = (TOWER_WIDTH / 2 + 3.2) / Math.tan(halfFovH);
       const dist = Math.max(distV, distH);
-      desiredPosRef.current.set(0, focusY, dist);
-      desiredTargetRef.current.set(0, focusY, 0);
+      desiredPosRef.current.set(frame.cx, focusY, frame.cz + dist);
+      desiredTargetRef.current.set(frame.cx, focusY, frame.cz);
     } else {
       const halfFov = Math.min(halfFovV, halfFovH);
       const radius = Math.hypot(TOWER_WIDTH, TOWER_DEPTH, cutawayEnabled ? FLOOR_HEIGHT : fullHeight) / 2;
       const offset = new THREE.Vector3(...preset.pos).sub(new THREE.Vector3(...preset.target));
       offset.setLength(Math.max(offset.length(), (radius / Math.sin(halfFov)) * 1.04));
-      desiredPosRef.current.copy(offset).add(new THREE.Vector3(0, focusY, 0));
-      desiredTargetRef.current.set(preset.target[0], focusY, preset.target[2]);
+      desiredPosRef.current.copy(offset).add(new THREE.Vector3(frame.cx, focusY, frame.cz));
+      desiredTargetRef.current.set(preset.target[0] + frame.cx, focusY, preset.target[2] + frame.cz);
     }
 
     prevFloorYRef.current = floorToWorldY(activeFloor);
     floorShiftDeltaRef.current = 0;
     isTransitioningRef.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cameraPreset, cameraPresetNonce, cutawayEnabled, size.width, size.height, camera]);
+  }, [cameraPreset, cameraPresetNonce, cutawayEnabled, size.width, size.height, camera, plotKey]);
 
   // Smoothly shift camera elevation when player steps activeFloor up/down in cutaway mode
   useEffect(() => {
@@ -353,6 +377,10 @@ function CameraRig() {
         MIDDLE: THREE.MOUSE.DOLLY,
         RIGHT: THREE.MOUSE.ROTATE,
       }}
+      touches={{
+        ONE: THREE.TOUCH.PAN,
+        TWO: THREE.TOUCH.DOLLY_ROTATE,
+      }}
       enableRotate={!(shiftHeld && (activeTool === "corridor" || activeTool === "lobby"))}
       enablePan={!(shiftHeld && (activeTool === "corridor" || activeTool === "lobby"))}
       target={CAMERA_PRESETS.iso_right.target}
@@ -376,21 +404,34 @@ function FloorplateGridGuides() {
   const activeFloor = useGameStore((s) => s.activeFloor);
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
 
+  const plotBounds = useGameStore((s) => s.plotBounds) ?? INITIAL_PLOT_BOUNDS;
+  // Primitive selector: only re-renders when the main entrance column actually moves
+  const entranceCol = useGameStore((s) => getMainEntranceLobby(s.rooms)?.col ?? 4);
+  const { minCol, maxCol, minRow, maxRow } = plotBounds;
+  const frame = useMemo(
+    () => getPlotFrame({ minCol, maxCol, minRow, maxRow }),
+    [minCol, maxCol, minRow, maxRow],
+  );
+  const TOWER_WIDTH = frame.w;
+  const TOWER_DEPTH = frame.d;
+  const cols = maxCol - minCol + 1;
+  const rows = maxRow - minRow + 1;
+
   const showFullGrid = activeTool !== "select" || cutawayEnabled;
   const isBuildMode = activeTool !== "select";
 
   const gridGeom = useMemo(() => {
-    const halfW = TOWER_WIDTH / 2;
-    const halfD = TOWER_DEPTH / 2;
+    const halfW = frame.w / 2;
+    const halfD = frame.d / 2;
     const verts: number[] = [];
 
     // Vertical (North-South) lines across columns
-    for (let c = 0; c <= GRID_COLS; c++) {
+    for (let c = 0; c <= cols; c++) {
       const x = -halfW + c * TILE_SIZE;
       verts.push(x, 0, -halfD, x, 0, halfD);
     }
     // Horizontal (East-West) lines across rows
-    for (let r = 0; r <= GRID_ROWS; r++) {
+    for (let r = 0; r <= rows; r++) {
       const z = -halfD + r * TILE_SIZE;
       verts.push(-halfW, 0, z, halfW, 0, z);
     }
@@ -398,11 +439,11 @@ function FloorplateGridGuides() {
     const geom = new THREE.BufferGeometry();
     geom.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
     return geom;
-  }, []);
+  }, [frame, cols, rows]);
 
   const borderGeom = useMemo(() => {
-    const halfW = TOWER_WIDTH / 2 + 0.08;
-    const halfD = TOWER_DEPTH / 2 + 0.08;
+    const halfW = frame.w / 2 + 0.08;
+    const halfD = frame.d / 2 + 0.08;
     const verts = [
       -halfW, 0, -halfD, halfW, 0, -halfD,
       halfW, 0, -halfD, halfW, 0, halfD,
@@ -412,7 +453,7 @@ function FloorplateGridGuides() {
     const geom = new THREE.BufferGeometry();
     geom.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
     return geom;
-  }, []);
+  }, [frame]);
 
   useEffect(() => () => { gridGeom.dispose(); borderGeom.dispose(); }, [gridGeom, borderGeom]);
 
@@ -421,7 +462,7 @@ function FloorplateGridGuides() {
   const y = floorToWorldY(activeFloor) + 0.165;
 
   return (
-    <group position={[0, y, 0]}>
+    <group position={[frame.cx, y, frame.cz]}>
       {/* Subtle translucent floorplate base hint so empty tiles on activeFloor are easy to click */}
       {isBuildMode && (
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]}>
@@ -455,7 +496,10 @@ function FloorplateGridGuides() {
 
       {/* Tiny front-entrance arrow marker on Ground floor */}
       {activeFloor === 0 && (
-        <mesh position={[0, 0.02, TOWER_DEPTH / 2 + 0.55]} rotation={[-Math.PI / 2, 0, 0]}>
+        <mesh
+          position={[colToWorldX(entranceCol) - frame.cx, 0.02, TOWER_DEPTH / 2 + 0.55]}
+          rotation={[-Math.PI / 2, 0, 0]}
+        >
           <circleGeometry args={[0.45, 3]} />
           <meshBasicMaterial color="#f59e0b" transparent opacity={0.75} />
         </mesh>
@@ -570,6 +614,105 @@ function SeasonalParticles() {
   return null;
 }
 
+/**
+ * Lightweight weather layer: one InstancedMesh of falling rain streaks while `metrics.weather`
+ * is "rainy" (single draw call, no per-frame allocations) and a soft pulsing warm sun halo
+ * during a "heatwave".
+ */
+const RAIN_COUNT = 260;
+const RAIN_GEOM = new THREE.BoxGeometry(0.03, 0.9, 0.03);
+const RAIN_MAT = new THREE.MeshBasicMaterial({ color: "#cfe8ff", transparent: true, opacity: 0.55, depthWrite: false });
+const HALO_GEOM = new THREE.SphereGeometry(1, 20, 14);
+const HALO_INNER_MAT = new THREE.MeshBasicMaterial({
+  color: "#ffd166",
+  transparent: true,
+  opacity: 0.32,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  fog: false,
+});
+const HALO_OUTER_MAT = new THREE.MeshBasicMaterial({
+  color: "#ff9f43",
+  transparent: true,
+  opacity: 0.14,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  fog: false,
+});
+const _rainDummy = new THREE.Object3D();
+
+function RainField({ plot, topY }: { plot: PlotBounds; topY: number }) {
+  const meshRef = useRef<THREE.InstancedMesh | null>(null);
+  const frame = getPlotFrame(plot);
+  const halfX = frame.w / 2 + 14;
+  const halfZ = frame.d / 2 + 12;
+  const drops = useMemo(
+    () =>
+      Array.from({ length: RAIN_COUNT }, () => ({
+        x: (Math.random() * 2 - 1) * halfX,
+        z: (Math.random() * 2 - 1) * halfZ,
+        y: Math.random(),
+        speed: 0.9 + Math.random() * 0.5,
+      })),
+    [halfX, halfZ],
+  );
+  useFrame((_, delta) => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    const dt = Math.min(delta, 0.1);
+    const bottom = -0.2;
+    const span = Math.max(10, topY - bottom);
+    for (let i = 0; i < drops.length; i++) {
+      const d = drops[i];
+      d.y -= (d.speed * 26 * dt) / span;
+      if (d.y < 0) d.y += 1;
+      _rainDummy.position.set(frame.cx + d.x + d.y * 1.2, bottom + d.y * span, frame.cz + d.z);
+      _rainDummy.rotation.set(0, 0, 0.08);
+      _rainDummy.updateMatrix();
+      mesh.setMatrixAt(i, _rainDummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+  return <instancedMesh ref={meshRef} args={[RAIN_GEOM, RAIN_MAT, RAIN_COUNT]} frustumCulled={false} renderOrder={3} />;
+}
+
+function HeatwaveSunGlow() {
+  const groupRef = useRef<THREE.Group | null>(null);
+  useFrame(({ clock }) => {
+    const g = groupRef.current;
+    if (!g) return;
+    const sky = getSkyPalette(useGameStore.getState().timeMinutes);
+    const day = 1 - sky.nightGlow;
+    g.visible = day > 0.15;
+    const [sx, sy, sz] = sky.sunPosition;
+    const len = Math.max(1, Math.hypot(sx, sy, sz));
+    g.position.set((sx / len) * 70, Math.max(18, (sy / len) * 70), (sz / len) * 70 - 20);
+    const pulse = 1 + Math.sin(clock.getElapsedTime() * 1.6) * 0.06;
+    g.scale.setScalar(pulse);
+    HALO_INNER_MAT.opacity = 0.32 * day;
+    HALO_OUTER_MAT.opacity = 0.14 * day;
+  });
+  return (
+    <group ref={groupRef}>
+      <mesh geometry={HALO_GEOM} material={HALO_INNER_MAT} scale={6} />
+      <mesh geometry={HALO_GEOM} material={HALO_OUTER_MAT} scale={12} />
+    </group>
+  );
+}
+
+function WeatherEffects() {
+  const weather = useGameStore((s) => s.metrics.weather) as WeatherType | undefined;
+  const plot = useGameStore((s) => s.plotBounds) ?? INITIAL_PLOT_BOUNDS;
+  const roofFloor = useGameStore((s) => {
+    let m = 1;
+    for (const r of s.rooms) if (r.floor > m) m = r.floor;
+    return m;
+  });
+  if (weather === "rainy") return <RainField plot={plot} topY={floorToWorldY(roofFloor) + 16} />;
+  if (weather === "heatwave") return <HeatwaveSunGlow />;
+  return null;
+}
+
 export function TowerScene() {
   const setSelected = useGameStore((s) => s.setSelected);
   const setTool = useGameStore((s) => s.setTool);
@@ -599,16 +742,18 @@ export function TowerScene() {
     }
   };
 
+  const isCompactMobile = typeof window !== "undefined" && window.innerWidth < 768;
+
   return (
     <div
-      className="relative h-full w-full select-none"
+      className="relative h-full w-full select-none touch-canvas"
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={handleRightPointerDown}
       onPointerUp={handleRightPointerUp}
     >
       <Canvas
         shadows
-        dpr={[1, 2]}
+        dpr={isCompactMobile ? [1, 1.5] : [1, 2]}
         camera={{
           position: CAMERA_PRESETS.iso_right.pos,
           fov: 35,
@@ -616,6 +761,8 @@ export function TowerScene() {
           far: 480,
         }}
         gl={{
+          // Keep the last frame readable so Social Media PNG snapshots export reliably
+          preserveDrawingBuffer: true,
           antialias: true,
           powerPreference: "high-performance",
           toneMapping: THREE.ACESFilmicToneMapping,
@@ -636,6 +783,7 @@ export function TowerScene() {
         <AgentsRenderer />
         <SceneEffects />
         <SeasonalParticles />
+        <WeatherEffects />
         <FloorplateGridGuides />
         <BuildGhost />
       </Canvas>

@@ -5,19 +5,27 @@ import { ThreeEvent, useFrame } from "@react-three/fiber";
 import { Edges } from "@react-three/drei";
 import * as THREE from "three";
 import {
+  B1_CAR_GATE_ROW,
   FLOOR_HEIGHT,
-  GRID_ROWS,
+  INITIAL_PLOT_BOUNDS,
   ROOM_DEFS,
   TILE_SIZE,
-  TOWER_DEPTH,
-  TOWER_WIDTH,
   colToWorldX,
   floorToWorldY,
   formatFloorLabel,
   rowToWorldZ,
 } from "@/game/constants";
-import type { CardinalDir, LiftShaft, OverlayMode, RentTier, RoomInstance } from "@/game/types";
+import type {
+  CardinalDir,
+  LiftShaft,
+  OverlayMode,
+  PlotBounds,
+  RentTier,
+  RoomInstance,
+  RoomType,
+} from "@/game/types";
 import { getLiftDoorCell, getRoomDoor, getStairUpperLanding } from "@/game/pathfinding";
+import { getMainEntranceLobby } from "@/game/simulation";
 import { useGameStore } from "@/store/useGameStore";
 import {
   CARTOON_PALETTE,
@@ -67,6 +75,12 @@ interface RoomMeshProps {
   overlayColor: string | null;
   /** Evaluation View: stronger, outlined SimTower blue/yellow/red heatmap glow */
   overlayStrong?: boolean;
+  /** Floor-planning attractiveness label (e.g. "+18%") floated above the room in Zones view */
+  overlayLabel?: string | null;
+  /** Radiant gold rim for top-tier attractive rooms in Zones view */
+  overlayRadiant?: boolean;
+  /** car_ramp only: true when the ramp climbs toward local +X/+Z (upper end) */
+  rampFlip?: boolean;
   nightGlow: number;
   doorOffset: number;
   neighborMask: number;
@@ -120,6 +134,832 @@ const VACANT_DIM_MAT = new THREE.MeshBasicMaterial({
   opacity: 0.34,
   depthWrite: false,
 });
+/** Lights-off shadow wash for leased rooms that currently have nobody inside. */
+const UNUSED_DARK_MAT = new THREE.MeshBasicMaterial({
+  color: "#020617",
+  transparent: true,
+  opacity: 0.36,
+  depthWrite: false,
+});
+// Module-level materials are shared by every room: the lights-off pass must never mutate them.
+for (const m of [GOLD_TRIM_MAT, EMERALD_TRIM_MAT, VACANT_DIM_MAT, UNUSED_DARK_MAT]) m.userData.shared = true;
+
+// ---------------------------------------------------------------------------
+// Lights-off (vacant / unused) rooms, shading helpers & shared primitives
+// ---------------------------------------------------------------------------
+
+/** Enclosed tenant / guest rooms whose lamps, screens & signs switch OFF when empty or unleased. */
+const DARKENABLE_TYPES: ReadonlySet<RoomType> = new Set<RoomType>([
+  "commercial",
+  "mall",
+  "foodcourt",
+  "hotel",
+  "hotel_single",
+  "residential",
+  "cinema",
+  "ski",
+  "arcade",
+  "sport_center",
+  "kid_center",
+  "gym",
+  "pool",
+  "conference",
+  "hotel_restaurant",
+  "medical",
+]);
+
+const VACANT_SHADE = 0.42;
+const UNUSED_SHADE = 0.56;
+const shadeCache = new Map<string, string>();
+
+/** Multiplies a `#rrggbb` colour's sRGB brightness by `f` (cached, so toon materials stay shared). */
+function shadeHex(hex: string, f: number): string {
+  if (f >= 0.999 || hex.length !== 7 || hex[0] !== "#") return hex;
+  const key = `${hex}|${f}`;
+  const hit = shadeCache.get(key);
+  if (hit) return hit;
+  const n = parseInt(hex.slice(1), 16);
+  const ch = (v: number) => Math.round(v * f).toString(16).padStart(2, "0");
+  const out = `#${ch((n >> 16) & 255)}${ch((n >> 8) & 255)}${ch(n & 255)}`;
+  shadeCache.set(key, out);
+  return out;
+}
+
+/** Shared, cached glowing material (quantised intensity) for procedural lamps, signs & screens. */
+const glowMatCache = new Map<string, THREE.MeshStandardMaterial>();
+function getGlowMat(color: string, emissive: string, intensity: number): THREE.MeshStandardMaterial {
+  const q = Math.round(intensity * 10) / 10;
+  const key = `${color}|${emissive}|${q}`;
+  let mat = glowMatCache.get(key);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: q, roughness: 0.4 });
+    mat.userData.shared = true;
+    glowMatCache.set(key, mat);
+  }
+  return mat;
+}
+
+/**
+ * Switches every per-room emissive material in `ref` OFF while `off` is true and restores it after.
+ * Re-runs only when the lit state or the interior layout (`layoutKey`) changes, so the per-tick
+ * room updates never trigger a scene traversal.
+ */
+function useLightsOff(ref: React.RefObject<THREE.Object3D | null>, off: boolean, layoutKey: string) {
+  useEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const raw of mats) {
+        const m = raw as THREE.MeshStandardMaterial;
+        if (!m || m.userData.shared || !m.emissive) continue;
+        if (m.emissive.r + m.emissive.g + m.emissive.b === 0) continue;
+        if (off) {
+          if (m.emissiveIntensity !== 0) {
+            m.userData.litEI = m.emissiveIntensity;
+            m.emissiveIntensity = 0;
+          }
+        } else if (m.userData.litEI !== undefined) {
+          if (m.emissiveIntensity === 0) m.emissiveIntensity = m.userData.litEI as number;
+          delete m.userData.litEI;
+        }
+      }
+    });
+  }, [ref, off, layoutKey]);
+}
+
+const UNIT_CYL_GEOM = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
+const UNIT_SPHERE_GEOM = new THREE.SphereGeometry(0.5, 12, 10);
+const UNIT_CONE_GEOM = new THREE.ConeGeometry(0.5, 1, 10);
+const UNIT_TRI_GEOM = new THREE.ConeGeometry(0.5, 1, 3);
+const UNIT_HALF_TORUS_GEOM = new THREE.TorusGeometry(0.5, 0.16, 6, 14, Math.PI);
+const UNIT_DOME_GEOM = new THREE.SphereGeometry(0.5, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+/** Right-angle wedge spanning [-0.5, 0.5]^3, high edge at -X (used for ski slopes & car ramps). */
+const UNIT_WEDGE_GEOM = (() => {
+  const s = new THREE.Shape();
+  s.moveTo(-0.5, -0.5);
+  s.lineTo(0.5, -0.5);
+  s.lineTo(-0.5, 0.5);
+  s.closePath();
+  const g = new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false });
+  g.translate(0, 0, -0.5);
+  return g;
+})();
+
+type V3 = [number, number, number];
+
+/**
+ * Tiny procedural primitive: a unit geometry scaled into place with a cached toon material
+ * (darkened by `sh`), or a cached glow material when `gl` > 0. Zero per-mesh GPU allocations.
+ */
+function P({
+  g = UNIT_BOX_GEOM,
+  p,
+  s,
+  c,
+  r,
+  sh = 1,
+  gl = 0,
+  e,
+  cast = false,
+}: {
+  g?: THREE.BufferGeometry;
+  p: V3;
+  s: V3;
+  c: string;
+  r?: V3;
+  sh?: number;
+  gl?: number;
+  e?: string;
+  cast?: boolean;
+}) {
+  const material =
+    gl > 0.01 ? getGlowMat(c, e ?? c, gl) : getToonMaterial(shadeHex(c, sh));
+  return (
+    <mesh geometry={g} material={material} position={p} scale={s} rotation={r} castShadow={cast} />
+  );
+}
+
+interface InteriorProps {
+  W: number;
+  D: number;
+  H: number;
+  variant: number;
+  /** 0..1 night factor (already 0 when the room's lights are off) */
+  glow: number;
+  lit: boolean;
+  sh: number;
+}
+
+/** Glow helper: returns 0 when lights are off so primitives fall back to dark toon materials. */
+const lamp = (lit: boolean, base: number, glow: number, k: number) => (lit ? base + glow * k : 0);
+
+// ---------------------------------------------------------------------------
+// Food court — 4 unmistakable styles
+// ---------------------------------------------------------------------------
+const FOODCOURT_FLOOR = ["#f8fafc", "#e9d5a1", "#f1f5f4", "#c2410c"];
+
+const FoodcourtInterior = React.memo(function FoodcourtInterior({ W, D, H, variant, glow, lit, sh }: InteriorProps) {
+  const v = ((variant % 4) + 4) % 4;
+  const y0 = 0.12;
+  if (v === 0) {
+    // Classic Burger Diner: checkerboard floor, red booths, chrome grill & neon sign
+    const n = 4;
+    const tw = (W - 0.3) / n;
+    const td = (D - 0.3) / n;
+    return (
+      <group>
+        {Array.from({ length: n * n }, (_, i) => {
+          const cx = i % n;
+          const cz = Math.floor(i / n);
+          return (cx + cz) % 2 === 0 ? (
+            <P key={i} p={[-W / 2 + 0.15 + tw * (cx + 0.5), y0 + 0.012, -D / 2 + 0.15 + td * (cz + 0.5)]} s={[tw, 0.012, td]} c="#111827" sh={sh} />
+          ) : null;
+        })}
+        <P p={[0, 0.5, -D / 2 + 0.5]} s={[W * 0.7, 0.76, 0.56]} c="#94a3b8" sh={sh} cast />
+        <P p={[0, 0.9, -D / 2 + 0.5]} s={[W * 0.7, 0.05, 0.6]} c="#1f2937" sh={sh} />
+        <P p={[-W * 0.12, 0.95, -D / 2 + 0.5]} s={[W * 0.3, 0.04, 0.4]} c="#f97316" e="#ea580c" gl={lamp(lit, 0.9, glow, 0.6)} sh={sh} />
+        <P p={[0, H * 0.72, -D / 2 + 0.18]} s={[W * 0.42, 0.34, 0.05]} c="#fb7185" e="#f43f5e" gl={lamp(lit, 1.1, glow, 0.8)} sh={sh} />
+        {[-1, 1].map((side) => (
+          <group key={side} position={[side * W * 0.27, y0, D * 0.12]}>
+            <P p={[0, 0.48, 0]} s={[0.9, 0.06, 0.62]} c="#f8fafc" sh={sh} />
+            <P g={UNIT_CYL_GEOM} p={[0, 0.24, 0]} s={[0.08, 0.46, 0.08]} c="#cbd5e1" sh={sh} />
+            {[-1, 1].map((z) => (
+              <group key={z}>
+                <P p={[0, 0.22, z * 0.5]} s={[0.9, 0.22, 0.34]} c="#dc2626" sh={sh} cast />
+                <P p={[0, 0.5, z * 0.66]} s={[0.9, 0.5, 0.12]} c="#b91c1c" sh={sh} />
+              </group>
+            ))}
+          </group>
+        ))}
+        {[-0.6, 0, 0.6].map((x) => (
+          <P key={x} g={UNIT_CYL_GEOM} p={[x, 0.32, -D / 2 + 1.05]} s={[0.26, 0.4, 0.26]} c="#ef4444" sh={sh} />
+        ))}
+      </group>
+    );
+  }
+  if (v === 1) {
+    // Japanese Ramen & Sushi Bar: cypress counter, indigo noren curtains, red paper lanterns
+    return (
+      <group>
+        <P p={[0, y0 + 0.012, 0]} s={[W - 0.3, 0.012, D - 0.3]} c="#e9d5a1" sh={sh} />
+        {[-1, 0, 1].map((i) => (
+          <P key={i} p={[0, y0 + 0.026, i * D * 0.25]} s={[W - 0.3, 0.004, 0.03]} c="#b08d57" sh={sh} />
+        ))}
+        <P p={[0, 0.5, -D * 0.12]} s={[W * 0.78, 0.76, 0.5]} c="#d6b98c" sh={sh} cast />
+        <P p={[0, 0.9, -D * 0.12]} s={[W * 0.82, 0.06, 0.62]} c="#f5deb3" sh={sh} />
+        {[-0.9, -0.3, 0.3, 0.9].map((x, i) => (
+          <group key={x}>
+            <P g={UNIT_CYL_GEOM} p={[x, 0.98, -D * 0.12]} s={[0.26, 0.12, 0.26]} c={i % 2 ? "#1f2937" : "#b91c1c"} sh={sh} />
+            <P g={UNIT_CYL_GEOM} p={[x, 0.34, D * 0.1]} s={[0.3, 0.44, 0.3]} c="#7c2d12" sh={sh} />
+          </group>
+        ))}
+        {[-1, 0, 1].map((i) => (
+          <P key={i} p={[i * W * 0.22, H * 0.72, -D / 2 + 0.2]} s={[W * 0.2, H * 0.36, 0.03]} c="#1e3a8a" sh={sh} />
+        ))}
+        <P p={[0, H * 0.72, -D / 2 + 0.22]} s={[0.24, 0.24, 0.02]} c="#f8fafc" sh={sh} />
+        {[-W * 0.32, W * 0.32].map((x) => (
+          <group key={x} position={[x, H * 0.62, D * 0.18]}>
+            <P g={UNIT_CYL_GEOM} p={[0, 0.4, 0]} s={[0.02, 0.5, 0.02]} c="#1f2937" sh={sh} />
+            <P g={UNIT_SPHERE_GEOM} p={[0, 0, 0]} s={[0.36, 0.46, 0.36]} c="#ef4444" e="#dc2626" gl={lamp(lit, 0.9, glow, 1.0)} sh={sh} />
+          </group>
+        ))}
+      </group>
+    );
+  }
+  if (v === 2) {
+    // Artisan Bakery Café: mint pastry case, marble espresso bar, round café tables
+    return (
+      <group>
+        <P p={[0, y0 + 0.012, 0]} s={[W - 0.3, 0.012, D - 0.3]} c="#f1f5f4" sh={sh} />
+        <P p={[-W * 0.18, 0.46, -D / 2 + 0.55]} s={[W * 0.46, 0.68, 0.6]} c="#5eead4" sh={sh} cast />
+        <P p={[-W * 0.18, 0.92, -D / 2 + 0.55]} s={[W * 0.44, 0.26, 0.54]} c="#ccfbf1" e="#99f6e4" gl={lamp(lit, 0.35, glow, 0.6)} sh={sh} />
+        {[-0.55, -0.2, 0.15].map((x, i) => (
+          <P key={x} g={UNIT_SPHERE_GEOM} p={[-W * 0.18 + x * 1.4, 0.88, -D / 2 + 0.55]} s={[0.2, 0.12, 0.2]} c={["#f59e0b", "#f472b6", "#a16207"][i]} sh={sh} />
+        ))}
+        <P p={[W * 0.26, 0.48, -D / 2 + 0.55]} s={[W * 0.34, 0.72, 0.6]} c="#f8fafc" sh={sh} cast />
+        <P p={[W * 0.26, 0.86, -D / 2 + 0.5]} s={[0.42, 0.3, 0.34]} c="#d4a017" sh={sh} />
+        <P p={[0, H * 0.7, -D / 2 + 0.17]} s={[W * 0.4, 0.5, 0.04]} c="#14532d" sh={sh} />
+        {[-1, 1].map((side) => (
+          <group key={side} position={[side * W * 0.22, y0, D * 0.16]}>
+            <P g={UNIT_CYL_GEOM} p={[0, 0.5, 0]} s={[0.8, 0.05, 0.8]} c="#fef3c7" sh={sh} />
+            <P g={UNIT_CYL_GEOM} p={[0, 0.25, 0]} s={[0.08, 0.5, 0.08]} c="#1f2937" sh={sh} />
+            {[-1, 1].map((sx) => (
+              <P key={sx} p={[sx * 0.58, 0.26, 0]} s={[0.3, 0.06, 0.3]} c="#0d9488" sh={sh} />
+            ))}
+          </group>
+        ))}
+      </group>
+    );
+  }
+  // Fiesta Taco Plaza: terracotta tiles, turquoise taco bar, bunting & high-tops
+  const n = 3;
+  const tw = (W - 0.3) / n;
+  const td = (D - 0.3) / n;
+  const bunting = ["#ef4444", "#facc15", "#22c55e", "#3b82f6", "#ec4899", "#f97316"];
+  return (
+    <group>
+      {Array.from({ length: n * n }, (_, i) => (
+        <P key={i} p={[-W / 2 + 0.15 + tw * ((i % n) + 0.5), y0 + 0.012, -D / 2 + 0.15 + td * (Math.floor(i / n) + 0.5)]} s={[tw - 0.05, 0.012, td - 0.05]} c={i % 2 ? "#ea580c" : "#c2410c"} sh={sh} />
+      ))}
+      <P p={[0, 0.48, -D / 2 + 0.55]} s={[W * 0.74, 0.72, 0.6]} c="#14b8a6" sh={sh} cast />
+      <P p={[0, 0.87, -D / 2 + 0.55]} s={[W * 0.78, 0.06, 0.66]} c="#fde047" sh={sh} />
+      {[-0.7, 0, 0.7].map((x, i) => (
+        <P key={x} g={UNIT_HALF_TORUS_GEOM} p={[x, 0.98, -D / 2 + 0.55]} s={[0.32, 0.32, 0.6]} c={["#f59e0b", "#84cc16", "#ef4444"][i]} sh={sh} />
+      ))}
+      {[-1, 1].map((row) =>
+        bunting.map((col, i) => (
+          <P
+            key={`${row}-${i}`}
+            g={UNIT_TRI_GEOM}
+            p={[-W * 0.4 + (i * W * 0.8) / (bunting.length - 1), H * 0.85, row * D * 0.15]}
+            s={[0.22, 0.26, 0.04]}
+            r={[Math.PI, 0, 0]}
+            c={col}
+            sh={sh}
+          />
+        )),
+      )}
+      {[-1, 1].map((side) => (
+        <group key={side} position={[side * W * 0.24, y0, D * 0.2]}>
+          <P g={UNIT_CYL_GEOM} p={[0, 0.82, 0]} s={[0.6, 0.05, 0.6]} c="#fef08a" sh={sh} />
+          <P g={UNIT_CYL_GEOM} p={[0, 0.41, 0]} s={[0.07, 0.82, 0.07]} c="#334155" sh={sh} />
+          <P g={UNIT_CYL_GEOM} p={[0.45, 0.5, 0]} s={[0.24, 0.06, 0.24]} c={side > 0 ? "#ec4899" : "#3b82f6"} sh={sh} />
+        </group>
+      ))}
+      <P g={UNIT_CYL_GEOM} p={[W / 2 - 0.4, 0.5, D / 2 - 0.5]} s={[0.18, 0.7, 0.18]} c="#16a34a" sh={sh} />
+    </group>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Hotel restaurant — 4 unmistakable styles
+// ---------------------------------------------------------------------------
+const RESTAURANT_FLOOR = ["#7f1d1d", "#334155", "#e7d8c3", "#1f2937"];
+
+const RestaurantInterior = React.memo(function RestaurantInterior({ W, D, H, variant, glow, lit, sh }: InteriorProps) {
+  const v = ((variant % 4) + 4) % 4;
+  const y0 = 0.12;
+  const floor = (
+    <P p={[0, y0 + 0.012, 0]} s={[W - 0.3, 0.012, D - 0.3]} c={RESTAURANT_FLOOR[v]} sh={sh} />
+  );
+  if (v === 0) {
+    // French Candlelight Bistro: white-cloth tables, candles, chandelier & wine wall
+    return (
+      <group>
+        {floor}
+        <P p={[0, H * 0.5, -D / 2 + 0.22]} s={[W * 0.6, H * 0.6, 0.18]} c="#78350f" sh={sh} />
+        {Array.from({ length: 10 }, (_, i) => (
+          <P key={i} g={UNIT_CYL_GEOM} p={[-W * 0.27 + (i % 5) * W * 0.135, H * (0.38 + Math.floor(i / 5) * 0.22), -D / 2 + 0.33]} s={[0.12, 0.12, 0.12]} r={[Math.PI / 2, 0, 0]} c={i % 3 ? "#7f1d1d" : "#14532d"} sh={sh} />
+        ))}
+        {[
+          [-W * 0.28, -D * 0.02],
+          [0, -D * 0.02],
+          [W * 0.28, -D * 0.02],
+          [-W * 0.14, D * 0.24],
+          [W * 0.16, D * 0.24],
+        ].map(([x, z], i) => (
+          <group key={i} position={[x, y0, z]}>
+            <P g={UNIT_CYL_GEOM} p={[0, 0.56, 0]} s={[0.9, 0.12, 0.9]} c="#fffbeb" sh={sh} cast />
+            <P g={UNIT_CYL_GEOM} p={[0, 0.25, 0]} s={[0.16, 0.5, 0.16]} c="#78350f" sh={sh} />
+            <P g={UNIT_CYL_GEOM} p={[0, 0.7, 0]} s={[0.1, 0.16, 0.1]} c="#fef08a" e="#f59e0b" gl={lamp(lit, 0.7, glow, 1.2)} sh={sh} />
+          </group>
+        ))}
+        <P g={UNIT_SPHERE_GEOM} p={[0, H * 0.86, 0]} s={[0.7, 0.36, 0.7]} c="#fde68a" e="#fbbf24" gl={lamp(lit, 0.6, glow, 1.1)} sh={sh} />
+      </group>
+    );
+  }
+  if (v === 1) {
+    // Teppanyaki & Sushi Lounge: slate + bamboo floor, central sizzling grill, bonsai
+    return (
+      <group>
+        {floor}
+        {[-2, -1, 0, 1, 2].map((i) => (
+          <P key={i} p={[i * W * 0.18, y0 + 0.026, 0]} s={[0.12, 0.006, D - 0.4]} c="#a3e635" sh={sh} />
+        ))}
+        <P p={[0, 0.48, 0]} s={[W * 0.42, 0.72, D * 0.34]} c="#64748b" sh={sh} cast />
+        <P p={[0, 0.86, 0]} s={[W * 0.44, 0.05, D * 0.36]} c="#111827" sh={sh} />
+        <P p={[0, 0.9, 0]} s={[W * 0.3, 0.03, D * 0.2]} c="#fb923c" e="#f97316" gl={lamp(lit, 1.0, glow, 0.6)} sh={sh} />
+        {[-0.5, 0, 0.5].map((x) => (
+          <P key={x} g={UNIT_SPHERE_GEOM} p={[x, 0.98, 0]} s={[0.16, 0.08, 0.16]} c="#fde68a" sh={sh} />
+        ))}
+        {[-1, 1].map((z) =>
+          [-0.9, 0, 0.9].map((x) => (
+            <P key={`${z}${x}`} g={UNIT_CYL_GEOM} p={[x, 0.34, z * D * 0.3]} s={[0.32, 0.44, 0.32]} c="#1f2937" sh={sh} />
+          )),
+        )}
+        <P p={[0, 0.48, -D / 2 + 0.4]} s={[W * 0.7, 0.7, 0.4]} c="#d6b98c" sh={sh} />
+        <group position={[W / 2 - 0.55, y0, -D / 2 + 0.55]}>
+          <P g={UNIT_CYL_GEOM} p={[0, 0.16, 0]} s={[0.5, 0.3, 0.5]} c="#57534e" sh={sh} />
+          <P g={UNIT_CYL_GEOM} p={[0.05, 0.5, 0]} s={[0.08, 0.5, 0.08]} c="#78350f" sh={sh} r={[0, 0, 0.3]} />
+          <P g={UNIT_SPHERE_GEOM} p={[-0.1, 0.8, 0]} s={[0.55, 0.3, 0.45]} c="#15803d" sh={sh} />
+          <P g={UNIT_SPHERE_GEOM} p={[0.22, 0.66, 0.05]} s={[0.36, 0.22, 0.32]} c="#16a34a" sh={sh} />
+        </group>
+        <P p={[-W * 0.3, H * 0.66, -D / 2 + 0.18]} s={[0.9, 0.6, 0.04]} c="#fef2f2" e="#fecaca" gl={lamp(lit, 0.3, glow, 0.6)} sh={sh} />
+      </group>
+    );
+  }
+  if (v === 2) {
+    // Italian Brick-Oven Trattoria: travertine floor, domed brick oven with embers, wine-red tables
+    return (
+      <group>
+        {floor}
+        <group position={[-W * 0.28, y0, -D / 2 + 0.85]}>
+          <P p={[0, 0.3, 0]} s={[1.5, 0.6, 1.3]} c="#9a3412" sh={sh} cast />
+          <P g={UNIT_DOME_GEOM} p={[0, 0.6, 0]} s={[1.4, 1.2, 1.2]} c="#b45309" sh={sh} cast />
+          <P p={[0, 0.82, 0.56]} s={[0.56, 0.42, 0.1]} c="#111827" sh={sh} />
+          <P p={[0, 0.7, 0.5]} s={[0.44, 0.1, 0.1]} c="#f97316" e="#ea580c" gl={lamp(lit, 1.3, glow, 0.6)} sh={sh} />
+          <P g={UNIT_CYL_GEOM} p={[0.3, 1.5, -0.2]} s={[0.22, 0.6, 0.22]} c="#7c2d12" sh={sh} />
+        </group>
+        <P p={[W * 0.22, 0.48, -D / 2 + 0.45]} s={[W * 0.36, 0.7, 0.5]} c="#78350f" sh={sh} />
+        {[
+          [-W * 0.18, D * 0.18],
+          [W * 0.08, D * 0.05],
+          [W * 0.32, D * 0.24],
+        ].map(([x, z], i) => (
+          <group key={i} position={[x, y0, z]}>
+            <P p={[0, 0.52, 0]} s={[0.86, 0.06, 0.86]} c="#9f1239" sh={sh} cast />
+            <P p={[0.18, 0.555, 0.18]} s={[0.3, 0.01, 0.3]} c="#f8fafc" sh={sh} />
+            <P g={UNIT_CYL_GEOM} p={[0, 0.25, 0]} s={[0.1, 0.5, 0.1]} c="#44403c" sh={sh} />
+            {[-1, 1].map((s) => (
+              <P key={s} p={[s * 0.6, 0.3, 0]} s={[0.32, 0.06, 0.32]} c="#a16207" sh={sh} />
+            ))}
+            <P g={UNIT_CYL_GEOM} p={[0, 0.66, 0]} s={[0.08, 0.2, 0.08]} c="#14532d" sh={sh} />
+          </group>
+        ))}
+        <P g={UNIT_SPHERE_GEOM} p={[W * 0.1, H * 0.84, 0]} s={[0.36, 0.3, 0.36]} c="#fef3c7" e="#fbbf24" gl={lamp(lit, 0.5, glow, 1.0)} sh={sh} />
+      </group>
+    );
+  }
+  // Modern Sky Steakhouse: charcoal floor, curved leather booths, illuminated cocktail bar
+  return (
+    <group>
+      {floor}
+      <P p={[0, 0.5, -D / 2 + 0.5]} s={[W * 0.7, 0.76, 0.5]} c="#111827" sh={sh} cast />
+      <P p={[0, 0.3, -D / 2 + 0.76]} s={[W * 0.68, 0.06, 0.02]} c="#fbbf24" e="#f59e0b" gl={lamp(lit, 1.1, glow, 0.6)} sh={sh} />
+      <P p={[0, 0.9, -D / 2 + 0.5]} s={[W * 0.74, 0.05, 0.56]} c="#78350f" sh={sh} />
+      <P p={[0, H * 0.62, -D / 2 + 0.2]} s={[W * 0.66, H * 0.42, 0.06]} c="#1e3a8a" e="#3b82f6" gl={lamp(lit, 0.55, glow, 0.8)} sh={sh} />
+      {Array.from({ length: 8 }, (_, i) => (
+        <P key={i} g={UNIT_CYL_GEOM} p={[-W * 0.28 + i * W * 0.08, H * 0.55, -D / 2 + 0.28]} s={[0.1, 0.3, 0.1]} c={i % 2 ? "#f59e0b" : "#e2e8f0"} sh={sh} />
+      ))}
+      {[-1, 1].map((side) => (
+        <group key={side} position={[side * W * 0.24, y0, D * 0.12]}>
+          <P g={UNIT_HALF_TORUS_GEOM} p={[0, 0.3, 0]} s={[1.5, 1.5, 2.2]} r={[-Math.PI / 2, 0, Math.PI]} c="#7c2d12" sh={sh} cast />
+          <P g={UNIT_CYL_GEOM} p={[0, 0.5, 0.1]} s={[0.76, 0.06, 0.76]} c="#e5e7eb" sh={sh} />
+          <P g={UNIT_CYL_GEOM} p={[0, 0.25, 0.1]} s={[0.1, 0.5, 0.1]} c="#1f2937" sh={sh} />
+        </group>
+      ))}
+    </group>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Residential condo — 4 unmistakable styles
+// ---------------------------------------------------------------------------
+const RESIDENTIAL_FLOOR = ["#f5e6c8", "#7c4a2d", "#d9c88a", "#f5f0e6"];
+
+const ResidentialInterior = React.memo(function ResidentialInterior({ W, D, H, variant, glow, lit, sh }: InteriorProps) {
+  const v = ((variant % 4) + 4) % 4;
+  const y0 = 0.12;
+  if (v === 0) {
+    // Scandinavian Minimalist Loft: birch floor, cream L-sofa, sage rug, oak bed
+    return (
+      <group>
+        <P p={[0, y0 + 0.012, 0]} s={[W - 0.3, 0.012, D - 0.3]} c="#f5e6c8" sh={sh} />
+        <P p={[-W * 0.12, y0 + 0.03, D * 0.06]} s={[1.9, 0.02, 1.4]} c="#a3b18a" sh={sh} />
+        <group position={[-W * 0.22, y0, -D * 0.12]}>
+          <P p={[0, 0.2, 0]} s={[1.7, 0.3, 0.7]} c="#f5f0e1" sh={sh} cast />
+          <P p={[0, 0.45, -0.28]} s={[1.7, 0.4, 0.16]} c="#ebe3cf" sh={sh} />
+          <P p={[0.62, 0.2, 0.6]} s={[0.5, 0.3, 0.9]} c="#f5f0e1" sh={sh} />
+        </group>
+        <P p={[-W * 0.12, 0.32, D * 0.12]} s={[0.7, 0.05, 0.5]} c="#c8a165" sh={sh} />
+        <group position={[W * 0.26, y0, -D * 0.1]}>
+          <P p={[0, 0.18, 0]} s={[1.5, 0.26, 1.9]} c="#c8a165" sh={sh} cast />
+          <P p={[0, 0.36, 0.1]} s={[1.4, 0.12, 1.6]} c="#ffffff" sh={sh} />
+          <P p={[0, 0.5, -0.88]} s={[1.5, 0.56, 0.12]} c="#a47148" sh={sh} />
+        </group>
+        <P g={UNIT_CONE_GEOM} p={[-W * 0.12, H * 0.84, D * 0.06]} s={[0.4, 0.3, 0.4]} c="#fef3c7" e="#fbbf24" gl={lamp(lit, 0.45, glow, 1.1)} sh={sh} />
+        <P g={UNIT_CYL_GEOM} p={[W / 2 - 0.45, 0.3, D / 2 - 0.5]} s={[0.3, 0.36, 0.3]} c="#e7e5e4" sh={sh} />
+        <P g={UNIT_SPHERE_GEOM} p={[W / 2 - 0.45, 0.68, D / 2 - 0.5]} s={[0.46, 0.5, 0.46]} c="#4d7c0f" sh={sh} />
+      </group>
+    );
+  }
+  if (v === 1) {
+    // Mid-Century Walnut Modern Flat: walnut floor, burnt-orange sofa, teal rug, brass floor lamp
+    return (
+      <group>
+        <P p={[0, y0 + 0.012, 0]} s={[W - 0.3, 0.012, D - 0.3]} c="#7c4a2d" sh={sh} />
+        <P g={UNIT_CYL_GEOM} p={[-W * 0.14, y0 + 0.03, D * 0.06]} s={[2.0, 0.02, 1.5]} c="#0f766e" sh={sh} />
+        <group position={[-W * 0.18, y0, -D * 0.16]}>
+          <P p={[0, 0.3, 0]} s={[1.8, 0.24, 0.66]} c="#c2410c" sh={sh} cast />
+          <P p={[0, 0.56, -0.26]} s={[1.8, 0.34, 0.14]} c="#c2410c" sh={sh} />
+          {[-0.8, 0.8].map((x) => (
+            <P key={x} g={UNIT_CYL_GEOM} p={[x, 0.09, 0]} s={[0.05, 0.18, 0.05]} c="#3f2a1d" sh={sh} />
+          ))}
+        </group>
+        <P g={UNIT_CYL_GEOM} p={[-W * 0.14, 0.3, D * 0.1]} s={[0.7, 0.05, 0.7]} c="#a16207" sh={sh} />
+        <group position={[-W * 0.42, y0, -D * 0.22]}>
+          <P g={UNIT_CYL_GEOM} p={[0, 0.7, 0]} s={[0.04, 1.4, 0.04]} c="#d4a017" sh={sh} />
+          <P g={UNIT_CONE_GEOM} p={[0.15, 1.36, 0.1]} s={[0.36, 0.3, 0.36]} c="#fde68a" e="#fbbf24" gl={lamp(lit, 0.5, glow, 1.2)} sh={sh} />
+        </group>
+        <P p={[W * 0.06, 0.4, -D / 2 + 0.35]} s={[1.3, 0.5, 0.4]} c="#5b3a26" sh={sh} />
+        <group position={[W * 0.3, y0, -D * 0.08]}>
+          <P p={[0, 0.2, 0]} s={[1.5, 0.28, 1.9]} c="#5b3a26" sh={sh} cast />
+          <P p={[0, 0.38, 0.1]} s={[1.4, 0.1, 1.6]} c="#f5f5f4" sh={sh} />
+          <P p={[0, 0.44, 0.45]} s={[1.42, 0.06, 0.7]} c="#ca8a04" sh={sh} />
+        </group>
+      </group>
+    );
+  }
+  if (v === 2) {
+    // Japanese Tatami & Shoji Suite: tatami grid, chabudai & zabuton, shoji, futon & bonsai
+    const cols = 4;
+    const rows = 2;
+    const mw = (W - 0.4) / cols;
+    const md = (D - 0.4) / rows;
+    return (
+      <group>
+        <P p={[0, y0 + 0.008, 0]} s={[W - 0.3, 0.008, D - 0.3]} c="#3f6212" sh={sh} />
+        {Array.from({ length: cols * rows }, (_, i) => (
+          <P key={i} p={[-W / 2 + 0.2 + mw * ((i % cols) + 0.5), y0 + 0.024, -D / 2 + 0.2 + md * (Math.floor(i / cols) + 0.5)]} s={[mw - 0.06, 0.02, md - 0.06]} c={i % 2 ? "#d9c88a" : "#cdbb7a"} sh={sh} />
+        ))}
+        <P p={[-W * 0.12, 0.26, D * 0.04]} s={[1.0, 0.07, 0.7]} c="#78350f" sh={sh} cast />
+        <P p={[-W * 0.12, 0.14, D * 0.04]} s={[0.8, 0.16, 0.5]} c="#57301b" sh={sh} />
+        {[
+          [-0.75, 0],
+          [0.75, 0],
+          [0, 0.6],
+        ].map(([x, z]) => (
+          <P key={`${x}${z}`} p={[-W * 0.12 + x, y0 + 0.07, D * 0.04 + z]} s={[0.46, 0.08, 0.46]} c="#3730a3" sh={sh} />
+        ))}
+        <group position={[0, H * 0.48 + 0.1, -D / 2 + 0.2]}>
+          <P p={[0, 0, 0]} s={[W * 0.6, H * 0.8, 0.04]} c="#fafaf9" e="#fef3c7" gl={lamp(lit, 0.25, glow, 0.7)} sh={sh} />
+          {[-2, -1, 0, 1, 2].map((i) => (
+            <P key={`v${i}`} p={[i * W * 0.12, 0, 0.03]} s={[0.04, H * 0.8, 0.02]} c="#78350f" sh={sh} />
+          ))}
+          {[-1, 0, 1].map((i) => (
+            <P key={`h${i}`} p={[0, i * H * 0.22, 0.03]} s={[W * 0.6, 0.04, 0.02]} c="#78350f" sh={sh} />
+          ))}
+        </group>
+        <group position={[W * 0.28, y0, -D * 0.04]}>
+          <P p={[0, 0.06, 0]} s={[1.2, 0.1, 1.8]} c="#f8fafc" sh={sh} />
+          <P p={[0, 0.13, 0.25]} s={[1.18, 0.06, 1.1]} c="#1d4ed8" sh={sh} />
+          <P p={[0, 0.14, -0.68]} s={[0.6, 0.1, 0.3]} c="#e2e8f0" sh={sh} />
+        </group>
+        <group position={[-W / 2 + 0.5, y0, -D / 2 + 0.55]}>
+          <P g={UNIT_CYL_GEOM} p={[0, 0.1, 0]} s={[0.36, 0.18, 0.36]} c="#57534e" sh={sh} />
+          <P g={UNIT_SPHERE_GEOM} p={[0.05, 0.4, 0]} s={[0.46, 0.24, 0.36]} c="#15803d" sh={sh} />
+        </group>
+        <P p={[W / 2 - 0.45, 0.42, D / 2 - 0.5]} s={[0.32, 0.6, 0.32]} c="#fef9c3" e="#fde047" gl={lamp(lit, 0.5, glow, 1.1)} sh={sh} />
+      </group>
+    );
+  }
+  // Penthouse Marble Luxury Suite: cream marble, navy sectional, gold table, canopy bed, fireplace/TV wall
+  return (
+    <group>
+      <P p={[0, y0 + 0.012, 0]} s={[W - 0.3, 0.012, D - 0.3]} c="#f5f0e6" sh={sh} />
+      <P p={[0, y0 + 0.026, 0]} s={[W - 0.5, 0.004, 0.05]} c="#d4a017" sh={sh} />
+      <P p={[-W * 0.2, y0 + 0.026, 0]} s={[0.05, 0.004, D - 0.5]} c="#d4a017" sh={sh} />
+      <group position={[-W * 0.2, y0, D * 0.02]}>
+        <P p={[0, 0.2, 0.3]} s={[1.9, 0.3, 0.7]} c="#1e3a8a" sh={sh} cast />
+        <P p={[0, 0.45, 0.58]} s={[1.9, 0.4, 0.16]} c="#1e3a8a" sh={sh} />
+        <P p={[-0.8, 0.2, -0.3]} s={[0.6, 0.3, 0.9]} c="#1e40af" sh={sh} />
+        <P g={UNIT_CYL_GEOM} p={[0.2, 0.3, -0.45]} s={[0.7, 0.06, 0.7]} c="#d4a017" sh={sh} />
+      </group>
+      <group position={[-W * 0.2, 0, -D / 2 + 0.2]}>
+        <P p={[0, H * 0.45, 0]} s={[2.0, H * 0.8, 0.14]} c="#1f2937" sh={sh} />
+        <P p={[0, 0.45, 0.08]} s={[1.2, 0.3, 0.04]} c="#fb923c" e="#f97316" gl={lamp(lit, 1.0, glow, 0.6)} sh={sh} />
+        <P p={[0, H * 0.6, 0.08]} s={[1.4, 0.7, 0.03]} c="#0f172a" e="#38bdf8" gl={lamp(lit, 0.35, glow, 0.5)} sh={sh} />
+      </group>
+      <group position={[W * 0.28, y0, -D * 0.08]}>
+        <P p={[0, 0.22, 0]} s={[1.5, 0.3, 1.9]} c="#e7e5e4" sh={sh} cast />
+        <P p={[0, 0.42, 0.1]} s={[1.42, 0.12, 1.6]} c="#ffffff" sh={sh} />
+        <P p={[0, 0.48, 0.5]} s={[1.44, 0.06, 0.6]} c="#1e3a8a" sh={sh} />
+        {[
+          [-0.7, -0.9],
+          [0.7, -0.9],
+          [-0.7, 0.9],
+          [0.7, 0.9],
+        ].map(([x, z]) => (
+          <P key={`${x}${z}`} g={UNIT_CYL_GEOM} p={[x, H * 0.4, z]} s={[0.06, H * 0.8, 0.06]} c="#d4a017" sh={sh} />
+        ))}
+        <P p={[0, H * 0.8, 0]} s={[1.5, 0.06, 1.9]} c="#fef3c7" sh={sh} />
+      </group>
+      <P g={UNIT_SPHERE_GEOM} p={[-W * 0.2, H * 0.86, D * 0.05]} s={[0.5, 0.26, 0.5]} c="#fef9c3" e="#facc15" gl={lamp(lit, 0.6, glow, 1.0)} sh={sh} />
+    </group>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Indoor Ski Slope (3×2×2 double-height Snow Dome)
+// ---------------------------------------------------------------------------
+const SkiInterior = React.memo(function SkiInterior({ W, D, H, glow, lit, sh }: Omit<InteriorProps, "variant">) {
+  const y0 = 0.12;
+  const run = W * 0.72;
+  const rise = Math.max(1.2, H * 0.72);
+  const slopeD = D * 0.62;
+  const slopeZ = -D / 2 + 0.15 + slopeD / 2;
+  const x0 = -W / 2 + 0.15;
+  const surfaceY = (x: number) => y0 + rise * (1 - (x - x0) / run);
+  const gates = [0.22, 0.42, 0.62, 0.82];
+  return (
+    <group>
+      <P p={[0, y0 + 0.02, 0]} s={[W - 0.3, 0.03, D - 0.3]} c="#f8fafc" sh={sh} />
+      {/* Sloped snow mountain run descending from the upper floor */}
+      <P g={UNIT_WEDGE_GEOM} p={[x0 + run / 2, y0 + rise / 2, slopeZ]} s={[run, rise, slopeD]} c="#e0f2fe" sh={sh} cast />
+      <P g={UNIT_WEDGE_GEOM} p={[x0 + run / 2, y0 + rise / 2 + 0.03, slopeZ]} s={[run, rise, slopeD * 0.6]} c="#ffffff" sh={sh} />
+      {/* Start hut deck on the upper level */}
+      <P p={[x0 + 0.4, y0 + rise + 0.04, slopeZ]} s={[0.8, 0.08, slopeD]} c="#94a3b8" sh={sh} />
+      {/* Red / blue slalom gates */}
+      {gates.map((f, i) => {
+        const x = x0 + run * f;
+        const z = slopeZ + (i % 2 ? 0.45 : -0.45);
+        const col = i % 2 ? "#2563eb" : "#dc2626";
+        return (
+          <group key={i} position={[x, surfaceY(x), z]}>
+            <P g={UNIT_CYL_GEOM} p={[0, 0.3, 0]} s={[0.05, 0.6, 0.05]} c={col} sh={sh} />
+            <P p={[0.12, 0.48, 0]} s={[0.24, 0.18, 0.02]} c={col} sh={sh} />
+          </group>
+        );
+      })}
+      {/* Pine trees */}
+      {[
+        [x0 + run * 0.12, slopeZ - slopeD * 0.38],
+        [x0 + run * 0.5, slopeZ - slopeD * 0.4],
+        [W / 2 - 0.5, -D / 2 + 0.5],
+        [x0 + 0.4, D / 2 - 0.6],
+      ].map(([x, z], i) => {
+        const base = i < 2 ? surfaceY(x) : y0;
+        return (
+          <group key={i} position={[x, base, z]}>
+            <P g={UNIT_CYL_GEOM} p={[0, 0.12, 0]} s={[0.1, 0.24, 0.1]} c="#78350f" sh={sh} />
+            <P g={UNIT_CONE_GEOM} p={[0, 0.48, 0]} s={[0.52, 0.56, 0.52]} c="#166534" sh={sh} />
+            <P g={UNIT_CONE_GEOM} p={[0, 0.8, 0]} s={[0.36, 0.42, 0.36]} c="#15803d" sh={sh} />
+            <P g={UNIT_CONE_GEOM} p={[0, 0.98, 0]} s={[0.18, 0.16, 0.18]} c="#f8fafc" sh={sh} />
+          </group>
+        );
+      })}
+      {/* Cozy wooden alpine chalet at the base */}
+      <group position={[W / 2 - 1.0, y0, D / 2 - 0.95]}>
+        <P p={[0, 0.42, 0]} s={[1.3, 0.84, 0.95]} c="#92400e" sh={sh} cast />
+        <P p={[-0.34, 1.02, 0]} s={[0.86, 0.1, 1.1]} r={[0, 0, 0.62]} c="#f1f5f9" sh={sh} />
+        <P p={[0.34, 1.02, 0]} s={[0.86, 0.1, 1.1]} r={[0, 0, -0.62]} c="#f1f5f9" sh={sh} />
+        <P p={[0.22, 0.32, 0.48]} s={[0.3, 0.52, 0.04]} c="#451a03" sh={sh} />
+        <P p={[-0.3, 0.52, 0.48]} s={[0.34, 0.26, 0.03]} c="#fde68a" e="#f59e0b" gl={lamp(lit, 0.7, glow, 1.0)} sh={sh} />
+        <P p={[0.4, 1.25, -0.2]} s={[0.16, 0.36, 0.16]} c="#57534e" sh={sh} />
+      </group>
+      {/* Cool snow-dome uplights along the ceiling */}
+      {[-1, 0, 1].map((i) => (
+        <P key={i} p={[i * W * 0.3, H - 0.18, 0]} s={[0.9, 0.06, 0.24]} c="#e0f2fe" e="#7dd3fc" gl={lamp(lit, 0.6, glow, 0.8)} sh={sh} />
+      ))}
+    </group>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Open-air 1×1 tiles: Sky Garden, Car Road, Car Ramp & Car Park bay
+// ---------------------------------------------------------------------------
+const GardenTile = React.memo(function GardenTile({ w, d, variant, glow }: { w: number; d: number; variant: number; glow: number }) {
+  const m = variant % 2 ? -1 : 1;
+  const flower = ["#f472b6", "#facc15", "#f87171", "#c084fc"][variant % 4];
+  return (
+    <group>
+      <P p={[0, 0.135, 0]} s={[w - 0.12, 0.03, d - 0.12]} c="#4ade80" />
+      {[-0.55, 0, 0.55].map((t, i) => (
+        <P key={i} g={UNIT_CYL_GEOM} p={[t * m, 0.16, t * 0.9]} s={[0.36, 0.03, 0.3]} c="#d6d3d1" />
+      ))}
+      <group position={[-0.5 * m, 0.15, -0.5]}>
+        <P g={UNIT_CYL_GEOM} p={[0, 0.3, 0]} s={[0.12, 0.6, 0.12]} c="#78350f" cast />
+        <P g={UNIT_SPHERE_GEOM} p={[0, 0.78, 0]} s={[0.7, 0.6, 0.7]} c="#16a34a" cast />
+        <P g={UNIT_SPHERE_GEOM} p={[0.12 * m, 0.98, 0.1]} s={[0.4, 0.36, 0.4]} c="#22c55e" />
+        <P g={UNIT_SPHERE_GEOM} p={[0.25 * m, 0.72, 0.22]} s={[0.12, 0.12, 0.12]} c={flower} />
+      </group>
+      <P g={UNIT_SPHERE_GEOM} p={[0.6 * m, 0.24, -0.55]} s={[0.38, 0.26, 0.34]} c="#15803d" />
+      <P g={UNIT_SPHERE_GEOM} p={[0.62 * m, 0.35, -0.5]} s={[0.12, 0.12, 0.12]} c={flower} />
+      <group position={[0.45 * m, 0.15, 0.55]} rotation={[0, m > 0 ? -Math.PI / 2 : Math.PI / 2, 0]}>
+        <P p={[0, 0.26, 0]} s={[0.72, 0.06, 0.26]} c="#b45309" />
+        <P p={[0, 0.44, -0.12]} s={[0.72, 0.2, 0.05]} c="#92400e" />
+        {[-0.3, 0.3].map((x) => (
+          <P key={x} p={[x, 0.12, 0]} s={[0.06, 0.24, 0.22]} c="#334155" />
+        ))}
+      </group>
+      <group position={[-0.72 * m, 0.15, 0.72]}>
+        <P g={UNIT_CYL_GEOM} p={[0, 0.25, 0]} s={[0.08, 0.5, 0.08]} c="#1f2937" />
+        <P p={[0, 0.56, 0]} s={[0.16, 0.16, 0.16]} c="#fef3c7" e="#fbbf24" gl={0.35 + glow * 1.4} />
+      </group>
+    </group>
+  );
+});
+
+const RoadTile = React.memo(function RoadTile({ w, d, mask }: { w: number; d: number; mask: number }) {
+  const dirs: Array<{ bit: number; dx: number; dz: number }> = [
+    { bit: MASK_N, dx: 0, dz: -1 },
+    { bit: MASK_E, dx: 1, dz: 0 },
+    { bit: MASK_S, dx: 0, dz: 1 },
+    { bit: MASK_W, dx: -1, dz: 0 },
+  ];
+  const linked = dirs.filter((x) => (mask & x.bit) !== 0);
+  const arms = linked.length ? linked : [dirs[1], dirs[3]];
+  return (
+    <group>
+      {arms.map(({ bit, dx, dz }) => (
+        <P key={bit} p={[dx * w * 0.3, 0.128, dz * d * 0.3]} s={[dx ? w * 0.22 : 0.09, 0.01, dz ? d * 0.22 : 0.09]} c="#facc15" />
+      ))}
+      <P p={[0, 0.128, 0]} s={[0.09, 0.01, 0.09]} c="#facc15" />
+      {dirs
+        .filter((x) => (mask & x.bit) === 0)
+        .map(({ bit, dx, dz }) => (
+          <group key={`edge-${bit}`}>
+            <P p={[dx * (w / 2 - 0.14), 0.15, dz * (d / 2 - 0.14)]} s={[dx ? 0.22 : w - 0.02, 0.06, dz ? 0.22 : d - 0.02]} c="#cbd5e1" />
+            <P p={[dx * (w / 2 - 0.27), 0.128, dz * (d / 2 - 0.27)]} s={[dx ? 0.05 : w - 0.3, 0.01, dz ? 0.05 : d - 0.3]} c="#f8fafc" />
+          </group>
+        ))}
+    </group>
+  );
+});
+
+const CarRampTile = React.memo(function CarRampTile({ w, d, flip }: { w: number; d: number; flip: boolean }) {
+  const alongX = w >= d;
+  const L = alongX ? w : d;
+  const S = alongX ? d : w;
+  const rise = FLOOR_HEIGHT;
+  // Wedge is high at local -X; flip=true means the ramp climbs toward the max col/row end.
+  const rotY = (alongX ? 0 : -Math.PI / 2) + (flip ? Math.PI : 0);
+  const angle = Math.atan2(rise, L);
+  const slopeLen = Math.hypot(L, rise);
+  const stripes = 8;
+  return (
+    <group rotation={[0, rotY, 0]}>
+      {/* Concrete wedge rising toward local -X (the upper floor end) */}
+      <P g={UNIT_WEDGE_GEOM} p={[0, 0.12 + rise / 2, 0]} s={[L - 0.04, rise, S - 0.3]} c="#64748b" cast />
+      <group position={[0, 0.12 + rise / 2, 0]} rotation={[0, 0, -angle]}>
+        <P p={[0, 0.02, 0]} s={[slopeLen - 0.3, 0.02, 0.1]} c="#facc15" />
+        {[-0.3, 0.1].map((t, i) => (
+          <P key={i} g={UNIT_TRI_GEOM} p={[t * slopeLen, 0.04, 0]} s={[0.04, 0.5, 0.45]} r={[0, 0, Math.PI / 2]} c="#f8fafc" />
+        ))}
+        {[-1, 1].map((side) =>
+          Array.from({ length: stripes }, (_, i) => (
+            <P
+              key={`${side}-${i}`}
+              p={[-slopeLen / 2 + (slopeLen / stripes) * (i + 0.5), 0.1, side * (S / 2 - 0.12)]}
+              s={[slopeLen / stripes, 0.22, 0.18]}
+              c={i % 2 ? "#111827" : "#facc15"}
+            />
+          )),
+        )}
+      </group>
+    </group>
+  );
+});
+
+let parkingMarkMat: THREE.MeshBasicMaterial | null = null;
+function getParkingMarkMat(): THREE.MeshBasicMaterial | null {
+  if (parkingMarkMat) return parkingMarkMat;
+  const tex = getBadgeTexture("P", "#1d4ed8", "#ffffff", "#bfdbfe");
+  if (!tex) return null;
+  parkingMarkMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+  parkingMarkMat.userData.shared = true;
+  return parkingMarkMat;
+}
+
+const CarparkTile = React.memo(function CarparkTile({ w, d }: { w: number; d: number }) {
+  const mark = getParkingMarkMat();
+  return (
+    <group>
+      {[-1, 1].map((s) => (
+        <P key={s} p={[s * (w / 2 - 0.12), 0.128, -0.05]} s={[0.08, 0.01, d - 0.3]} c="#f8fafc" />
+      ))}
+      <P p={[0, 0.128, -d / 2 + 0.12]} s={[w - 0.16, 0.01, 0.08]} c="#f8fafc" />
+      <P p={[0, 0.17, -d / 2 + 0.42]} s={[w * 0.5, 0.09, 0.14]} c="#facc15" />
+      {mark && (
+        <mesh geometry={UNIT_PLANE_GEOM} material={mark} position={[0, 0.132, d * 0.22]} rotation={[-Math.PI / 2, 0, 0]} scale={[0.8, 0.36, 1]} />
+      )}
+    </group>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Floor-Planning Attractiveness Heatmap (overlayMode === "zones")
+// ---------------------------------------------------------------------------
+const ATTRACT_TENANTS: ReadonlySet<RoomType> = new Set<RoomType>([
+  "commercial",
+  "residential",
+  "hotel",
+  "hotel_single",
+  "mall",
+  "foodcourt",
+  "cinema",
+  "ski",
+  "arcade",
+  "sport_center",
+  "kid_center",
+  "gym",
+  "pool",
+  "conference",
+  "hotel_restaurant",
+]);
+const ATTRACT_INFRA: ReadonlySet<RoomType> = new Set<RoomType>([
+  "corridor",
+  "lobby",
+  "stairs",
+  "road",
+  "car_ramp",
+  "carpark",
+]);
+const ATTRACT_STOPS: ReadonlyArray<[number, THREE.Color]> = [
+  [-20, new THREE.Color("#b91c1c")],
+  [-8, new THREE.Color("#f97316")],
+  [0, new THREE.Color("#f59e0b")],
+  [10, new THREE.Color("#10b981")],
+  [24, new THREE.Color("#facc15")],
+];
+const attractColorCache = new Map<number, string>();
+const _attract = new THREE.Color();
+
+function attractivenessColor(score: number): string {
+  const s = Math.max(-20, Math.min(24, Math.round(score)));
+  const hit = attractColorCache.get(s);
+  if (hit) return hit;
+  let out = ATTRACT_STOPS[ATTRACT_STOPS.length - 1][1];
+  for (let i = 0; i < ATTRACT_STOPS.length - 1; i++) {
+    const [a, ca] = ATTRACT_STOPS[i];
+    const [b, cb] = ATTRACT_STOPS[i + 1];
+    if (s <= b) {
+      out = _attract.copy(ca).lerp(cb, (s - a) / (b - a));
+      break;
+    }
+  }
+  const hex = `#${out.getHexString()}`;
+  attractColorCache.set(s, hex);
+  return hex;
+}
+
+/**
+ * Floor-planning attractiveness: radiant emerald-gold for rooms lifted by gardens, windows &
+ * amenities vs warning orange-crimson for noise-penalised / unreachable rooms. Gardens glow as
+ * zen sources, plant rooms as noise sources and service rooms as gold amenity sources.
+ */
+function getAttractiveness(room: RoomInstance): { color: string; label: string | null; radiant: boolean } | null {
+  if (ATTRACT_INFRA.has(room.type)) return null;
+  if (room.type === "garden") return { color: "#34d399", label: null, radiant: true };
+  if (room.type === "utility") return { color: "#dc2626", label: "NOISE", radiant: false };
+  if (!ATTRACT_TENANTS.has(room.type)) return { color: "#fbbf24", label: null, radiant: false };
+  const tags = room.synergyTags ?? [];
+  const score =
+    room.synergyBonus ??
+    tags.reduce(
+      (acc, t) => acc + (t === "noise_penalty" || t === "no_corridor" || t === "no_hotel_counter" ? -12 : 8),
+      0,
+    );
+  const s = Math.round(score);
+  return {
+    color: attractivenessColor(s),
+    label: `${s > 0 ? "+" : ""}${s}%`,
+    radiant: s >= 15,
+  };
+}
 
 const leaseTextureCache = new Map<string, THREE.CanvasTexture>();
 
@@ -348,7 +1188,10 @@ const RoomMesh = React.memo(function RoomMesh({
   cutawayEnabled,
   overlayColor,
   overlayStrong = false,
-  nightGlow,
+  overlayLabel = null,
+  overlayRadiant = false,
+  rampFlip = false,
+  nightGlow: nightGlowIn,
   doorOffset,
   neighborMask,
   wallMask,
@@ -386,7 +1229,12 @@ const RoomMesh = React.memo(function RoomMesh({
         : null,
     [room.type],
   );
+  const overlayLabelTex = useMemo(
+    () => (overlayLabel && overlayColor ? getBadgeTexture(overlayLabel, overlayColor, "#ffffff", "#0f172a") : null),
+    [overlayLabel, overlayColor],
+  );
   const downPosRef = useRef<{ x: number; y: number } | null>(null);
+  const interiorRef = useRef<THREE.Group | null>(null);
   const selectMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const warnRef = useRef<THREE.Sprite | null>(null);
 
@@ -415,18 +1263,38 @@ const RoomMesh = React.memo(function RoomMesh({
   const centerZ = rowToWorldZ(room.row + (room.depth - 1) / 2);
   const baseY = floorToWorldY(room.floor);
 
-  const isFlat = room.type === "corridor" || room.type === "lobby";
+  const isOpenTile =
+    room.type === "garden" || room.type === "road" || room.type === "car_ramp" || room.type === "carpark";
+  const isFlat = room.type === "corridor" || room.type === "lobby" || isOpenTile;
   const isHelipad = room.type === "helipad";
+  const isDouble = (room.heightFloors ?? 1) >= 2;
 
-  // Low diorama cutaway walls when viewing active slice so bird's-eye interior is unobstructed
+  // Lights OFF for unleased (vacant) or currently empty tenant rooms: dark floors/walls, no glow.
+  const lightsOff = DARKENABLE_TYPES.has(room.type) && (Boolean(room.vacant) || room.occupants === 0);
+  const shade = !lightsOff ? 1 : room.vacant ? VACANT_SHADE : UNUSED_SHADE;
+  const nightGlow = lightsOff ? 0 : nightGlowIn;
+  useLightsOff(
+    interiorRef,
+    lightsOff,
+    `${room.type}|${room.variant}|${room.facing}|${isActiveSlice}|${cutawayEnabled}|${nightGlowIn}|${room.cleanliness}`,
+  );
+
+  // Low diorama cutaway walls when viewing active slice so bird's-eye interior is unobstructed;
+  // 3×2×2 double-height halls rise a full 2 floors in tower & cutaway views.
   const wallH = isHelipad
     ? 0.45
-    : isActiveSlice
-      ? FLOOR_HEIGHT * 0.56
-      : cutawayEnabled
-        ? FLOOR_HEIGHT * 0.88
-        : FLOOR_HEIGHT * 0.78;
-  const backWallH = isActiveSlice ? FLOOR_HEIGHT * 0.72 : wallH;
+    : isDouble
+      ? isActiveSlice
+        ? FLOOR_HEIGHT * 1.1
+        : FLOOR_HEIGHT * 2 - 0.16
+      : isActiveSlice
+        ? FLOOR_HEIGHT * 0.56
+        : cutawayEnabled
+          ? FLOOR_HEIGHT * 0.88
+          : FLOOR_HEIGHT * 0.78;
+  const backWallH = isActiveSlice ? (isDouble ? FLOOR_HEIGHT * 1.45 : FLOOR_HEIGHT * 0.72) : wallH;
+  // Front (doorway) partitions stay one storey tall so double-height interiors remain visible
+  const frontWallH = (isDouble ? Math.min(wallH, FLOOR_HEIGHT * 0.9) : wallH) * 0.84;
 
   useFrame(({ clock }, delta) => {
     const t = clock.getElapsedTime();
@@ -444,7 +1312,9 @@ const RoomMesh = React.memo(function RoomMesh({
     if (room.type === "security" && securityBeaconRef.current) {
       securityBeaconRef.current.rotation.y += dt * 5.2;
     }
-    if (room.type === "medical" && ecgMatRef.current) {
+    if (room.type === "medical" && ecgMatRef.current && lightsOff) {
+      ecgMatRef.current.emissiveIntensity = 0;
+    } else if (room.type === "medical" && ecgMatRef.current) {
       // Rhythmic ECG heart-rate monitor pulse
       const beat = Math.pow(Math.max(0, Math.sin(t * 4.6)), 6);
       ecgMatRef.current.emissiveIntensity = 0.65 + nightGlow * 0.45 + beat * 0.9;
@@ -469,7 +1339,10 @@ const RoomMesh = React.memo(function RoomMesh({
       // Gentle ceremonial swing of the golden sanctuary bell
       cathedralBellRef.current.rotation.z = Math.sin(t * 2.4) * (room.occupants > 0 ? 0.26 : 0.08);
     }
-    if (room.type === "cinema" && cinemaScreenMatRef.current) {
+    if (room.type === "cinema" && cinemaScreenMatRef.current && lightsOff) {
+      cinemaScreenMatRef.current.emissiveIntensity = 0;
+      cinemaScreenMatRef.current.color.set("#1e293b");
+    } else if (room.type === "cinema" && cinemaScreenMatRef.current) {
       // Colorful animated movie-screen projection glow
       const hue = (t * 0.12 + room.variant * 0.25) % 1;
       cinemaScreenMatRef.current.emissive.setHSL(hue, 0.85, 0.58);
@@ -715,6 +1588,32 @@ const RoomMesh = React.memo(function RoomMesh({
                         ? "#fffbeb"
                         : "#fff7ed";
 
+  const styleIdx = ((room.variant % 4) + 4) % 4;
+  const slabColor =
+    room.type === "foodcourt"
+      ? FOODCOURT_FLOOR[styleIdx]
+      : room.type === "hotel_restaurant"
+        ? RESTAURANT_FLOOR[styleIdx]
+        : room.type === "residential"
+          ? RESIDENTIAL_FLOOR[styleIdx]
+          : room.type === "garden"
+            ? "#65a30d"
+            : room.type === "road"
+              ? "#334155"
+              : room.type === "car_ramp"
+                ? "#475569"
+                : room.type === "carpark"
+                  ? "#475569"
+                  : room.type === "ski"
+                    ? "#e0f2fe"
+                    : room.type === "arcade"
+                      ? "#1e1b4b"
+                      : room.type === "sport_center"
+                        ? "#d97706"
+                        : room.type === "kid_center"
+                          ? "#fef08a"
+                          : floorColor;
+
   // 4-bit neighbor flags for seamless corridor/lobby runners
   const hasN = (neighborMask & MASK_N) !== 0;
   const hasE = (neighborMask & MASK_E) !== 0;
@@ -749,7 +1648,7 @@ const RoomMesh = React.memo(function RoomMesh({
         position={[0, 0.06, 0]}
         receiveShadow
         castShadow={!isFlat}
-        material={getToonMaterial(floorColor)}
+        material={getToonMaterial(shadeHex(slabColor, shade))}
       >
         <boxGeometry args={[isFlat ? w - 0.01 : w - 0.04, 0.12, isFlat ? d - 0.01 : d - 0.04]} />
       </mesh>
@@ -906,6 +1805,16 @@ const RoomMesh = React.memo(function RoomMesh({
               </mesh>
             </group>
           )}
+        </group>
+      )}
+
+      {/* Open-air tiles: lush Sky Garden, auto-tiled Car Road, sloped Car Ramp & single Car Park bay */}
+      {room.type === "garden" && <GardenTile w={w} d={d} variant={room.variant} glow={nightGlowIn} />}
+      {room.type === "road" && <RoadTile w={w} d={d} mask={neighborMask} />}
+      {room.type === "car_ramp" && <CarRampTile w={w} d={d} flip={rampFlip} />}
+      {room.type === "carpark" && (
+        <group rotation={[0, doorRotY, 0]}>
+          <CarparkTile w={isEW ? d : w} d={isEW ? w : d} />
         </group>
       )}
 
@@ -1283,13 +2192,13 @@ const RoomMesh = React.memo(function RoomMesh({
 
       {/* Enclosed 2D Room Shell + Procedural Cartoon Furniture (oriented toward room.facing!) */}
       {!isFlat && room.type !== "stairs" && !isHelipad && (
-        <group rotation={[0, doorRotY, 0]}>
+        <group ref={interiorRef} rotation={[0, doorRotY, 0]}>
           {/* Back wall (-Z in local room space) with comic ink outline */}
           <mesh
             position={[0, backWallH / 2 + 0.1, -innerD / 2 + 0.08]}
             castShadow
             receiveShadow
-            material={getToonMaterial(backWallColor)}
+            material={getToonMaterial(shadeHex(room.type === "ski" ? "#7dd3fc" : backWallColor, shade))}
           >
             <boxGeometry args={[innerW - 0.08, backWallH, 0.14]} />
             <Edges color={INK_OUTLINE_COLOR} threshold={15} />
@@ -1302,7 +2211,7 @@ const RoomMesh = React.memo(function RoomMesh({
               position={[sx, wallH / 2 + 0.1, 0]}
               castShadow
               receiveShadow
-              material={getToonMaterial(sideWallColor)}
+              material={getToonMaterial(shadeHex(room.type === "ski" ? "#e0f2fe" : sideWallColor, shade))}
             >
               <boxGeometry args={[0.14, wallH, innerD - 0.08]} />
               <Edges color={INK_OUTLINE_COLOR} threshold={15} />
@@ -1315,75 +2224,34 @@ const RoomMesh = React.memo(function RoomMesh({
               <mesh
                 position={[
                   -innerW / 2 + leftPartitionWidth / 2,
-                  wallH * 0.42 + 0.1,
+                  frontWallH / 2 + 0.1,
                   innerD / 2 - 0.08,
                 ]}
                 castShadow
-                material={getToonMaterial(def.accentColor)}
+                material={getToonMaterial(shadeHex(def.accentColor, shade))}
               >
-                <boxGeometry args={[leftPartitionWidth, wallH * 0.84, 0.12]} />
+                <boxGeometry args={[leftPartitionWidth, frontWallH, 0.12]} />
                 <Edges color={INK_OUTLINE_COLOR} threshold={15} />
               </mesh>
               <mesh
                 position={[
                   innerW / 2 - rightPartitionWidth / 2,
-                  wallH * 0.42 + 0.1,
+                  frontWallH / 2 + 0.1,
                   innerD / 2 - 0.08,
                 ]}
                 castShadow
-                material={getToonMaterial(def.accentColor)}
+                material={getToonMaterial(shadeHex(def.accentColor, shade))}
               >
-                <boxGeometry args={[rightPartitionWidth, wallH * 0.84, 0.12]} />
+                <boxGeometry args={[rightPartitionWidth, frontWallH, 0.12]} />
                 <Edges color={INK_OUTLINE_COLOR} threshold={15} />
               </mesh>
               <mesh
                 position={[doorOffset, 0.14, innerD / 2 - 0.08]}
-                material={getToonMaterial(def.accentColor)}
+                material={getToonMaterial(shadeHex(def.accentColor, shade))}
               >
                 <boxGeometry args={[doorwayWidth, 0.04, 0.28]} />
               </mesh>
             </>
-          )}
-
-          {/* CAR PARK (2x2) interior: 4 bay stripes, wheel stops, safety pillars */}
-          {room.type === "carpark" && (
-            <group>
-              <mesh position={[0, 0.13, 0]}>
-                <boxGeometry args={[0.08, 0.015, innerD - 0.5]} />
-                <meshBasicMaterial color="#facc15" />
-              </mesh>
-              <mesh position={[0, 0.13, 0]}>
-                <boxGeometry args={[innerW - 0.5, 0.015, 0.08]} />
-                <meshBasicMaterial color="#f8fafc" />
-              </mesh>
-              {[-innerW * 0.25, innerW * 0.25].map((wx, i) => (
-                <mesh
-                  key={i}
-                  position={[wx, 0.18, -innerD * 0.36]}
-                  material={getToonMaterial("#facc15")}
-                >
-                  <boxGeometry args={[0.9, 0.12, 0.14]} />
-                </mesh>
-              ))}
-              {[-innerW / 2 + 0.26, innerW / 2 - 0.26].map((px, i) => (
-                <mesh
-                  key={i}
-                  position={[px, 0.55, innerD / 2 - 0.22]}
-                  castShadow
-                  material={getToonMaterial("#facc15")}
-                >
-                  <cylinderGeometry args={[0.12, 0.12, 0.9, 8]} />
-                </mesh>
-              ))}
-              <mesh position={[0, backWallH - 0.12, -innerD / 2 + 0.24]}>
-                <boxGeometry args={[innerW * 0.55, 0.09, 0.14]} />
-                <meshStandardMaterial
-                  color="#e0f2fe"
-                  emissive="#38bdf8"
-                  emissiveIntensity={0.75}
-                />
-              </mesh>
-            </group>
           )}
 
           {/* MALL BOUTIQUE (2x2) interior: striped awning, display racks, counter */}
@@ -1434,47 +2302,8 @@ const RoomMesh = React.memo(function RoomMesh({
             </group>
           )}
 
-          {/* FOOD COURT / CAFE (2x2) interior: counter, round tables, colorful stools */}
-          {room.type === "foodcourt" && (
-            <group>
-              <mesh
-                position={[0, 0.48, -innerD * 0.3]}
-                castShadow
-                material={getToonMaterial("#f97316")}
-              >
-                <boxGeometry args={[innerW * 0.72, 0.72, 0.55]} />
-                <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-              </mesh>
-              <mesh position={[0, backWallH * 0.68, -innerD / 2 + 0.19]}>
-                <boxGeometry args={[innerW * 0.52, 0.42, 0.06]} />
-                <meshStandardMaterial
-                  color="#1e293b"
-                  emissive="#fb923c"
-                  emissiveIntensity={0.25 + nightGlow * 0.45}
-                />
-              </mesh>
-              {[-innerW * 0.22, innerW * 0.22].map((tx, i) => (
-                <group key={i} position={[tx, 0.12, innerD * 0.12]}>
-                  <mesh position={[0, 0.38, 0]} castShadow material={getToonMaterial("#fff7ed")}>
-                    <cylinderGeometry args={[0.42, 0.42, 0.08, 12]} />
-                  </mesh>
-                  <mesh position={[0, 0.19, 0]} material={getToonMaterial("#475569")}>
-                    <cylinderGeometry args={[0.07, 0.12, 0.38, 8]} />
-                  </mesh>
-                  {[-0.48, 0.48].map((sx, j) => (
-                    <mesh
-                      key={j}
-                      position={[sx, 0.2, 0]}
-                      castShadow
-                      material={getToonMaterial((i + j) % 2 === 0 ? "#fb7185" : "#38bdf8")}
-                    >
-                      <cylinderGeometry args={[0.14, 0.14, 0.36, 8]} />
-                    </mesh>
-                  ))}
-                </group>
-              ))}
-            </group>
-          )}
+          {/* FOOD COURT (2x2): Burger Diner / Ramen Bar / Bakery Café / Taco Plaza by variant */}
+          {room.type === "foodcourt" && <FoodcourtInterior W={innerW} D={innerD} H={backWallH} variant={room.variant} glow={nightGlow} lit={!lightsOff} sh={shade} />}
 
           {/* COMMERCIAL OFFICE (3x2) interior: 6 desk workstations with glowing monitors & swivel chairs for seated workers */}
           {room.type === "commercial" && (
@@ -1544,55 +2373,8 @@ const RoomMesh = React.memo(function RoomMesh({
             </group>
           )}
 
-          {/* RESIDENTIAL CONDO (3x2) interior: bedroom, sofa, rug, glowing warm floor lamp */}
-          {room.type === "residential" && (
-            <group>
-              <mesh position={[innerW * 0.18, 0.13, 0.06]} material={getToonMaterial(resTheme.rug)}>
-                <boxGeometry args={[1.65, 0.02, 1.25]} />
-              </mesh>
-              <group position={[-innerW * 0.26, 0.12, -innerD * 0.16]}>
-                <mesh
-                  position={[0, 0.22, 0]}
-                  castShadow
-                  material={getToonMaterial(resTheme.fabric)}
-                >
-                  <boxGeometry args={[1.35, 0.36, 1.55]} />
-                </mesh>
-                <mesh position={[0, 0.44, -0.52]} material={getToonMaterial("#ffffff")}>
-                  <boxGeometry args={[1.1, 0.16, 0.36]} />
-                </mesh>
-              </group>
-              <group position={[innerW * 0.2, 0.12, -innerD * 0.24]}>
-                <mesh
-                  position={[0, 0.24, 0]}
-                  castShadow
-                  material={getToonMaterial(resTheme.accent)}
-                >
-                  <boxGeometry args={[1.45, 0.38, 0.62]} />
-                </mesh>
-                <mesh
-                  position={[0, 0.46, -0.22]}
-                  castShadow
-                  material={getToonMaterial(resTheme.accent)}
-                >
-                  <boxGeometry args={[1.45, 0.32, 0.18]} />
-                </mesh>
-              </group>
-              <group position={[innerW * 0.39, 0.12, -innerD * 0.28]}>
-                <mesh position={[0, 0.45, 0]} material={getToonMaterial("#78350f")}>
-                  <cylinderGeometry args={[0.04, 0.06, 0.88, 6]} />
-                </mesh>
-                <mesh position={[0, 0.92, 0]}>
-                  <coneGeometry args={[0.24, 0.28, 10]} />
-                  <meshStandardMaterial
-                    color="#fef08a"
-                    emissive="#fbbf24"
-                    emissiveIntensity={0.35 + nightGlow * 1.15}
-                  />
-                </mesh>
-              </group>
-            </group>
-          )}
+          {/* RESIDENTIAL CONDO (3x2): Scandi Loft / Mid-Century Flat / Tatami Suite / Marble Penthouse by variant */}
+          {room.type === "residential" && <ResidentialInterior W={innerW} D={innerD} H={backWallH} variant={room.variant} glow={nightGlow} lit={!lightsOff} sh={shade} />}
 
           {/* TOILET / RESTROOM (2x1) interior: tiled floor, 2 porcelain toilet stalls, vanity sinks, mirror & WC signage */}
           {room.type === "toilet" && (
@@ -2221,49 +3003,12 @@ const RoomMesh = React.memo(function RoomMesh({
             </group>
           )}
 
-          {/* HOTEL RESTAURANT (3x2): white-linen round dining tables, warm candle centerpieces, chef bar & golden chandelier */}
-          {room.type === "hotel_restaurant" && (
-            <group>
-              {/* Rich warm terracotta carpet */}
-              <mesh position={[0, 0.13, 0]} material={getToonMaterial("#9a3412")}>
-                <boxGeometry args={[innerW * 0.86, 0.02, innerD * 0.78]} />
-              </mesh>
-              {/* Chef service bar along back wall */}
-              <mesh position={[0, 0.54, -innerD * 0.34]} castShadow material={getToonMaterial("#78350f")}>
-                <boxGeometry args={[innerW * 0.74, 0.82, 0.46]} />
-                <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-              </mesh>
-              <mesh position={[0, 0.97, -innerD * 0.34]} material={getToonMaterial("#fef3c7")}>
-                <boxGeometry args={[innerW * 0.78, 0.06, 0.52]} />
-              </mesh>
-              {/* 4 white-cloth round dining tables with glowing candles */}
-              {[
-                [-innerW * 0.28, -innerD * 0.02],
-                [0, -innerD * 0.02],
-                [innerW * 0.28, -innerD * 0.02],
-                [-innerW * 0.14, innerD * 0.24],
-                [innerW * 0.16, innerD * 0.24],
-              ].map(([tx, tz], idx) => (
-                <group key={`rtbl-${idx}`} position={[tx, 0.14, tz]}>
-                  <mesh position={[0, 0.3, 0]} material={getToonMaterial("#78350f")}>
-                    <cylinderGeometry args={[0.08, 0.16, 0.52, 8]} />
-                  </mesh>
-                  <mesh position={[0, 0.58, 0]} castShadow material={getToonMaterial("#fffbeb")}>
-                    <cylinderGeometry args={[0.48, 0.44, 0.14, 12]} />
-                    <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-                  </mesh>
-                  {/* Warm glowing table candle */}
-                  <mesh position={[0, 0.72, 0]}>
-                    <cylinderGeometry args={[0.06, 0.06, 0.16, 8]} />
-                    <meshStandardMaterial
-                      color="#fef08a"
-                      emissive="#f59e0b"
-                      emissiveIntensity={0.6 + nightGlow * 1.2}
-                    />
-                  </mesh>
-                </group>
-              ))}
-            </group>
+          {/* HOTEL RESTAURANT (3x2): French Bistro / Teppanyaki Lounge / Brick-Oven Trattoria / Sky Steakhouse by variant */}
+          {room.type === "hotel_restaurant" && <RestaurantInterior W={innerW} D={innerD} H={backWallH} variant={room.variant} glow={nightGlow} lit={!lightsOff} sh={shade} />}
+
+          {/* INDOOR SKI SLOPE (3x2x2): snow run from the upper floor, slalom gates, pines & alpine chalet */}
+          {room.type === "ski" && (
+            <SkiInterior W={innerW} D={innerD} H={backWallH} glow={nightGlow} lit={!lightsOff} sh={shade} />
           )}
 
           {/* SKY CINEMA (3x2): stepped red velvet seating rows, animated glowing widescreen, red carpet aisle & popcorn stand! */}
@@ -2377,6 +3122,170 @@ const RoomMesh = React.memo(function RoomMesh({
                   />
                 </mesh>
               </group>
+            </group>
+          )}
+
+          {/* ARCADE SHOP (2x2): neon retro cabinets, glowing claw machine, prize booth & star carpet */}
+          {room.type === "arcade" && (
+            <group>
+              <mesh position={[0, 0.132, 0]} material={getToonMaterial("#312e81")}>
+                <boxGeometry args={[innerW * 0.86, 0.02, innerD * 0.78]} />
+              </mesh>
+              {/* Row of 3 glowing retro arcade cabinets along back wall */}
+              {[-innerW * 0.28, 0, innerW * 0.28].map((ax, idx) => (
+                <group key={`arc-${idx}`} position={[ax, 0.12, -innerD * 0.28]}>
+                  <mesh position={[0, 0.62, 0]} castShadow material={getToonMaterial(["#ec4899", "#06b6d4", "#a855f7"][idx])}>
+                    <boxGeometry args={[0.62, 1.24, 0.54]} />
+                    <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                  </mesh>
+                  <mesh position={[0, 0.84, 0.28]}>
+                    <boxGeometry args={[0.48, 0.38, 0.04]} />
+                    <meshStandardMaterial
+                      color={["#38bdf8", "#f472b6", "#facc15"][idx]}
+                      emissive={["#0ea5e9", "#ec4899", "#f59e0b"][idx]}
+                      emissiveIntensity={0.65 + nightGlow * 0.9}
+                    />
+                  </mesh>
+                  <mesh position={[0, 0.5, 0.34]} material={getToonMaterial("#1e293b")}>
+                    <boxGeometry args={[0.52, 0.1, 0.18]} />
+                  </mesh>
+                </group>
+              ))}
+              {/* Glowing Pink Claw Machine on right */}
+              <group position={[innerW * 0.28, 0.12, innerD * 0.2]}>
+                <mesh position={[0, 0.34, 0]} castShadow material={getToonMaterial("#db2777")}>
+                  <boxGeometry args={[0.64, 0.64, 0.64]} />
+                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                </mesh>
+                <mesh position={[0, 0.88, 0]}>
+                  <boxGeometry args={[0.58, 0.46, 0.58]} />
+                  <meshStandardMaterial color="#f5d0fe" transparent opacity={0.45} />
+                </mesh>
+                <mesh position={[0, 1.16, 0]}>
+                  <boxGeometry args={[0.66, 0.12, 0.66]} />
+                  <meshStandardMaterial color="#f472b6" emissive="#ec4899" emissiveIntensity={0.55 + nightGlow * 0.8} />
+                </mesh>
+              </group>
+              {/* Prize counter on left */}
+              <mesh position={[-innerW * 0.26, 0.44, innerD * 0.22]} castShadow material={getToonMaterial("#06b6d4")}>
+                <boxGeometry args={[0.92, 0.64, 0.46]} />
+                <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+              </mesh>
+            </group>
+          )}
+
+          {/* INDOOR SPORT CENTER (3x2x2 double-height): maple basketball court, twin hoops, scoreboard & bleachers */}
+          {room.type === "sport_center" && (
+            <group>
+              {/* Polished maple court & white court lines */}
+              <mesh position={[0, 0.132, 0]} material={getToonMaterial("#f59e0b")}>
+                <boxGeometry args={[innerW * 0.88, 0.02, innerD * 0.78]} />
+              </mesh>
+              <mesh position={[0, 0.145, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[0.52, 0.62, 20]} />
+                <meshBasicMaterial color="#ffffff" />
+              </mesh>
+              <mesh position={[0, 0.146, 0]} material={getToonMaterial("#ffffff")}>
+                <boxGeometry args={[0.08, 0.01, innerD * 0.74]} />
+              </mesh>
+              {/* Twin tall Basketball Hoops on Left & Right ends */}
+              {[-innerW * 0.4, innerW * 0.4].map((hx, idx) => {
+                const dir = idx === 0 ? 1 : -1;
+                return (
+                  <group key={`hoop-${idx}`} position={[hx, 0.12, 0]}>
+                    <mesh position={[0, 1.3, 0]} castShadow material={getToonMaterial("#334155")}>
+                      <boxGeometry args={[0.14, 2.55, 0.14]} />
+                    </mesh>
+                    <mesh position={[dir * 0.18, 2.38, 0]} castShadow material={getToonMaterial("#f8fafc")}>
+                      <boxGeometry args={[0.08, 0.78, 1.1]} />
+                      <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                    </mesh>
+                    <mesh position={[dir * 0.42, 2.18, 0]} rotation={[Math.PI / 2, 0, 0]} material={getToonMaterial("#ea580c")}>
+                      <torusGeometry args={[0.2, 0.035, 8, 14]} />
+                    </mesh>
+                  </group>
+                );
+              })}
+              {/* Elevated Glowing Digital Scoreboard on tall back wall */}
+              <mesh position={[0, Math.min(backWallH * 0.76, 3.2), -innerD / 2 + 0.2]}>
+                <boxGeometry args={[1.9, 0.68, 0.12]} />
+                <meshStandardMaterial
+                  color="#0f172a"
+                  emissive="#ef4444"
+                  emissiveIntensity={0.45 + nightGlow * 0.85}
+                />
+              </mesh>
+              {/* Tiered Spectator Bleachers along back wall */}
+              {[0, 1].map((rowIdx) => (
+                <mesh
+                  key={`bleach-${rowIdx}`}
+                  position={[0, 0.32 + rowIdx * 0.28, -innerD * 0.34 - rowIdx * 0.24]}
+                  castShadow
+                  material={getToonMaterial(rowIdx === 0 ? "#2563eb" : "#1d4ed8")}
+                >
+                  <boxGeometry args={[innerW * 0.64, 0.22, 0.28]} />
+                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                </mesh>
+              ))}
+            </group>
+          )}
+
+          {/* KID CENTER (2x2): pastel foam mats, rainbow ball pit, yellow slide, play blocks & parent bench */}
+          {room.type === "kid_center" && (
+            <group>
+              {/* Colorful interlocking play mats */}
+              <mesh position={[-innerW * 0.2, 0.132, -innerD * 0.12]} material={getToonMaterial("#93c5fd")}>
+                <boxGeometry args={[innerW * 0.42, 0.02, innerD * 0.44]} />
+              </mesh>
+              <mesh position={[innerW * 0.2, 0.132, -innerD * 0.12]} material={getToonMaterial("#fda4af")}>
+                <boxGeometry args={[innerW * 0.42, 0.02, innerD * 0.44]} />
+              </mesh>
+              <mesh position={[0, 0.132, innerD * 0.2]} material={getToonMaterial("#86efac")}>
+                <boxGeometry args={[innerW * 0.82, 0.02, innerD * 0.32]} />
+              </mesh>
+              {/* Rainbow Ball Pit (back-left) */}
+              <group position={[-innerW * 0.2, 0.12, -innerD * 0.14]}>
+                <mesh position={[0, 0.24, 0]} castShadow material={getToonMaterial("#fb7185")}>
+                  <boxGeometry args={[1.38, 0.44, 1.24]} />
+                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                </mesh>
+                {[
+                  [-0.36, 0.46, -0.22, "#ef4444"],
+                  [0, 0.48, -0.18, "#38bdf8"],
+                  [0.34, 0.46, -0.2, "#facc15"],
+                  [-0.26, 0.48, 0.22, "#4ade80"],
+                  [0.14, 0.47, 0.24, "#c084fc"],
+                  [0.38, 0.46, 0.12, "#fb923c"],
+                ].map(([bx, by, bz, col], idx) => (
+                  <mesh key={`ball-${idx}`} position={[bx as number, by as number, bz as number]} material={getToonMaterial(col as string)}>
+                    <sphereGeometry args={[0.16, 8, 8]} />
+                  </mesh>
+                ))}
+              </group>
+              {/* Cute Yellow Playground Slide (back-right) */}
+              <group position={[innerW * 0.24, 0.12, -innerD * 0.12]}>
+                <mesh position={[0, 0.46, -0.28]} castShadow material={getToonMaterial("#38bdf8")}>
+                  <boxGeometry args={[0.58, 0.88, 0.46]} />
+                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                </mesh>
+                <mesh position={[0, 0.42, 0.26]} rotation={[0.68, 0, 0]} castShadow material={getToonMaterial("#facc15")}>
+                  <boxGeometry args={[0.48, 0.1, 1.05]} />
+                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                </mesh>
+              </group>
+              {/* Giant Cartoon Alphabet Play Blocks & Parent Bench */}
+              <mesh position={[-innerW * 0.26, 0.28, innerD * 0.26]} castShadow material={getToonMaterial("#f43f5e")}>
+                <boxGeometry args={[0.32, 0.32, 0.32]} />
+                <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+              </mesh>
+              <mesh position={[-innerW * 0.12, 0.28, innerD * 0.29]} castShadow material={getToonMaterial("#38bdf8")}>
+                <boxGeometry args={[0.32, 0.32, 0.32]} />
+                <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+              </mesh>
+              <mesh position={[innerW * 0.2, 0.28, innerD * 0.26]} castShadow material={getToonMaterial("#d97706")}>
+                <boxGeometry args={[0.96, 0.26, 0.36]} />
+                <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+              </mesh>
             </group>
           )}
 
@@ -3081,7 +3990,7 @@ const RoomMesh = React.memo(function RoomMesh({
       )}
 
       {/* Automatic Nighttime Interior Lighting — warm indoor lights switch ON at dusk/night! */}
-      {nightGlow > 0.12 && room.connected && !isHelipad && !room.vacant && (
+      {nightGlow > 0.12 && room.connected && !isHelipad && !room.vacant && !lightsOff && (
         <group>
           {/* Soft warm indoor floor glow wash so interiors look bright & cozy at night */}
           <mesh position={[0, 0.145, 0]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -3111,6 +4020,18 @@ const RoomMesh = React.memo(function RoomMesh({
         </group>
       )}
 
+      {/* Lights-off interior shadow: empty rooms read unmistakably DARK beside lively, occupied ones */}
+      {lightsOff && !isFlat && (
+        <mesh
+          geometry={UNIT_PLANE_GEOM}
+          material={room.vacant ? VACANT_DIM_MAT : UNUSED_DARK_MAT}
+          position={[0, wallH + 0.06, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          scale={[w - 0.12, d - 0.12, 1]}
+          raycast={() => null}
+        />
+      )}
+
       {/* Heatmap / Zone Overlay Wash */}
       {overlayColor && !overlayStrong && (
         <mesh position={[0, isFlat ? 0.16 : wallH * 0.52, 0]}>
@@ -3124,8 +4045,8 @@ const RoomMesh = React.memo(function RoomMesh({
         <group>
           <mesh
             geometry={UNIT_BOX_GEOM}
-            position={[0, (isHelipad ? 0.5 : wallH) * 0.52, 0]}
-            scale={[w - 0.06, (isHelipad ? 0.5 : wallH) * 0.98, d - 0.06]}
+            position={[0, (isHelipad ? 0.5 : isFlat ? 0.32 : wallH) * 0.52, 0]}
+            scale={[w - 0.06, (isHelipad ? 0.5 : isFlat ? 0.32 : wallH) * 0.98, d - 0.06]}
           >
             <meshBasicMaterial
               color={overlayColor}
@@ -3143,6 +4064,23 @@ const RoomMesh = React.memo(function RoomMesh({
           >
             <meshBasicMaterial color={overlayColor} transparent opacity={0.6} depthWrite={false} />
           </mesh>
+          {overlayRadiant && (
+            <mesh
+              geometry={UNIT_BOX_GEOM}
+              position={[0, 0.2, 0]}
+              scale={[w + 0.02, 0.06, d + 0.02]}
+              material={getGlowMat("#fde047", "#facc15", 1.4)}
+            />
+          )}
+          {overlayLabelTex && (
+            <sprite
+              position={[0, (isFlat ? 0.6 : isHelipad ? 1.2 : wallH) + 0.55, 0]}
+              scale={[1.3, 0.58, 1]}
+              renderOrder={6}
+            >
+              <spriteMaterial map={overlayLabelTex} transparent depthTest={false} />
+            </sprite>
+          )}
         </group>
       )}
 
@@ -3291,11 +4229,14 @@ function FloorNumberMarkers({
   builtFloors,
   activeFloor,
   cutawayEnabled,
+  plotBounds,
 }: {
   builtFloors: number[];
   activeFloor: number;
   cutawayEnabled: boolean;
+  plotBounds: PlotBounds;
 }) {
+  const frame = getPlotFrame(plotBounds);
   const floors = useMemo(() => {
     const set = new Set<number>(builtFloors);
     set.add(activeFloor);
@@ -3305,7 +4246,7 @@ function FloorNumberMarkers({
   }, [builtFloors, activeFloor, cutawayEnabled]);
 
   return (
-    <group position={[-TOWER_WIDTH / 2 - 1.15, 0, TOWER_DEPTH / 2 - 0.8]}>
+    <group position={[frame.minX - 1.15, 0, frame.maxZ - 0.8]}>
       {floors.map((f) => {
         const isCurrent = f === activeFloor;
         const tex = getBadgeTexture(
@@ -3329,6 +4270,54 @@ function FloorNumberMarkers({
   );
 }
 
+/** World-space rectangle of the current (expandable) building plot. */
+export function getPlotFrame(b: PlotBounds) {
+  const minX = colToWorldX(b.minCol) - TILE_SIZE / 2;
+  const maxX = colToWorldX(b.maxCol) + TILE_SIZE / 2;
+  const minZ = rowToWorldZ(b.minRow) - TILE_SIZE / 2;
+  const maxZ = rowToWorldZ(b.maxRow) + TILE_SIZE / 2;
+  return { minX, maxX, minZ, maxZ, cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2, w: maxX - minX, d: maxZ - minZ };
+}
+
+/**
+ * Real OPEN B1 West garage doorway: two concrete jambs, a yellow/black hazard header beam,
+ * and glowing green IN / red OUT overhead signs (no blocking wall between the jambs!).
+ */
+function B1CarGatePortal({ x, z, width, height }: { x: number; z: number; width: number; height: number }) {
+  const inTex = useMemo(() => getBadgeTexture("IN", "#16a34a", "#ffffff", "#bbf7d0"), []);
+  const outTex = useMemo(() => getBadgeTexture("OUT", "#dc2626", "#ffffff", "#fecaca"), []);
+  const stripes = 6;
+  const headerH = 0.24;
+  return (
+    <group position={[x, 0, z]}>
+      {[-1, 1].map((side) => (
+        <P key={side} p={[0, height / 2, side * (width / 2 + 0.08)]} s={[0.34, height, 0.16]} c="#334155" />
+      ))}
+      {Array.from({ length: stripes }, (_, i) => (
+        <P
+          key={i}
+          p={[0, height - headerH / 2, -width / 2 + (width / stripes) * (i + 0.5)]}
+          s={[0.3, headerH, width / stripes]}
+          c={i % 2 ? "#111827" : "#facc15"}
+        />
+      ))}
+      <P p={[0.02, 0.135, 0]} s={[0.5, 0.02, width - 0.1]} c="#facc15" />
+      {inTex && (
+        <sprite position={[-0.35, height + 0.36, -width * 0.24]} scale={[0.8, 0.36, 1]}>
+          <spriteMaterial map={inTex} transparent depthTest={false} />
+        </sprite>
+      )}
+      {outTex && (
+        <sprite position={[-0.35, height + 0.36, width * 0.24]} scale={[0.9, 0.36, 1]}>
+          <spriteMaterial map={outTex} transparent depthTest={false} />
+        </sprite>
+      )}
+      <P p={[-0.2, height - 0.06, -width * 0.24]} s={[0.06, 0.06, 0.5]} c="#4ade80" e="#22c55e" gl={1.4} />
+      <P p={[-0.2, height - 0.06, width * 0.24]} s={[0.06, 0.06, 0.5]} c="#f87171" e="#ef4444" gl={1.4} />
+    </group>
+  );
+}
+
 /**
  * Exterior Building Walls, Panoramic Curtain-Wall Windows, Corner Pilasters, Spandrel Trims & Rooftop Crown.
  * Renders for BOTH Full Tower mode AND Floor Cutaway mode (showing cutaway exterior walls & glass windows
@@ -3339,11 +4328,15 @@ function TowerStructureSlabs({
   activeFloor,
   cutawayEnabled,
   nightGlow,
+  plotBounds,
+  entranceCol,
 }: {
   maxBuiltFloor: number;
   activeFloor: number;
   cutawayEnabled: boolean;
   nightGlow: number;
+  plotBounds: PlotBounds;
+  entranceCol: number;
 }) {
   const beaconMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
 
@@ -3354,10 +4347,16 @@ function TowerStructureSlabs({
     }
   });
 
-  const halfW = TOWER_WIDTH / 2;
-  const halfD = TOWER_DEPTH / 2;
+  // Expandable complex: every facade, slab edge & crown follows the current plotBounds.
+  const frame = getPlotFrame(plotBounds);
+  const TW = frame.w;
+  const TD = frame.d;
+  const halfW = TW / 2;
+  const halfD = TD / 2;
   const glassOffset = 0.14;
-  const mullionOffsets = [-6.6, -2.2, 2.2, 6.6];
+  const mullionX = [-0.3, -0.1, 0.1, 0.3].map((f) => f * TW);
+  const mullionZ = [-0.3, -0.1, 0.1, 0.3].map((f) => f * TD);
+  const entranceX = colToWorldX(entranceCol) - frame.cx;
 
   // Translucent sky-glass panel properties (warm golden sheen at night)
   const glassColor = nightGlow > 0.4 ? "#fde68a" : "#7dd3fc";
@@ -3369,31 +4368,49 @@ function TowerStructureSlabs({
   if (cutawayEnabled && activeFloor < 0) {
     const baseY = floorToWorldY(activeFloor);
     const wallH = FLOOR_HEIGHT * 0.7;
+    // B1 West Car Entrance/Exit portal: split the retaining wall around B1_CAR_GATE_ROW
+    const showGate = activeFloor === -1;
+    const gateZ = rowToWorldZ(B1_CAR_GATE_ROW) - frame.cz;
+    const gateHalf = TILE_SIZE * 0.5;
+    const wallMinZ = -TD / 2 - 0.18;
+    const wallMaxZ = TD / 2 + 0.18;
+    const westSegments = showGate
+      ? [
+          [wallMinZ, gateZ - gateHalf],
+          [gateZ + gateHalf, wallMaxZ],
+        ].filter(([z0, z1]) => z1 - z0 > 0.05)
+      : [[wallMinZ, wallMaxZ]];
     return (
-      <group position={[0, baseY, 0]}>
+      <group position={[frame.cx, baseY, frame.cz]}>
         {/* North, West, East concrete basement retaining walls (South stays open for cutaway view) */}
         <mesh
           position={[0, wallH / 2, -halfD - glassOffset]}
           receiveShadow
           material={getToonMaterial("#475569")}
         >
-          <boxGeometry args={[TOWER_WIDTH + 0.36, wallH, 0.2]} />
+          <boxGeometry args={[TW + 0.36, wallH, 0.2]} />
           <Edges color={INK_OUTLINE_COLOR} threshold={15} />
         </mesh>
-        <mesh
-          position={[-halfW - glassOffset, wallH / 2, 0]}
-          receiveShadow
-          material={getToonMaterial("#475569")}
-        >
-          <boxGeometry args={[0.2, wallH, TOWER_DEPTH + 0.36]} />
-          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-        </mesh>
+        {westSegments.map(([z0, z1]) => (
+          <mesh
+            key={`west-${z0.toFixed(2)}`}
+            position={[-halfW - glassOffset, wallH / 2, (z0 + z1) / 2]}
+            receiveShadow
+            material={getToonMaterial("#475569")}
+          >
+            <boxGeometry args={[0.2, wallH, z1 - z0]} />
+            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+          </mesh>
+        ))}
+        {showGate && (
+          <B1CarGatePortal x={-halfW - glassOffset} z={gateZ} width={gateHalf * 2} height={wallH} />
+        )}
         <mesh
           position={[halfW + glassOffset, wallH / 2, 0]}
           receiveShadow
           material={getToonMaterial("#475569")}
         >
-          <boxGeometry args={[0.2, wallH, TOWER_DEPTH + 0.36]} />
+          <boxGeometry args={[0.2, wallH, TD + 0.36]} />
           <Edges color={INK_OUTLINE_COLOR} threshold={15} />
         </mesh>
       </group>
@@ -3419,7 +4436,7 @@ function TowerStructureSlabs({
   const windowRibbonH = FLOOR_HEIGHT * 0.72 - kneeWallH;
 
   return (
-    <group>
+    <group position={[frame.cx, 0, frame.cz]}>
       {/* 4 Sleek Architectural Corner Pilasters with Comic Ink Outlines */}
       {[
         [-halfW - 0.12, -halfD - 0.12],
@@ -3448,25 +4465,25 @@ function TowerStructureSlabs({
               position={[0, 0, -halfD - glassOffset]}
               material={getToonMaterial(CARTOON_PALETTE.trimCream)}
             >
-              <boxGeometry args={[TOWER_WIDTH + 0.36, 0.22, 0.16]} />
+              <boxGeometry args={[TW + 0.36, 0.22, 0.16]} />
             </mesh>
             <mesh
               position={[0, 0, halfD + glassOffset]}
               material={getToonMaterial(CARTOON_PALETTE.trimCream)}
             >
-              <boxGeometry args={[TOWER_WIDTH + 0.36, 0.22, 0.16]} />
+              <boxGeometry args={[TW + 0.36, 0.22, 0.16]} />
             </mesh>
             <mesh
               position={[-halfW - glassOffset, 0, 0]}
               material={getToonMaterial(CARTOON_PALETTE.trimCream)}
             >
-              <boxGeometry args={[0.16, 0.22, TOWER_DEPTH + 0.36]} />
+              <boxGeometry args={[0.16, 0.22, TD + 0.36]} />
             </mesh>
             <mesh
               position={[halfW + glassOffset, 0, 0]}
               material={getToonMaterial(CARTOON_PALETTE.trimCream)}
             >
-              <boxGeometry args={[0.16, 0.22, TOWER_DEPTH + 0.36]} />
+              <boxGeometry args={[0.16, 0.22, TD + 0.36]} />
             </mesh>
           </group>
         );
@@ -3482,7 +4499,7 @@ function TowerStructureSlabs({
             receiveShadow
             material={getToonMaterial(CARTOON_PALETTE.trimCream)}
           >
-            <boxGeometry args={[TOWER_WIDTH + 0.24, kneeWallH, 0.18]} />
+            <boxGeometry args={[TW + 0.24, kneeWallH, 0.18]} />
             <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
           {/* West exterior knee-wall */}
@@ -3492,7 +4509,7 @@ function TowerStructureSlabs({
             receiveShadow
             material={getToonMaterial(CARTOON_PALETTE.trimCream)}
           >
-            <boxGeometry args={[0.18, kneeWallH, TOWER_DEPTH + 0.24]} />
+            <boxGeometry args={[0.18, kneeWallH, TD + 0.24]} />
             <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
           {/* East exterior knee-wall */}
@@ -3502,7 +4519,7 @@ function TowerStructureSlabs({
             receiveShadow
             material={getToonMaterial(CARTOON_PALETTE.trimCream)}
           >
-            <boxGeometry args={[0.18, kneeWallH, TOWER_DEPTH + 0.24]} />
+            <boxGeometry args={[0.18, kneeWallH, TD + 0.24]} />
             <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
           {/* South exterior knee-wall (leaves Ground entrance open at center cols 4..5!) */}
@@ -3513,7 +4530,7 @@ function TowerStructureSlabs({
               receiveShadow
               material={getToonMaterial(CARTOON_PALETTE.trimCream)}
             >
-              <boxGeometry args={[TOWER_WIDTH + 0.24, kneeWallH * 0.78, 0.16]} />
+              <boxGeometry args={[TW + 0.24, kneeWallH * 0.78, 0.16]} />
               <Edges color={INK_OUTLINE_COLOR} threshold={15} />
             </mesh>
           ) : (
@@ -3523,7 +4540,7 @@ function TowerStructureSlabs({
                 castShadow
                 material={getToonMaterial(CARTOON_PALETTE.trimCream)}
               >
-                <boxGeometry args={[TOWER_WIDTH * 0.44, kneeWallH * 0.78, 0.16]} />
+                <boxGeometry args={[TW * 0.44, kneeWallH * 0.78, 0.16]} />
                 <Edges color={INK_OUTLINE_COLOR} threshold={15} />
               </mesh>
               <mesh
@@ -3531,7 +4548,7 @@ function TowerStructureSlabs({
                 castShadow
                 material={getToonMaterial(CARTOON_PALETTE.trimCream)}
               >
-                <boxGeometry args={[TOWER_WIDTH * 0.44, kneeWallH * 0.78, 0.16]} />
+                <boxGeometry args={[TW * 0.44, kneeWallH * 0.78, 0.16]} />
                 <Edges color={INK_OUTLINE_COLOR} threshold={15} />
               </mesh>
             </>
@@ -3541,33 +4558,33 @@ function TowerStructureSlabs({
             position={[0, windowRibbonH + kneeWallH / 2, -halfD - glassOffset]}
             material={getToonMaterial("#334155")}
           >
-            <boxGeometry args={[TOWER_WIDTH + 0.26, 0.08, 0.12]} />
+            <boxGeometry args={[TW + 0.26, 0.08, 0.12]} />
           </mesh>
           <mesh
             position={[-halfW - glassOffset, windowRibbonH + kneeWallH / 2, 0]}
             material={getToonMaterial("#334155")}
           >
-            <boxGeometry args={[0.12, 0.08, TOWER_DEPTH + 0.26]} />
+            <boxGeometry args={[0.12, 0.08, TD + 0.26]} />
           </mesh>
           <mesh
             position={[halfW + glassOffset, windowRibbonH + kneeWallH / 2, 0]}
             material={getToonMaterial("#334155")}
           >
-            <boxGeometry args={[0.12, 0.08, TOWER_DEPTH + 0.26]} />
+            <boxGeometry args={[0.12, 0.08, TD + 0.26]} />
           </mesh>
           {topFloor > 0 && (
             <mesh
               position={[0, windowRibbonH + kneeWallH / 2, halfD + glassOffset]}
               material={getToonMaterial("#334155")}
             >
-              <boxGeometry args={[TOWER_WIDTH + 0.26, 0.08, 0.12]} />
+              <boxGeometry args={[TW + 0.26, 0.08, 0.12]} />
             </mesh>
           )}
         </group>
       )}
 
       {/* Sleek Vertical Facade Mullions */}
-      {mullionOffsets.map((offset, idx) => (
+      {mullionX.map((offset, idx) => (
         <group key={`mullion-${idx}`}>
           {/* North & South */}
           <mesh
@@ -3590,13 +4607,13 @@ function TowerStructureSlabs({
           )}
           {/* West & East */}
           <mesh
-            position={[-halfW - glassOffset, facadeCenterY, offset]}
+            position={[-halfW - glassOffset, facadeCenterY, mullionZ[idx]]}
             material={getToonMaterial("#cbd5e1")}
           >
             <boxGeometry args={[0.09, facadeHeight, 0.09]} />
           </mesh>
           <mesh
-            position={[halfW + glassOffset, facadeCenterY, offset]}
+            position={[halfW + glassOffset, facadeCenterY, mullionZ[idx]]}
             material={getToonMaterial("#cbd5e1")}
           >
             <boxGeometry args={[0.09, facadeHeight, 0.09]} />
@@ -3607,7 +4624,7 @@ function TowerStructureSlabs({
       {/* Translucent Tinted Sky-Glass Curtain-Wall Windows (interiors remain clearly visible!) */}
       {/* North face */}
       <mesh position={[0, facadeCenterY, -halfD - glassOffset + 0.02]}>
-        <boxGeometry args={[TOWER_WIDTH, Math.max(0.2, facadeHeight - 0.12), 0.05]} />
+        <boxGeometry args={[TW, Math.max(0.2, facadeHeight - 0.12), 0.05]} />
         <meshStandardMaterial
           color={glassColor}
           emissive={glassEmissive}
@@ -3621,7 +4638,7 @@ function TowerStructureSlabs({
       </mesh>
       {/* West face */}
       <mesh position={[-halfW - glassOffset + 0.02, facadeCenterY, 0]}>
-        <boxGeometry args={[0.05, Math.max(0.2, facadeHeight - 0.12), TOWER_DEPTH]} />
+        <boxGeometry args={[0.05, Math.max(0.2, facadeHeight - 0.12), TD]} />
         <meshStandardMaterial
           color={glassColor}
           emissive={glassEmissive}
@@ -3635,7 +4652,7 @@ function TowerStructureSlabs({
       </mesh>
       {/* East face */}
       <mesh position={[halfW + glassOffset - 0.02, facadeCenterY, 0]}>
-        <boxGeometry args={[0.05, Math.max(0.2, facadeHeight - 0.12), TOWER_DEPTH]} />
+        <boxGeometry args={[0.05, Math.max(0.2, facadeHeight - 0.12), TD]} />
         <meshStandardMaterial
           color={glassColor}
           emissive={glassEmissive}
@@ -3657,7 +4674,7 @@ function TowerStructureSlabs({
               halfD + glassOffset - 0.02,
             ]}
           >
-            <boxGeometry args={[TOWER_WIDTH * 0.44, Math.max(0.2, windowRibbonH - 0.06), 0.05]} />
+            <boxGeometry args={[TW * 0.44, Math.max(0.2, windowRibbonH - 0.06), 0.05]} />
             <meshStandardMaterial
               color={glassColor}
               emissive={glassEmissive}
@@ -3676,7 +4693,7 @@ function TowerStructureSlabs({
               halfD + glassOffset - 0.02,
             ]}
           >
-            <boxGeometry args={[TOWER_WIDTH * 0.44, Math.max(0.2, windowRibbonH - 0.06), 0.05]} />
+            <boxGeometry args={[TW * 0.44, Math.max(0.2, windowRibbonH - 0.06), 0.05]} />
             <meshStandardMaterial
               color={glassColor}
               emissive={glassEmissive}
@@ -3699,7 +4716,7 @@ function TowerStructureSlabs({
           ]}
         >
           <boxGeometry
-            args={[TOWER_WIDTH, Math.max(0.2, facadeHeight - FLOOR_HEIGHT - 0.12), 0.05]}
+            args={[TW, Math.max(0.2, facadeHeight - FLOOR_HEIGHT - 0.12), 0.05]}
           />
           <meshStandardMaterial
             color={glassColor}
@@ -3714,7 +4731,7 @@ function TowerStructureSlabs({
         </mesh>
       )}
       {/* Welcoming Ground Floor South Main Entrance Doorway & Canopy */}
-      <group position={[colToWorldX(4), 0, halfD + 0.1]}>
+      <group position={[entranceX, 0, halfD + 0.1]}>
         {/* Brushed gold doorway arch frame around main entrance (col 4, row 9) */}
         <mesh position={[-TILE_SIZE * 0.52, FLOOR_HEIGHT * 0.42, 0]} material={getToonMaterial("#f59e0b")}>
           <boxGeometry args={[0.16, FLOOR_HEIGHT * 0.84, 0.22]} />
@@ -3745,7 +4762,7 @@ function TowerStructureSlabs({
       </group>
       {(!cutawayEnabled || activeFloor >= 1) && (
         <mesh
-          position={[colToWorldX(4), FLOOR_HEIGHT - 0.12, halfD + 0.65]}
+          position={[entranceX, FLOOR_HEIGHT - 0.12, halfD + 0.65]}
           castShadow
           material={getToonMaterial("#f59e0b")}
         >
@@ -3764,23 +4781,23 @@ function TowerStructureSlabs({
             receiveShadow
             material={getToonMaterial(CARTOON_PALETTE.trimCream)}
           >
-            <boxGeometry args={[TOWER_WIDTH + 0.72, 0.36, TOWER_DEPTH + 0.72]} />
+            <boxGeometry args={[TW + 0.72, 0.36, TD + 0.72]} />
             <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
           {/* Stylized rooftop accent band */}
           <mesh position={[0, 0.44, 0]} castShadow material={getToonMaterial("#38bdf8")}>
-            <boxGeometry args={[TOWER_WIDTH - 0.8, 0.18, TOWER_DEPTH - 0.8]} />
+            <boxGeometry args={[TW - 0.8, 0.18, TD - 0.8]} />
             <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
           {/* Rooftop spire */}
           <mesh
-            position={[0, 1.6, -TOWER_DEPTH * 0.25]}
+            position={[0, 1.6, -TD * 0.25]}
             castShadow
             material={getToonMaterial("#64748b")}
           >
             <cylinderGeometry args={[0.1, 0.26, 2.3, 8]} />
           </mesh>
-          <mesh position={[0, 2.84, -TOWER_DEPTH * 0.25]}>
+          <mesh position={[0, 2.84, -TD * 0.25]}>
             <sphereGeometry args={[0.22, 10, 10]} />
             <meshStandardMaterial
               ref={beaconMatRef}
@@ -3795,54 +4812,65 @@ function TowerStructureSlabs({
   );
 }
 
-/** Leave real openings for lift wells AND stairwells rising from the floor below! */
+/**
+ * Leave real openings for lift wells, stairwells, car ramps AND 3×2×2 double-height halls rising
+ * from the floor below. The slab itself follows the expandable plotBounds.
+ */
 function FloorSlab({
   floor,
   activeFloor,
   lifts,
   rooms,
+  plotBounds,
 }: {
   floor: number;
   activeFloor: number;
   lifts: LiftShaft[];
   rooms: RoomInstance[];
+  plotBounds: PlotBounds;
 }) {
-  const holeCells = new Set<string>();
+  // Each hole is "col,row,width,depth" — multi-tile voids are punched as ONE clean rectangle.
+  const holes: string[] = [];
   for (const shaft of lifts) {
-    if (shaft.minFloor <= floor && shaft.maxFloor >= floor) {
-      holeCells.add(`${shaft.col},${shaft.row}`);
-    }
+    if (shaft.minFloor <= floor && shaft.maxFloor >= floor) holes.push(`${shaft.col},${shaft.row},1,1`);
   }
   for (const room of rooms) {
-    if (room.type === "stairs" && room.floor === floor - 1) {
-      holeCells.add(`${room.col},${room.row}`);
-    }
+    if (room.floor !== floor - 1) continue;
+    if (room.type === "stairs") holes.push(`${room.col},${room.row},1,1`);
+    else if (room.type === "car_ramp" || (room.heightFloors ?? 1) >= 2)
+      holes.push(`${room.col},${room.row},${room.width},${room.depth}`);
   }
-  const holesKey = Array.from(holeCells).sort().join(";");
+  const holesKey = holes.sort().join(";");
+  const { minCol, maxCol, minRow, maxRow } = plotBounds;
   const geometry = useMemo(() => {
-    const halfWidth = TOWER_WIDTH / 2 + 0.09;
-    const halfDepth = TOWER_DEPTH / 2 + 0.09;
+    const frame = getPlotFrame({ minCol, maxCol, minRow, maxRow });
+    const x0 = frame.minX - 0.09;
+    const x1 = frame.maxX + 0.09;
+    // Shape space is (x, -z) because the slab is rotated -90° about X
+    const y0 = -frame.maxZ - 0.09;
+    const y1 = -frame.minZ + 0.09;
     const shape = new THREE.Shape();
-    shape.moveTo(-halfWidth, -halfDepth);
-    shape.lineTo(halfWidth, -halfDepth);
-    shape.lineTo(halfWidth, halfDepth);
-    shape.lineTo(-halfWidth, halfDepth);
+    shape.moveTo(x0, y0);
+    shape.lineTo(x1, y0);
+    shape.lineTo(x1, y1);
+    shape.lineTo(x0, y1);
     shape.closePath();
     for (const cell of holesKey.split(";").filter(Boolean)) {
-      const [col, row] = cell.split(",").map(Number);
-      const x = colToWorldX(col);
-      const y = -rowToWorldZ(row);
-      const half = (TILE_SIZE - 0.12) / 2;
+      const [col, row, cw, cd] = cell.split(",").map(Number);
+      const hx0 = colToWorldX(col) - TILE_SIZE / 2 + 0.06;
+      const hx1 = colToWorldX(col + cw - 1) + TILE_SIZE / 2 - 0.06;
+      const hz0 = rowToWorldZ(row) - TILE_SIZE / 2 + 0.06;
+      const hz1 = rowToWorldZ(row + cd - 1) + TILE_SIZE / 2 - 0.06;
       const hole = new THREE.Path();
-      hole.moveTo(x - half, y - half);
-      hole.lineTo(x - half, y + half);
-      hole.lineTo(x + half, y + half);
-      hole.lineTo(x + half, y - half);
+      hole.moveTo(hx0, -hz1);
+      hole.lineTo(hx0, -hz0);
+      hole.lineTo(hx1, -hz0);
+      hole.lineTo(hx1, -hz1);
       hole.closePath();
       shape.holes.push(hole);
     }
     return new THREE.ExtrudeGeometry(shape, { depth: 0.1, bevelEnabled: false });
-  }, [holesKey]);
+  }, [holesKey, minCol, maxCol, minRow, maxRow]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <mesh
@@ -4029,6 +5057,7 @@ export function RoomModels() {
   const overlayMode = useGameStore((s) => s.overlayMode);
   const floorStats = useGameStore((s) => s.metrics.floorStats);
   const timeMinutes = useGameStore((s) => s.timeMinutes);
+  const plotBounds = useGameStore((s) => s.plotBounds) ?? INITIAL_PLOT_BOUNDS;
   const setSelected = useGameStore((s) => s.setSelected);
   const demolishAt = useGameStore((s) => s.demolishAt);
 
@@ -4099,6 +5128,27 @@ export function RoomModels() {
     }
 
     const masks = new Map<string, number>();
+    // Car roads auto-tile against roads, car ramps, the B1 cells a B2 ramp surfaces into, and the
+    // B1 West Gate portal just outside the plot so dashed centrelines run seamlessly.
+    const roadSet = new Set<string>();
+    for (const r of rooms) {
+      if (r.type !== "road" && r.type !== "car_ramp") continue;
+      for (let dc = 0; dc < r.width; dc++) {
+        for (let dr = 0; dr < r.depth; dr++) {
+          roadSet.add(`${r.floor}:${r.col + dc}:${r.row + dr}`);
+          if (r.type === "car_ramp") roadSet.add(`${r.floor + 1}:${r.col + dc}:${r.row + dr}`);
+        }
+      }
+    }
+    roadSet.add(`-1:${plotBounds.minCol - 1}:${B1_CAR_GATE_ROW}`);
+    for (const r of rooms) {
+      if (r.type !== "road") continue;
+      const k = (dc: number, dr: number) => roadSet.has(`${r.floor}:${r.col + dc}:${r.row + dr}`);
+      masks.set(
+        r.id,
+        (k(0, -1) ? MASK_N : 0) | (k(1, 0) ? MASK_E : 0) | (k(0, 1) ? MASK_S : 0) | (k(-1, 0) ? MASK_W : 0),
+      );
+    }
     for (const r of rooms) {
       if (r.type !== "corridor" && r.type !== "lobby") continue;
       const f = r.floor;
@@ -4132,7 +5182,29 @@ export function RoomModels() {
       masks.set(r.id, mask);
     }
     return masks;
-  }, [rooms, lifts]);
+  }, [rooms, lifts, plotBounds.minCol]);
+
+  // Car ramp climb direction: the low end should meet B2 roads, the high end B1 roads.
+  const rampFlips = useMemo(() => {
+    const roads = new Set<string>();
+    for (const r of rooms) if (r.type === "road") roads.add(`${r.floor}:${r.col}:${r.row}`);
+    const flips = new Map<string, boolean>();
+    for (const r of rooms) {
+      if (r.type !== "car_ramp") continue;
+      const alongX = r.width >= r.depth;
+      // "lo" end = min col/row side, "hi" end = max side (outer neighbour cells beyond each end)
+      const lo = alongX ? [r.col - 1, r.row] : [r.col, r.row - 1];
+      const hi = alongX ? [r.col + r.width, r.row] : [r.col, r.row + r.depth];
+      const has = (f: number, [c, row]: number[]) => roads.has(`${f}:${c}:${row}`);
+      // flip=true => climbs toward the hi end
+      const scoreHiUp = (has(r.floor + 1, hi) ? 1 : 0) + (has(r.floor, lo) ? 1 : 0);
+      const scoreLoUp = (has(r.floor + 1, lo) ? 1 : 0) + (has(r.floor, hi) ? 1 : 0);
+      flips.set(r.id, scoreHiUp >= scoreLoUp);
+    }
+    return flips;
+  }, [rooms]);
+
+  const entranceCol = useMemo(() => getMainEntranceLobby(rooms)?.col ?? 4, [rooms]);
 
   // Compute 4-bit corridor/lobby surrounding wall mask: draw walls on any edge bordering empty space!
   // Stay open when bordering another walkable tile, ANY built room, a lift shaft, an upper stairwell opening,
@@ -4165,14 +5237,16 @@ export function RoomModels() {
       let mask = 0;
       if (!occupiedSet.has(`${f}:${c}:${row - 1}`)) mask |= MASK_N;
       if (!occupiedSet.has(`${f}:${c + 1}:${row}`)) mask |= MASK_E;
-      // Leave Ground Floor South entrance (row === GRID_ROWS - 1) open to the street plaza!
-      const isGroundSouthEntrance = f === 0 && row === GRID_ROWS - 1;
+      // Leave Ground Floor South entrance (row === plot maxRow) open to the street plaza!
+      const isGroundSouthEntrance = f === 0 && row === plotBounds.maxRow;
       if (!isGroundSouthEntrance && !occupiedSet.has(`${f}:${c}:${row + 1}`)) mask |= MASK_S;
-      if (!occupiedSet.has(`${f}:${c - 1}:${row}`)) mask |= MASK_W;
+      // Leave the real B1 West Car Entrance/Exit portal open (no wall across the garage doorway!)
+      const isB1CarGate = f === -1 && c === plotBounds.minCol && row === B1_CAR_GATE_ROW;
+      if (!isB1CarGate && !occupiedSet.has(`${f}:${c - 1}:${row}`)) mask |= MASK_W;
       masks.set(r.id, mask);
     }
     return masks;
-  }, [rooms, lifts]);
+  }, [rooms, lifts, plotBounds.maxRow, plotBounds.minCol]);
 
   const builtFloors = useMemo(() => {
     const set = new Set<number>();
@@ -4230,6 +5304,7 @@ export function RoomModels() {
           activeFloor={activeFloor}
           lifts={lifts}
           rooms={rooms}
+          plotBounds={plotBounds}
         />
       ))}
 
@@ -4245,7 +5320,9 @@ export function RoomModels() {
         />
       ))}
 
-      {visibleRooms.map((room) => (
+      {visibleRooms.map((room) => {
+        const attract = overlayMode === "zones" ? getAttractiveness(room) : null;
+        return (
         <RoomMesh
           key={room.id}
           room={room}
@@ -4255,9 +5332,14 @@ export function RoomModels() {
           overlayColor={
             overlayMode === "satisfaction"
               ? getEvaluationColor(room)
-              : getOverlayColor(overlayMode as OverlayMode, room, floorStats)
+              : overlayMode === "zones"
+                ? (attract?.color ?? null)
+                : getOverlayColor(overlayMode as OverlayMode, room, floorStats)
           }
-          overlayStrong={overlayMode === "satisfaction"}
+          overlayStrong={overlayMode === "satisfaction" || overlayMode === "zones"}
+          overlayLabel={attract?.label ?? null}
+          overlayRadiant={attract?.radiant ?? false}
+          rampFlip={rampFlips.get(room.id) ?? false}
           nightGlow={nightGlow}
           doorOffset={doorOffsets.get(room.id) ?? 0}
           neighborMask={neighborMasks.get(room.id) ?? 0}
@@ -4265,18 +5347,22 @@ export function RoomModels() {
           onSelect={handleSelectRoom}
           onDemolish={handleDemolishRoom}
         />
-      ))}
+        );
+      })}
 
       <TowerStructureSlabs
         maxBuiltFloor={maxBuiltFloor}
         activeFloor={activeFloor}
         cutawayEnabled={cutawayEnabled}
         nightGlow={nightGlow}
+        plotBounds={plotBounds}
+        entranceCol={entranceCol}
       />
       <FloorNumberMarkers
         builtFloors={builtFloors}
         activeFloor={activeFloor}
         cutawayEnabled={cutawayEnabled}
+        plotBounds={plotBounds}
       />
     </group>
   );

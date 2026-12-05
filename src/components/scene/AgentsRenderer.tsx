@@ -26,11 +26,18 @@ import {
 const HEAD_GEOM = new THREE.SphereGeometry(0.165, 12, 12);
 const FACE_DECAL_GEOM = new THREE.PlaneGeometry(0.24, 0.24);
 const HAIR_CAP_GEOM = new THREE.SphereGeometry(0.174, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56);
-const TORSO_GEOM = new THREE.CylinderGeometry(0.14, 0.17, 0.42, 8);
-const LEG_GEOM = new THREE.BoxGeometry(0.1, 0.28, 0.1);
+const TORSO_GEOM = new THREE.CylinderGeometry(0.14, 0.17, 0.4, 8);
+const LEG_GEOM = new THREE.BoxGeometry(0.105, 0.3, 0.105);
+const SHOE_GEOM = new THREE.BoxGeometry(0.115, 0.065, 0.165);
+const WALK_ARM_GEOM = new THREE.BoxGeometry(0.08, 0.26, 0.08);
 const SEATED_THIGH_GEOM = new THREE.BoxGeometry(0.1, 0.24, 0.1);
 const SEATED_SHIN_GEOM = new THREE.BoxGeometry(0.095, 0.22, 0.095);
 const SEATED_ARM_GEOM = new THREE.BoxGeometry(0.08, 0.08, 0.26);
+const CAP_CROWN_GEOM = new THREE.CylinderGeometry(0.155, 0.17, 0.095, 10);
+const CAP_BRIM_GEOM = new THREE.BoxGeometry(0.18, 0.025, 0.14);
+const GUARD_BADGE_GEOM = new THREE.BoxGeometry(0.055, 0.055, 0.02);
+const RADIO_GEOM = new THREE.BoxGeometry(0.05, 0.12, 0.04);
+const BROOM_HEAD_GEOM = new THREE.BoxGeometry(0.24, 0.06, 0.07);
 const BRIEFCASE_GEOM = new THREE.BoxGeometry(0.18, 0.14, 0.07);
 const BAG_GEOM = new THREE.BoxGeometry(0.16, 0.18, 0.12);
 const STEAM_PUFF_GEOM = new THREE.SphereGeometry(0.065, 7, 7);
@@ -100,6 +107,10 @@ const PersonMesh = React.memo(function PersonMesh({
   );
 
   const rootRef = useRef<THREE.Group | null>(null);
+  const leftLegRef = useRef<THREE.Group | null>(null);
+  const rightLegRef = useRef<THREE.Group | null>(null);
+  const leftWalkArmRef = useRef<THREE.Group | null>(null);
+  const rightWalkArmRef = useRef<THREE.Group | null>(null);
   const leftArmRef = useRef<THREE.Mesh | null>(null);
   const rightArmRef = useRef<THREE.Mesh | null>(null);
   const steamGroupRef = useRef<THREE.Group | null>(null);
@@ -117,6 +128,8 @@ const PersonMesh = React.memo(function PersonMesh({
   const isVip = person.role === "vip" || Boolean(person.isVipInspector);
   const isHousekeeper = person.role === "housekeeper";
   const isFirefighter = person.role === "firefighter";
+  const isSecurityGuard = person.role === "security_guard";
+  const isCleaner = person.role === "cleaner";
   const isSeated = Boolean(officeSeat && person.state === "inside_room");
   const isAngry =
     ((person.state === "waiting_lift" || person.state === "leaving") &&
@@ -169,7 +182,8 @@ const PersonMesh = React.memo(function PersonMesh({
     } else {
       const wx = colToWorldX(person.col + (seatOffset?.col ?? 0));
       const wz = rowToWorldZ(person.row + (seatOffset?.row ?? 0));
-      const baseY = floorToWorldY(person.floor) + (person.state === "riding_lift" ? 0.27 : 0.17);
+      // Ground feet firmly onto the floor slab top (0.12) or lift cabin floor (0.21) — zero floating!
+      const baseY = floorToWorldY(person.floor) + (person.state === "riding_lift" ? 0.21 : 0.12);
 
       // Determine facing angle
       const dx = wx - prevPosRef.current.x;
@@ -184,28 +198,46 @@ const PersonMesh = React.memo(function PersonMesh({
       prevPosRef.current.x = wx;
       prevPosRef.current.z = wz;
 
-      // Cute cartoon walk bob, angry foot-stomp & fuming shake, waiting foot-tap, or annoyed FULL hop!
+      // Articulated cartoon walking stride (grounded feet + alternating legs & arm swing!)
       const isMovingHoriz = Math.hypot(dx, dz) > 0.004;
-      let bobY = 0;
-      let tiltZ = 0;
-      if (isAngry) {
-        // Visibly stomping & shaking with cartoon anger when waiting too long!
-        bobY = Math.abs(Math.sin(t * 16 + phaseSeed)) * 0.14;
-        tiltZ = Math.sin(t * 24 + phaseSeed) * 0.14;
-      } else if (
+      const isWalkingStride =
         person.state === "walking" ||
         person.state === "leaving" ||
         person.state === "using_stairs" ||
-        (person.state === "riding_lift" && isMovingHoriz)
-      ) {
-        bobY = Math.abs(Math.sin(t * 11 + phaseSeed)) * 0.11;
-        tiltZ = Math.sin(t * 11 + phaseSeed) * 0.08;
-      } else if (person.rejectedByFullTimer > 0) {
-        bobY = Math.abs(Math.sin(t * 14 + phaseSeed)) * 0.16;
-        tiltZ = Math.sin(t * 18) * 0.1;
-      } else if (person.state === "waiting_lift") {
-        bobY = Math.abs(Math.sin(t * (isImpatient ? 8.5 : 4.5) + phaseSeed)) * (isImpatient ? 0.06 : 0.03);
+        (person.state === "riding_lift" && isMovingHoriz);
+
+      let bobY = 0;
+      let tiltZ = 0;
+      let leftLegRotX = 0;
+      let rightLegRotX = 0;
+      let leftArmRotX = 0;
+      let rightArmRotX = 0;
+
+      if (isWalkingStride) {
+        const stride = Math.sin(t * 10.5 + phaseSeed);
+        leftLegRotX = stride * 0.62;
+        rightLegRotX = -stride * 0.62;
+        leftArmRotX = -stride * 0.48;
+        rightArmRotX = stride * 0.48;
+        // Subtle realistic step bounce so one shoe always stays grounded on the floor!
+        bobY = Math.abs(stride) * 0.026;
+        tiltZ = stride * 0.04;
+      } else if (isAngry) {
+        // Angry grounded foot-stomp & fuming shake (left foot planted, right foot stomping!)
+        const stomp = Math.max(0, Math.sin(t * 15 + phaseSeed));
+        rightLegRotX = -stomp * 0.42;
+        leftArmRotX = -0.35 + Math.sin(t * 18 + phaseSeed) * 0.25;
+        rightArmRotX = -0.35 - Math.sin(t * 18 + phaseSeed) * 0.25;
+        tiltZ = Math.sin(t * 22 + phaseSeed) * 0.1;
+      } else if (person.state === "waiting_lift" && isImpatient) {
+        // Subtle impatient foot-tap while standing grounded
+        rightLegRotX = -Math.max(0, Math.sin(t * 8 + phaseSeed)) * 0.16;
       }
+
+      if (leftLegRef.current) leftLegRef.current.rotation.x = leftLegRotX;
+      if (rightLegRef.current) rightLegRef.current.rotation.x = rightLegRotX;
+      if (leftWalkArmRef.current) leftWalkArmRef.current.rotation.x = leftArmRotX;
+      if (rightWalkArmRef.current) rightWalkArmRef.current.rotation.x = rightArmRotX;
 
       rootRef.current.position.set(wx, baseY + bobY, wz);
       rootRef.current.rotation.set(0, prevPosRef.current.rotY, tiltZ);
@@ -301,7 +333,7 @@ const PersonMesh = React.memo(function PersonMesh({
             castShadow
             material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
           />
-          {/* Lower shins hanging vertically toward floor */}
+          {/* Lower shins + shoes resting toward floor */}
           <mesh
             geometry={SEATED_SHIN_GEOM}
             position={[-0.075, -0.01, 0.21]}
@@ -309,10 +341,22 @@ const PersonMesh = React.memo(function PersonMesh({
             material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
           />
           <mesh
+            geometry={SHOE_GEOM}
+            position={[-0.075, -0.12, 0.24]}
+            castShadow
+            material={getToonMaterial("#1e293b")}
+          />
+          <mesh
             geometry={SEATED_SHIN_GEOM}
             position={[0.075, -0.01, 0.21]}
             castShadow
             material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
+          />
+          <mesh
+            geometry={SHOE_GEOM}
+            position={[0.075, -0.12, 0.24]}
+            castShadow
+            material={getToonMaterial("#1e293b")}
           />
           {/* Typing arms reaching forward onto the office desk */}
           <mesh
@@ -332,18 +376,52 @@ const PersonMesh = React.memo(function PersonMesh({
         </group>
       ) : (
         <>
-          <mesh
-            geometry={LEG_GEOM}
-            position={[-0.07, 0.14, 0]}
-            castShadow
-            material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-          />
-          <mesh
-            geometry={LEG_GEOM}
-            position={[0.07, 0.14, 0]}
-            castShadow
-            material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-          />
+          {/* Articulated hip-pivoted Left & Right Legs with grounded cartoon shoes (bottom at y = 0.0!) */}
+          <group ref={leftLegRef} position={[-0.075, 0.34, 0]}>
+            <mesh
+              geometry={LEG_GEOM}
+              position={[0, -0.15, 0]}
+              castShadow
+              material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
+            />
+            <mesh
+              geometry={SHOE_GEOM}
+              position={[0, -0.307, 0.03]}
+              castShadow
+              material={getToonMaterial("#1e293b")}
+            />
+          </group>
+          <group ref={rightLegRef} position={[0.075, 0.34, 0]}>
+            <mesh
+              geometry={LEG_GEOM}
+              position={[0, -0.15, 0]}
+              castShadow
+              material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
+            />
+            <mesh
+              geometry={SHOE_GEOM}
+              position={[0, -0.307, 0.03]}
+              castShadow
+              material={getToonMaterial("#1e293b")}
+            />
+          </group>
+          {/* Swinging shoulder-pivoted Left & Right Arms */}
+          <group ref={leftWalkArmRef} position={[-0.19, 0.64, 0]}>
+            <mesh
+              geometry={WALK_ARM_GEOM}
+              position={[0, -0.11, 0]}
+              castShadow
+              material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+            />
+          </group>
+          <group ref={rightWalkArmRef} position={[0.19, 0.64, 0]}>
+            <mesh
+              geometry={WALK_ARM_GEOM}
+              position={[0, -0.11, 0]}
+              castShadow
+              material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+            />
+          </group>
         </>
       )}
 
@@ -386,8 +464,8 @@ const PersonMesh = React.memo(function PersonMesh({
             />
           </mesh>
         )}
-        {/* Cute cartoon hair cap (hidden when wearing Firefighter helmet or Housekeeper kerchief) */}
-        {!isFirefighter && !isHousekeeper && (
+        {/* Cute cartoon hair cap (hidden when wearing helmet/kerchief/staff cap) */}
+        {!isFirefighter && !isHousekeeper && !isSecurityGuard && !isCleaner && (
           <mesh
             geometry={HAIR_CAP_GEOM}
             position={[0, 0.015, -0.012]}
@@ -395,6 +473,21 @@ const PersonMesh = React.memo(function PersonMesh({
             castShadow
             material={getToonMaterial(hairColor)}
           />
+        )}
+        {/* Security Guard peaked navy cap + gold emblem */}
+        {isSecurityGuard && (
+          <group position={[0, 0.13, 0]}>
+            <mesh geometry={CAP_CROWN_GEOM} castShadow material={getToonMaterial("#1e3a8a")} />
+            <mesh geometry={CAP_BRIM_GEOM} position={[0, -0.03, 0.12]} material={getToonMaterial("#0f172a")} />
+            <mesh geometry={GUARD_BADGE_GEOM} position={[0, 0.01, 0.165]} material={getToonMaterial("#facc15")} />
+          </group>
+        )}
+        {/* Cleaning Staff crisp teal cap */}
+        {isCleaner && (
+          <group position={[0, 0.13, 0]}>
+            <mesh geometry={CAP_CROWN_GEOM} castShadow material={getToonMaterial("#0f766e")} />
+            <mesh geometry={CAP_BRIM_GEOM} position={[0, -0.03, 0.12]} material={getToonMaterial("#134e4a")} />
+          </group>
         )}
       </group>
 
@@ -493,6 +586,31 @@ const PersonMesh = React.memo(function PersonMesh({
             </group>
           )}
         </>
+      )}
+
+      {/* SECURITY GUARD: gold chest badge + belt walkie-talkie */}
+      {isSecurityGuard && !isVip && (
+        <>
+          <mesh
+            geometry={GUARD_BADGE_GEOM}
+            position={[0.07, isSeated ? 0.36 : 0.56, 0.155]}
+            material={getToonMaterial("#facc15")}
+          />
+          <mesh
+            geometry={RADIO_GEOM}
+            position={[0.19, 0.38, 0.06]}
+            castShadow
+            material={getToonMaterial("#0f172a")}
+          />
+        </>
+      )}
+
+      {/* CLEANING STAFF: push-broom sweeping tool carried along patrol */}
+      {isCleaner && !isVip && !isSeated && (
+        <group position={[0.25, 0.36, 0.12]} rotation={[0.28, 0, -0.14]}>
+          <mesh geometry={MOP_HANDLE_GEOM} castShadow material={getToonMaterial("#b45309")} />
+          <mesh geometry={BROOM_HEAD_GEOM} position={[0, -0.31, 0]} castShadow material={getToonMaterial("#38bdf8")} />
+        </group>
       )}
 
       {/* FIREFIGHTER: bright red helmet with gold visor & crest, reflective band & red extinguisher */}

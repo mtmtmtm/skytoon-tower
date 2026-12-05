@@ -1,21 +1,38 @@
 import type {
   CardinalDir,
-  RentTier,
-  Season,
   EfficiencyGrade,
   LiftPolicy,
   LiftType,
   LiftZoneMode,
   ManagementContract,
+  PersonRole,
+  PlotBounds,
+  RentTier,
   RoomDef,
   RoomType,
   RushPhase,
+  Season,
   VipInspectionState,
 } from "./types";
 
-// 2D floorplate dimensions per floor (10 x 10 square skyscraper grid)
-export const GRID_COLS = 10; // X axis: 0..9
-export const GRID_ROWS = 10; // Z axis: 0..9 (0 = back/North, 9 = front/South)
+// Initial 2D floorplate dimensions (10 x 10 starter ground plot; player can expand E/W/N/S!)
+export const GRID_COLS = 10; // initial X axis: 0..9
+export const GRID_ROWS = 10; // initial Z axis: 0..9 (0 = back/North, 9 = front/South)
+export const INITIAL_PLOT_BOUNDS: PlotBounds = {
+  minCol: 0,
+  maxCol: GRID_COLS - 1,
+  minRow: 0,
+  maxRow: GRID_ROWS - 1,
+};
+export const PLOT_LIMITS: PlotBounds = {
+  minCol: -6,
+  maxCol: 15,
+  minRow: -4,
+  maxRow: 13,
+};
+export const PLOT_EXPAND_STEP = 2;
+export const LAND_EXPANSION_COST = 8000;
+export const B1_CAR_GATE_ROW = 5; // West B1 garage portal row aligned with outdoor car ramp!
 export const MIN_FLOOR = -2; // B2
 export const MAX_FLOOR_CAP = 16; // 16F
 
@@ -120,18 +137,18 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     minStars: 1,
     color: "#14b8a6",
     accentColor: "#0f766e",
-    labelEn: "Corridor",
-    labelZh: "走廊通道",
-    descEn: "Walkable 2D hallway connecting rooms, lift wells, queues & stairs.",
-    descZh: "可通行走廊，連結各房間、電梯井排隊區與樓梯。",
+    labelEn: "Lobby / Corridor",
+    labelZh: "大廳走廊",
+    descEn: "Unified walkway! Auto-builds Grand Lobby on G & Sky Lobby floors (5F, 10F, 15F) and Corridor elsewhere.",
+    descZh: "整合大廳與走廊！於一樓與空中大廳樓層（5F/10F/15F）自動建成大廳，其餘樓層為走廊通道。",
   },
   lobby: {
     type: "lobby",
     width: 1,
     depth: 1,
     walkable: true,
-    cost: 550,
-    dailyUpkeep: 28,
+    cost: 220,
+    dailyUpkeep: 18,
     baseRentOrFee: 0,
     capacity: 16,
     powerDrawKw: 1,
@@ -145,25 +162,85 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     descEn: "High-capacity entrance & Sky Lobby hub—Express lifts auto-stop on any Sky Lobby floor!",
     descZh: "高容量入口與空中轉乘大廳！高速電梯會自動停靠任何建有空中大廳的樓層。",
   },
+  garden: {
+    type: "garden",
+    width: 1,
+    depth: 1,
+    walkable: true,
+    cost: 450,
+    dailyUpkeep: 16,
+    baseRentOrFee: 0,
+    capacity: 12,
+    powerDrawKw: 0,
+    minFloor: 0,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 1,
+    color: "#86efac",
+    accentColor: "#16a34a",
+    labelEn: "Sky Garden (1×1)",
+    labelZh: "空中花園 (1×1)",
+    descEn: "Lush walkable garden plaza! Grants +8% Garden Zen synergy to rooms on the same floor and calms commuters.",
+    descZh: "可漫步的綠意空中花園！為同樓層房間帶來 +8% 綠意花園加成並舒緩通行者壓力。",
+  },
+  road: {
+    type: "road",
+    width: 1,
+    depth: 1,
+    walkable: true,
+    cost: 280,
+    dailyUpkeep: 10,
+    baseRentOrFee: 0,
+    capacity: 10,
+    powerDrawKw: 0,
+    minFloor: MIN_FLOOR,
+    maxFloor: -1,
+    minStars: 1,
+    color: "#475569",
+    accentColor: "#facc15",
+    labelEn: "Car Road (1×1)",
+    labelZh: "地下車道 (1×1)",
+    descEn: "Basement road for BOTH cars & pedestrians! Connect from B1 West Gate (row 5) to 1×1 Car Parks & lifts.",
+    descZh: "地下室車行與人行共用道路！從 B1 西側出入口（第5列）鋪設，連接 1×1 停車格與電梯。",
+  },
+  car_ramp: {
+    type: "car_ramp",
+    width: 2,
+    depth: 1,
+    walkable: true,
+    cost: 950,
+    dailyUpkeep: 20,
+    baseRentOrFee: 0,
+    capacity: 8,
+    powerDrawKw: 0,
+    minFloor: MIN_FLOOR,
+    maxFloor: -2,
+    minStars: 1,
+    color: "#64748b",
+    accentColor: "#f59e0b",
+    labelEn: "Car Ramp (2×1)",
+    labelZh: "地下車道坡道 (2×1)",
+    descEn: "2×1 uphill/downhill car ramp placed on B2 to connect B2 roads seamlessly up to B1 roads! Press R to rotate.",
+    descZh: "2×1 地下上下坡車道（建於 B2），串聯 B2 與 B1 車道，讓車輛順暢上下不同地下樓層！（按 R 旋轉）",
+  },
   carpark: {
     type: "carpark",
-    width: 2,
-    depth: 2,
+    width: 1,
+    depth: 1,
     walkable: false,
-    cost: 2800,
-    dailyUpkeep: 140,
-    baseRentOrFee: 180,
-    capacity: 4,
-    powerDrawKw: 2,
+    cost: 1200,
+    dailyUpkeep: 18,
+    baseRentOrFee: 45,
+    capacity: 1,
+    powerDrawKw: 1,
     minFloor: MIN_FLOOR,
     maxFloor: -1,
     minStars: 1,
     color: "#94a3b8",
     accentColor: "#38bdf8",
-    labelEn: "Car Park (2×2)",
-    labelZh: "地下停車場 (2×2)",
-    descEn: "Basement bay for 4 cars (-2 kW). Connect a corridor to lift wells!",
-    descZh: "地下室專屬，停放4輛車（耗電2 kW），請連接走廊通往電梯井。",
+    labelEn: "Car Park (1×1)",
+    labelZh: "停車格 (1×1)",
+    descEn: "1×1 basement parking bay for 1 car (-1 kW). Must touch a Car Road connected to B1 Entrance/Exit!",
+    descZh: "1×1 地下停車格（停 1 輛車，耗電 1 kW），必須鄰接連通至 B1 出入口的地下車道！",
   },
   mall: {
     type: "mall",
@@ -510,6 +587,7 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     type: "cinema",
     width: 3,
     depth: 2,
+    heightFloors: 2,
     walkable: false,
     cost: 9500,
     dailyUpkeep: 460,
@@ -521,10 +599,92 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     minStars: 3,
     color: "#fda4af",
     accentColor: "#e11d48",
-    labelEn: "Sky Cinema (3×2)",
-    labelZh: "空中電影院 (3×2)",
-    descEn: "3★ Unlock (-7 kW). Scheduled 13:00 / 17:30 / 20:30 showtimes create thrilling rush bursts & $320 tickets!",
-    descZh: "3★ 解鎖（耗電7 kW）。定時 13:00／17:30／20:30 放映場次帶來大批購票人潮與高門票收益！",
+    labelEn: "Sky Cinema (3×2×2)",
+    labelZh: "挑高空中影城 (3×2×2)",
+    descEn: "3★ Double-height 3×2×2 IMAX hall (-7 kW)! Spans 2 floors vertically; scheduled 13:00/17:30/20:30 showtimes earn $320/ticket!",
+    descZh: "3★ 雙層挑高 3×2×2 影城（耗電7 kW）！橫跨兩層樓高，定時場次帶來大片人潮與高額門票！",
+  },
+  ski: {
+    type: "ski",
+    width: 3,
+    depth: 2,
+    heightFloors: 2,
+    walkable: false,
+    cost: 16500,
+    dailyUpkeep: 580,
+    baseRentOrFee: 420,
+    capacity: 22,
+    powerDrawKw: 10,
+    minFloor: 1,
+    maxFloor: MAX_FLOOR_CAP - 1,
+    minStars: 3,
+    color: "#bae6fd",
+    accentColor: "#0284c7",
+    labelEn: "Indoor Ski Slope (3×2×2)",
+    labelZh: "室內滑雪場 (3×2×2)",
+    descEn: "3★ Double-height 3×2×2 alpine ski dome (-10 kW)! Spans 2 floors with snow slope & chalet ($420/skier)!",
+    descZh: "3★ 雙層挑高 3×2×2 室內滑雪場（耗電10 kW）！橫跨兩層的夢幻雪坡與木屋，每位遊客 $420！",
+  },
+  arcade: {
+    type: "arcade",
+    width: 2,
+    depth: 2,
+    walkable: false,
+    cost: 4600,
+    dailyUpkeep: 240,
+    baseRentOrFee: 220,
+    capacity: 14,
+    powerDrawKw: 5,
+    minFloor: 0,
+    maxFloor: 10,
+    minStars: 1,
+    color: "#e879f9",
+    accentColor: "#a21caf",
+    labelEn: "Arcade Shop (2×2)",
+    labelZh: "電玩遊樂場 (2×2)",
+    descEn: "Neon retro arcade & claw machines (-5 kW)! Draws lively afternoon, evening & weekend foot traffic ($220/player).",
+    descZh: "霓虹復古電玩與夾娃娃機（耗電5 kW）！午後、夜間與週末吸引大批人潮（$220/位）。",
+  },
+  sport_center: {
+    type: "sport_center",
+    width: 3,
+    depth: 2,
+    heightFloors: 2,
+    walkable: false,
+    cost: 11500,
+    dailyUpkeep: 420,
+    baseRentOrFee: 310,
+    capacity: 20,
+    powerDrawKw: 7,
+    minFloor: 0,
+    maxFloor: MAX_FLOOR_CAP - 1,
+    minStars: 2,
+    color: "#fdba74",
+    accentColor: "#ea580c",
+    labelEn: "Indoor Sport Center (3×2×2)",
+    labelZh: "室內運動中心 (3×2×2)",
+    descEn: "2★ Double-height 3×2×2 indoor basketball & court hall (-7 kW)! Boosts condo & hotel attractiveness (+8% Family & Wellness)!",
+    descZh: "2★ 雙層挑高 3×2×2 室內籃球與綜合球場（耗電7 kW）！提升鄰近住宅與飯店吸引力（+8% 親子樂活）！",
+  },
+  kid_center: {
+    type: "kid_center",
+    width: 2,
+    depth: 2,
+    walkable: false,
+    cost: 5400,
+    dailyUpkeep: 260,
+    baseRentOrFee: 240,
+    capacity: 16,
+    powerDrawKw: 3,
+    minFloor: 0,
+    maxFloor: 10,
+    minStars: 2,
+    color: "#fde047",
+    accentColor: "#f59e0b",
+    labelEn: "Kid Center (2×2)",
+    labelZh: "兒童遊樂中心 (2×2)",
+    descEn: "2★ Colorful ball pit, slide & family playland (-3 kW)! Weekend magnet granting +8% Family & Wellness synergy to nearby condos & hotels!",
+    descZh: "2★ 彩虹球池、溜滑梯與親子樂園（耗電3 kW）！週末人潮焦點，為鄰近 2 層住宅與飯店帶來 +8% 親子樂活加成！",
   },
   helipad: {
     type: "helipad",
@@ -945,5 +1105,50 @@ export function getSeasonForQuarter(quarter: 1 | 2 | 3 | 4): Season {
   return (["spring", "summer", "autumn", "winter"] as const)[quarter - 1];
 }
 export function supportsRentTier(type: RoomType): boolean {
-  return ["commercial", "mall", "foodcourt", "hotel", "hotel_single", "cinema", "gym", "pool", "conference", "hotel_restaurant"].includes(type);
+  return ["commercial", "mall", "foodcourt", "hotel", "hotel_single", "cinema", "ski", "arcade", "sport_center", "kid_center", "gym", "pool", "conference", "hotel_restaurant"].includes(type);
 }
+
+/** Rooms where prospective tenants decide whether to open shop based on floor footfall & rent. */
+export function isFootfallLeasedRoom(type: RoomType): boolean {
+  return (
+    type === "mall" ||
+    type === "foodcourt" ||
+    type === "commercial" ||
+    type === "cinema" ||
+    type === "ski" ||
+    type === "arcade" ||
+    type === "sport_center" ||
+    type === "kid_center" ||
+    type === "hotel_restaurant"
+  );
+}
+
+export function isStaffRole(role: PersonRole): boolean {
+  return (
+    role === "housekeeper" ||
+    role === "firefighter" ||
+    role === "security_guard" ||
+    role === "cleaner"
+  );
+}
+
+export const FOODCOURT_STYLES: ReadonlyArray<{ en: string; zh: string }> = [
+  { en: "Classic Burger Diner", zh: "美式復古漢堡店" },
+  { en: "Ramen & Sushi Bar", zh: "日式拉麵壽司吧" },
+  { en: "Artisan Bakery Café", zh: "職人烘焙咖啡廳" },
+  { en: "Fiesta Taco Plaza", zh: "墨西哥街頭塔可吧" },
+];
+
+export const HOTEL_RESTAURANT_STYLES: ReadonlyArray<{ en: string; zh: string }> = [
+  { en: "French Candlelight Bistro", zh: "法式燭光餐酒館" },
+  { en: "Teppanyaki & Sushi Lounge", zh: "鐵板燒懷石料理" },
+  { en: "Italian Brick-Oven Trattoria", zh: "義式窯烤披薩餐廳" },
+  { en: "Skyline Prime Steakhouse", zh: "高空景觀牛排館" },
+];
+
+export const RESIDENTIAL_STYLES: ReadonlyArray<{ en: string; zh: string }> = [
+  { en: "Scandinavian Minimalist Loft", zh: "北歐極簡暖木宅" },
+  { en: "Mid-Century Modern Flat", zh: "復古現代胡桃寓所" },
+  { en: "Japanese Tatami Suite", zh: "日式和風榻榻米宅" },
+  { en: "Penthouse Marble Luxury", zh: "大理石頂奢景觀宅" },
+];

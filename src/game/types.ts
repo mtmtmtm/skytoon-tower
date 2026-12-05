@@ -1,3 +1,14 @@
+export type ExampleTowerId = "hk_ifc" | "tokyo_station" | "marina_bay" | "taipei_101";
+
+export type WeatherType = "sunny" | "rainy" | "heatwave";
+
+export interface PlotBounds {
+  minCol: number;
+  maxCol: number;
+  minRow: number;
+  maxRow: number;
+}
+
 export type Season = "spring" | "summer" | "autumn" | "winter";
 export type RentTier = "low" | "normal" | "high";
 export interface QuarterlyReport { year: number; quarter: 1 | 2 | 3 | 4; season: Season; income: number; upkeep: number; netProfit: number; population: number; avgSatisfaction: number; vacantCount: number; grade: "S" | "A" | "B" | "C" | "D"; }
@@ -9,6 +20,9 @@ export type CardinalDir = "n" | "s" | "e" | "w";
 export type RoomType =
   | "corridor"
   | "lobby"
+  | "garden"
+  | "road"
+  | "car_ramp"
   | "carpark"
   | "mall"
   | "foodcourt"
@@ -28,6 +42,10 @@ export type RoomType =
   | "hotel_restaurant"
   | "medical"
   | "cinema"
+  | "ski"
+  | "arcade"
+  | "sport_center"
+  | "kid_center"
   | "helipad"
   | "metro"
   | "cathedral";
@@ -47,6 +65,8 @@ export type SynergyTag =
   | "security_calm"
   | "medical_care"
   | "hotel_amenity"
+  | "garden_zen"
+  | "family_fun"
   | "no_hotel_counter"
   | "noise_penalty"
   | "no_corridor";
@@ -86,7 +106,9 @@ export type PersonRole =
   | "shopper"
   | "vip"
   | "housekeeper"
-  | "firefighter";
+  | "firefighter"
+  | "security_guard"
+  | "cleaner";
 
 export type PersonState =
   | "walking"
@@ -100,6 +122,7 @@ export interface RoomDef {
   type: RoomType;
   width: number; // cols (X axis)
   depth: number; // rows (Z axis)
+  heightFloors?: number; // 1 (default) or 2 for 3x2x2 double-height halls (cinema, ski)
   walkable: boolean;
   cost: number;
   dailyUpkeep: number;
@@ -124,11 +147,14 @@ export interface RoomInstance {
   rentTier?: RentTier;
   vacant?: boolean;
   lowSatSeconds?: number;
+  leaseProgress?: number; // 0..100 prospective tenant decision progress on newly built shops/offices
+  leaseAppeal?: number; // 0..100 floor-footfall & rent leasing appeal score
   floor: number;
   col: number; // leftmost column (X)
   row: number; // back-most row (Z, 0 = north/back, GRID_ROWS-1 = south/front)
   width: number;
   depth: number;
+  heightFloors?: number; // 1 (default) or 2 for 3x2x2 double-height spaces (cinema, ski)
   facing: CardinalDir;
   connected: boolean;
   occupants: number;
@@ -240,9 +266,10 @@ export interface CarAgent {
   parkedFloor: number;
   parkedCol: number;
   parkedRow: number;
-  slotIndex: number; // 0..3 inside carpark
+  slotIndex: number; // 0 inside 1x1 carpark
   ownerPersonId: string | null;
   progress: number; // 0..1 interpolation along ramp/road
+  roadPath?: Array<{ floor: number; col: number; row: number }>;
 }
 
 export interface FloorTrafficStats {
@@ -355,6 +382,8 @@ export interface GameMetrics {
   activeFireFloor: number | null;
   dirtyHotelCount: number;
   infestedHotelCount: number;
+  weather?: WeatherType;
+  floorFootfall?: Record<number, number>;
   floorStats: Record<number, FloorTrafficStats>;
 }
 
@@ -379,7 +408,10 @@ export interface SoundEvent {
     | "wedding_bells"
     | "quarter_report"
     | "treasure"
-    | "santa_bells";
+    | "santa_bells"
+    | "camera_shutter"
+    | "shop_open"
+    | "land_expand";
 }
 
 export interface SaveSlotMeta {
@@ -406,13 +438,17 @@ export interface SerializedTowerState {
   lifts: LiftShaft[];
   contracts?: ManagementContract[];
   treasureFound?: boolean;
+  plotBounds?: PlotBounds;
 }
 
 export interface GameStoreState {
   quarterlyReport: QuarterlyReport | null;
   treasureFound: boolean;
+  plotBounds: PlotBounds;
   dismissQuarterlyReport: () => void;
   setRoomRentTier: (roomId: string, tier: RentTier) => void;
+  expandPlot: (dir: CardinalDir) => boolean;
+  loadExampleTower: (id: ExampleTowerId) => void;
   // Core world
   funds: number;
   day: number;

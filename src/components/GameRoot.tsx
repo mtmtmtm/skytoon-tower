@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { Component, type ErrorInfo, type ReactNode, useEffect, useRef } from "react";
+import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
 import {
   playSound,
   setAmbientAudio,
@@ -15,6 +15,7 @@ import { HelpModal } from "@/components/ui/HelpModal";
 import { InspectorPanel } from "@/components/ui/InspectorPanel";
 import { QuarterlyReportModal } from "@/components/ui/QuarterlyReportModal";
 import { SaveLoadModal } from "@/components/ui/SaveLoadModal";
+import { ShareTowerModal } from "@/components/ui/ShareTowerModal";
 import { ToastFeed } from "@/components/ui/ToastFeed";
 import { TopBar } from "@/components/ui/TopBar";
 import { TrafficDashboard } from "@/components/ui/TrafficDashboard";
@@ -25,7 +26,7 @@ const AUTOSAVE_INTERVAL_MS = 60_000;
 const KEY_TOOL_MAP: Record<string, BuildTool> = {
   "1": "select",
   "2": "corridor",
-  "3": "lobby",
+  "3": "corridor",
   "4": "carpark",
   "5": "mall",
   "6": "foodcourt",
@@ -196,6 +197,9 @@ export function GameRoot() {
   const speed = useGameStore((s) => s.speed);
   const language = useGameStore((s) => s.language);
   const lastPlayedSoundIdRef = useRef<number | null>(null);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const showShareModalRef = useRef(false);
+  showShareModalRef.current = showShareModal;
 
   useEffect(() => {
     document.documentElement.lang = language === "zh" ? "zh-Hant" : "en";
@@ -332,6 +336,11 @@ export function GameRoot() {
 
       const store = useGameStore.getState();
 
+      if (showShareModalRef.current) {
+        if (e.key === "Escape") setShowShareModal(false);
+        return;
+      }
+
       if (store.quarterlyReport) {
         if (e.key === "Escape") store.dismissQuarterlyReport();
         return;
@@ -460,13 +469,14 @@ export function GameRoot() {
       </div>
 
       {/* HUD Overlays */}
-      <TopBar />
+      <TopBar onOpenShare={() => setShowShareModal(true)} />
       <TrafficDashboard />
       <InspectorPanel />
       <ToastFeed />
       <BuildDock />
       <HelpModal />
       <SaveLoadModal />
+      <ShareTowerModal open={showShareModal} onClose={() => setShowShareModal(false)} />
       <QuarterlyReportModal />
     </div>
   );

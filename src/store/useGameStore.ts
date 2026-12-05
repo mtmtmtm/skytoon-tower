@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import {
   CONDO_BUYBACK_MULTIPLIER,
-  TREASURE_REWARD, supportsRentTier,
+  TREASURE_REWARD,
+  supportsRentTier,
   CONDO_SALE_PRICE,
   createInitialContracts,
   createInitialVipInspection,
@@ -9,10 +10,13 @@ import {
   FIRE_HELICOPTER_COST,
   getMaxUnlockedFloor,
   getRotatedDimensions,
-  GRID_COLS,
-  GRID_ROWS,
+  INITIAL_PLOT_BOUNDS,
+  isFootfallLeasedRoom,
+  LAND_EXPANSION_COST,
   LIFT_DEFS,
   MIN_FLOOR,
+  PLOT_EXPAND_STEP,
+  PLOT_LIMITS,
   ROOM_DEFS,
   rotationToDir,
   STAR_REQUIREMENTS,
@@ -30,7 +34,9 @@ import {
 } from "@/game/pathfinding";
 import {
   createDemoTowerState,
+  createExampleTowerState,
   createFreshTowerState,
+  EXAMPLE_TOWERS,
   makeLiftShaft,
   makeRoom,
 } from "@/game/presets";
@@ -102,7 +108,7 @@ function span(floor: number, max: number, size: number) {
   return { minFloor, maxFloor };
 }
 
-function isStairOpeningFromBelow(
+function isUpperOpeningFromBelow(
   rooms: RoomInstance[],
   floor: number,
   col: number,
@@ -112,7 +118,12 @@ function isStairOpeningFromBelow(
 ) {
   const rect = { col, row, width, depth };
   return rooms.some(
-    (r) => r.type === "stairs" && r.floor === floor - 1 && overlaps(rect, r),
+    (r) =>
+      r.floor === floor - 1 &&
+      (r.type === "stairs" ||
+        r.type === "car_ramp" ||
+        (r.heightFloors ?? ROOM_DEFS[r.type].heightFloors ?? 1) >= 2) &&
+      overlaps(rect, r),
   );
 }
 
@@ -128,7 +139,7 @@ function occupied(
   const rect = { col, row, width, depth };
   return (
     rooms.some((r) => r.floor === floor && overlaps(rect, r)) ||
-    isStairOpeningFromBelow(rooms, floor, col, row, width, depth) ||
+    isUpperOpeningFromBelow(rooms, floor, col, row, width, depth) ||
     lifts.some(
       (l) =>
         floor >= l.minFloor &&
@@ -169,7 +180,7 @@ function reconcile(
       car: { ...l.car, passengerIds: [...l.car.passengerIds] },
     })),
   );
-  const rooms = updateRoomConnectivity(rawRooms, lifts),
+  const rooms = updateRoomConnectivity(rawRooms, lifts, state.plotBounds ?? INITIAL_PLOT_BOUNDS),
     walkable = getWalkableCells(rooms),
     skyLobbyFloors = getSkyLobbyFloors(rooms);
   const additionsOnly =
@@ -316,6 +327,7 @@ function buildSavePayload(
     stars: s.stars,
     sandboxMode: s.sandboxMode,
     treasureFound: s.treasureFound,
+    plotBounds: s.plotBounds,
     rooms: s.rooms,
     lifts: s.lifts,
     contracts: s.contracts,
@@ -323,6 +335,7 @@ function buildSavePayload(
 }
 
 function hydrateTowerState(data: SerializedTowerState) {
+  const plotBounds = data.plotBounds ?? { ...INITIAL_PLOT_BOUNDS };
   const lifts = assignLiftBanks(
     data.lifts.map((l) => ({
       ...l,
@@ -346,10 +359,12 @@ function hydrateTowerState(data: SerializedTowerState) {
   const rooms = updateRoomConnectivity(
     data.rooms.map((r) => ({ ...r, occupants: 0 })),
     lifts,
+    plotBounds,
   );
   return {
     quarterlyReport: null,
     treasureFound: data.treasureFound ?? false,
+    plotBounds,
     funds: data.funds,
     day: data.day,
     timeMinutes: data.timeMinutes,
@@ -376,6 +391,7 @@ const initial = createFreshTowerState();
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
   ...initial,
+  plotBounds: initial.plotBounds ?? { ...INITIAL_PLOT_BOUNDS },
   quarterlyReport: null,
   treasureFound: false,
   dismissQuarterlyReport: () => set({ quarterlyReport: null }),
@@ -384,6 +400,89 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!s.rooms.some((r) => r.id === roomId && supportsRentTier(r.type)) || !["low", "normal", "high"].includes(tier)) return;
     const rooms = s.rooms.map((r) => r.id === roomId ? { ...r, rentTier: tier } : r);
     set(reconcile(s, rooms, s.lifts));
+  },
+  expandPlot: (dir) => {
+    const s = get();
+    const b = s.plotBounds ?? INITIAL_PLOT_BOUNDS;
+    const next = { ...b };
+    if (dir === "e") {
+      if (b.maxCol >= PLOT_LIMITS.maxCol) return false;
+      next.maxCol = Math.min(PLOT_LIMITS.maxCol, b.maxCol + PLOT_EXPAND_STEP);
+    } else if (dir === "w") {
+      if (b.minCol <= PLOT_LIMITS.minCol) return false;
+      next.minCol = Math.max(PLOT_LIMITS.minCol, b.minCol - PLOT_EXPAND_STEP);
+    } else if (dir === "s") {
+      if (b.maxRow >= PLOT_LIMITS.maxRow) return false;
+      next.maxRow = Math.min(PLOT_LIMITS.maxRow, b.maxRow + PLOT_EXPAND_STEP);
+    } else if (dir === "n") {
+      if (b.minRow <= PLOT_LIMITS.minRow) return false;
+      next.minRow = Math.max(PLOT_LIMITS.minRow, b.minRow - PLOT_EXPAND_STEP);
+    }
+    const cost = s.sandboxMode ? 0 : LAND_EXPANSION_COST;
+    if (!s.sandboxMode && s.funds < cost) {
+      set({
+        lastSoundEvent: createSoundEvent("error"),
+        notifications: [
+          createNotification(
+            "warning",
+            `Need $${LAND_EXPANSION_COST.toLocaleString()} to expand the building plot.`,
+            `擴展基地面積需要 $${LAND_EXPANSION_COST.toLocaleString()}。`,
+          ),
+          ...s.notifications,
+        ].slice(0, 12),
+      });
+      return false;
+    }
+    const cols = next.maxCol - next.minCol + 1;
+    const rows = next.maxRow - next.minRow + 1;
+    const updatedState = { ...s, plotBounds: next };
+    set({
+      ...reconcile(updatedState, s.rooms, s.lifts),
+      plotBounds: next,
+      funds: s.funds - cost,
+      lastSoundEvent: createSoundEvent("land_expand"),
+      notifications: [
+        createNotification(
+          "success",
+          `Expanded tower complex plot to ${cols}×${rows}! Connect skybridges & twin wings!`,
+          `基地已擴展至 ${cols}×${rows}！快打造相連的飯店與商辦複合雙塔吧！`,
+        ),
+        ...s.notifications,
+      ].slice(0, 12),
+    });
+    return true;
+  },
+  loadExampleTower: (id) => {
+    undoStack = [];
+    const preset = createExampleTowerState(id);
+    const meta = EXAMPLE_TOWERS.find((e) => e.id === id);
+    set((s) => ({
+      ...preset,
+      plotBounds: preset.plotBounds ?? { ...INITIAL_PLOT_BOUNDS },
+      quarterlyReport: null,
+      treasureFound: false,
+      speed: 1,
+      activeFloor: 0,
+      cutawayEnabled: false,
+      buildRotation: 0,
+      activeTool: "select",
+      selected: null,
+      hoveredCell: null,
+      canUndo: false,
+      cameraPreset: "iso_right",
+      cameraPresetNonce: s.cameraPresetNonce + 1,
+      lastSoundEvent: createSoundEvent("star_up"),
+      notifications: meta
+        ? [
+            createNotification(
+              "star",
+              `Loaded 10F Landmark: ${meta.nameEn} (designed by ${meta.provider})!`,
+              `已載入 10 層經典地標：${meta.nameZh}（由 ${meta.provider} 設計）！`,
+            ),
+            ...preset.notifications,
+          ].slice(0, 12)
+        : preset.notifications,
+    }));
   },
   speed: 1,
   activeFloor: 0,
@@ -471,6 +570,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   canPlaceAt: (tool, floor, col, row) => {
     const s = get(),
+      b = s.plotBounds ?? INITIAL_PLOT_BOUNDS,
       fail = (reasonEn: string, reasonZh: string) => ({
         ok: false,
         reasonEn,
@@ -480,10 +580,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       ![floor, col, row].every(Number.isInteger) ||
       floor < MIN_FLOOR ||
       floor > getMaxUnlockedFloor(s.stars, s.sandboxMode) ||
-      col < 0 ||
-      row < 0 ||
-      col >= GRID_COLS ||
-      row >= GRID_ROWS
+      col < b.minCol ||
+      row < b.minRow ||
+      col > b.maxCol ||
+      row > b.maxRow
     )
       return fail("Outside the available floor grid.", "超出可用樓層範圍。");
     if (tool === "select" || tool === "demolish") return { ok: true, cost: 0 };
@@ -502,21 +602,36 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           "This room is not allowed on this floor.",
           "此房間不適用於這一層。",
         );
-      if (col + width > GRID_COLS || row + depth > GRID_ROWS)
+      if (col + width > b.maxCol + 1 || row + depth > b.maxRow + 1)
         return fail(
-          "The room extends beyond the 10 × 10 floor.",
-          "房間超出 10 × 10 樓層範圍。",
+          "The room extends beyond the current land plot (expand land to build further!).",
+          "房間超出目前基地範圍（可先擴展基地面積！）。",
         );
-      if (isStairOpeningFromBelow(s.rooms, floor, col, row, width, depth))
+      if (isUpperOpeningFromBelow(s.rooms, floor, col, row, width, depth))
         return fail(
-          "This tile is an open stairwell for stairs rising from the floor below.",
-          "此格位為下方樓梯延伸上來的樓梯口，必須保持空位。",
+          "This space is occupied by a stairwell, car ramp, or 2-story hall rising from below.",
+          "此空間被下方樓梯、坡道或挑高兩層設施佔用。",
         );
       if (occupied(s.rooms, s.lifts, floor, col, row, width, depth))
         return fail(
           "Another room or lift occupies these tiles.",
           "此位置已有房間或升降機。",
         );
+      if ((d.heightFloors ?? 1) >= 2 || tool === "car_ramp") {
+        const maxUnlocked = getMaxUnlockedFloor(s.stars, s.sandboxMode);
+        if (floor + 1 > maxUnlocked) {
+          return fail(
+            `Requires unlocked ${formatFloorLabel(floor + 1)} above for 2-floor clearance.`,
+            `上方需解鎖 ${formatFloorLabel(floor + 1)} 以保留兩層空間。`,
+          );
+        }
+        if (occupied(s.rooms, s.lifts, floor + 1, col, row, width, depth)) {
+          return fail(
+            "Upper floor space above this 2-story hall / ramp must be clear.",
+            "此雙層挑高空間或坡道的正上方樓層必須保持空位。",
+          );
+        }
+      }
       if (tool === "stairs") {
         // Stairs/Escalators must sit NEXT TO a walkable corridor or lobby (never on/replacing one)
         const walkable = getWalkableCells(s.rooms);
@@ -582,10 +697,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           s.rooms.find((r) => roomContains(r, floor, col, row)) ??
           s.rooms.find(
             (r) =>
-              r.type === "stairs" &&
+              (r.type === "stairs" ||
+                r.type === "car_ramp" ||
+                (r.heightFloors ?? ROOM_DEFS[r.type].heightFloors ?? 1) >= 2) &&
               r.floor === floor - 1 &&
-              r.col === col &&
-              r.row === row,
+              col >= r.col &&
+              col < r.col + r.width &&
+              row >= r.row &&
+              row < r.row + r.depth,
           ),
         lift = s.lifts.find(
           (l) =>
@@ -620,7 +739,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     let fxCol = col;
     let fxRow = row;
     if (isRoomTool(s.activeTool)) {
-      const created = makeRoom(s.activeTool, floor, col, row, s.buildRotation);
+      // Combined Lobby & Corridor: placing "corridor" on Ground (0F) or Sky Lobby floors (5F, 10F, 15F) builds a Grand Lobby!
+      const resolvedType: RoomType =
+        s.activeTool === "corridor" && (floor === 0 || (floor > 0 && floor % 5 === 0))
+          ? "lobby"
+          : s.activeTool;
+      const created = makeRoom(resolvedType, floor, col, row, s.buildRotation);
+      // Tenants do not appear immediately: leaseable shops/offices/restaurants start vacant & dark until floor footfall attracts them!
+      if (isFootfallLeasedRoom(resolvedType)) {
+        created.vacant = true;
+        created.leaseProgress = 0;
+        created.leaseAppeal = 0;
+      }
       rooms = [...rooms, created];
       fxCol = created.col + (created.width - 1) / 2;
       fxRow = created.row + (created.depth - 1) / 2;
@@ -1217,8 +1347,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   loadDemoTower: () => {
     undoStack = [];
+    const demo = createDemoTowerState();
     set((s) => ({
-      ...createDemoTowerState(),
+      ...demo,
+      plotBounds: demo.plotBounds ?? { ...INITIAL_PLOT_BOUNDS },
       quarterlyReport: null, treasureFound: false,
       speed: 1,
       activeFloor: 0,
@@ -1236,8 +1368,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   startFreshTower: () => {
     undoStack = [];
+    const fresh = createFreshTowerState();
     set((s) => ({
-      ...createFreshTowerState(),
+      ...fresh,
+      plotBounds: fresh.plotBounds ?? { ...INITIAL_PLOT_BOUNDS },
       quarterlyReport: null, treasureFound: false,
       speed: 1,
       activeFloor: 0,

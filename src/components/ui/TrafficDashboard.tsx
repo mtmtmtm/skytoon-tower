@@ -153,7 +153,7 @@ function TrafficDashboardBody() {
   }
 
   return (
-    <aside className="fixed top-20 left-3 z-20 w-80 sm:w-[340px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
+    <aside className="fixed top-24 sm:top-20 left-2 right-2 sm:left-3 sm:right-auto z-20 sm:w-[340px] max-w-[calc(100vw-1rem)] max-h-[54dvh] sm:max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
       {/* Header */}
       <div className="px-3.5 py-2.5 bg-gradient-to-r from-indigo-500 to-sky-500 border-b-2 border-slate-800 flex items-center justify-between gap-2 text-white">
         <div className="flex items-center gap-2 min-w-0">

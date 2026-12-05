@@ -27,6 +27,8 @@ import {
   Sparkles,
   Tag,
   Trash2,
+  TreePine,
+  TrendingUp,
   User,
   Users,
   Wrench,
@@ -37,14 +39,18 @@ import {
   CONDO_BUYBACK_MULTIPLIER,
   CONDO_SALE_PRICE,
   FIRE_HELICOPTER_COST,
+  FOODCOURT_STYLES,
   formatFloorLabel,
   getMaxUnlockedFloor,
+  HOTEL_RESTAURANT_STYLES,
+  isFootfallLeasedRoom,
   isHotelRoomType,
   LIFT_DEFS,
   LIFT_POLICY_INFO,
   LIFT_ZONE_INFO,
   MIN_FLOOR,
   RENT_TIER_META,
+  RESIDENTIAL_STYLES,
   ROOM_DEFS,
   supportsRentTier,
 } from "@/game/constants";
@@ -56,6 +62,8 @@ import type {
   PersonRole,
   PersonState,
   RentTier,
+  RoomInstance,
+  RoomType,
   RouteStep,
   SynergyTag,
 } from "@/game/types";
@@ -64,6 +72,155 @@ import { useGameStore } from "@/store/useGameStore";
 const LIFT_POLICIES: LiftPolicy[] = ["balanced", "up_peak", "down_peak", "express_mall"];
 const LIFT_ZONES: LiftZoneMode[] = ["all", "low", "high", "odd", "even"];
 const RENT_TIERS: RentTier[] = ["low", "normal", "high"];
+
+const ADVISOR_TENANT_TYPES: ReadonlySet<RoomType> = new Set([
+  "commercial",
+  "residential",
+  "hotel",
+  "hotel_single",
+  "mall",
+  "foodcourt",
+  "cinema",
+  "ski",
+  "gym",
+  "pool",
+  "conference",
+  "hotel_restaurant",
+]);
+
+function getRealisticRoomStyleName(
+  room: RoomInstance,
+  lang: Language,
+): string | null {
+  const idx = Math.abs(Math.floor(room.variant)) % 4;
+  if (room.type === "foodcourt") {
+    const entry = FOODCOURT_STYLES[idx];
+    return entry ? (lang === "zh" ? entry.zh : entry.en) : null;
+  }
+  if (room.type === "hotel_restaurant") {
+    const entry = HOTEL_RESTAURANT_STYLES[idx];
+    return entry ? (lang === "zh" ? entry.zh : entry.en) : null;
+  }
+  if (room.type === "residential") {
+    const entry = RESIDENTIAL_STYLES[idx];
+    return entry ? (lang === "zh" ? entry.zh : entry.en) : null;
+  }
+  return null;
+}
+
+function evaluateFloorPlanningAdvisor(
+  room: RoomInstance,
+  floorFootfall: number,
+  lang: Language,
+) {
+  const tags = new Set<SynergyTag>(room.synergyTags ?? []);
+  const bonus = room.synergyBonus ?? 0;
+  const isTenant = ADVISOR_TENANT_TYPES.has(room.type);
+  const isLeased = isFootfallLeasedRoom(room.type);
+  const tips: string[] = [];
+
+  if (!room.connected) {
+    if (room.type === "carpark") {
+      tips.push(t(lang, "advisorTipConnectRoad"));
+    } else {
+      tips.push(t(lang, "advisorTipConnectCorridor"));
+    }
+  } else {
+    if (tags.has("no_hotel_counter")) {
+      tips.push(t(lang, "advisorTipAddHotelCounter"));
+    }
+    if (tags.has("noise_penalty")) {
+      tips.push(t(lang, "advisorTipRelocateNoise"));
+    }
+    if (isLeased && floorFootfall < 35) {
+      tips.push(t(lang, "advisorTipBoostFootfall"));
+    }
+    if (
+      (room.type === "commercial" ||
+        room.type === "residential" ||
+        isHotelRoomType(room.type)) &&
+      !tags.has("window_view")
+    ) {
+      tips.push(t(lang, "advisorTipOuterView"));
+    }
+    if (isTenant && !tags.has("garden_zen")) {
+      tips.push(t(lang, "advisorTipAddGarden"));
+    }
+    if (room.type === "commercial" && !tags.has("amenity_boost")) {
+      tips.push(t(lang, "advisorTipAddOfficeAmenity"));
+    }
+    if (isHotelRoomType(room.type) && !tags.has("hotel_amenity")) {
+      tips.push(t(lang, "advisorTipAddHotelAmenity"));
+    }
+    if (isTenant && !tags.has("restroom_comfort")) {
+      tips.push(t(lang, "advisorTipAddToilet"));
+    }
+    if (isTenant && !tags.has("security_calm")) {
+      tips.push(t(lang, "advisorTipAddSecurity"));
+    }
+    if (isTenant && !tags.has("medical_care")) {
+      tips.push(t(lang, "advisorTipAddMedical"));
+    }
+  }
+
+  let rating: "prime" | "good" | "fair" | "unattractive";
+  if (
+    !room.connected ||
+    tags.has("no_hotel_counter") ||
+    bonus < 0 ||
+    (isLeased && room.vacant && floorFootfall < 15)
+  ) {
+    rating = "unattractive";
+  } else if (
+    (isTenant &&
+      bonus >=
+        (room.type === "commercial" ||
+        room.type === "residential" ||
+        isHotelRoomType(room.type)
+          ? 24
+          : 16) &&
+      (!isLeased || floorFootfall >= 30)) ||
+    (!isTenant && room.connected)
+  ) {
+    rating = "prime";
+  } else if (bonus >= 10) {
+    rating = "good";
+  } else {
+    rating = "fair";
+  }
+
+  const ratingMeta =
+    rating === "prime"
+      ? {
+          label: t(lang, "advisorRatingPrime"),
+          badgeCls: "bg-emerald-300 text-emerald-950 border-emerald-800",
+          boxCls: "bg-emerald-50/85 border-emerald-700",
+        }
+      : rating === "good"
+        ? {
+            label: t(lang, "advisorRatingGood"),
+            badgeCls: "bg-sky-200 text-sky-950 border-sky-700",
+            boxCls: "bg-sky-50/85 border-sky-700",
+          }
+        : rating === "fair"
+          ? {
+              label: t(lang, "advisorRatingFair"),
+              badgeCls: "bg-amber-200 text-amber-950 border-amber-700",
+              boxCls: "bg-amber-50/85 border-amber-700",
+            }
+          : {
+              label: t(lang, "advisorRatingUnattractive"),
+              badgeCls: "bg-rose-200 text-rose-950 border-rose-700",
+              boxCls: "bg-rose-50/85 border-rose-700",
+            };
+
+  return {
+    rating,
+    ratingMeta,
+    tips: tips.slice(0, 3),
+    isOptimal: tips.length === 0,
+  };
+}
 
 function getRentTierLabel(lang: Language, tier: RentTier): string {
   const meta = RENT_TIER_META[tier];
@@ -94,6 +251,10 @@ function getSynergyTagLabel(lang: Language, tag: SynergyTag): string {
       return t(lang, "tagMedicalCare");
     case "hotel_amenity":
       return t(lang, "tagHotelAmenity");
+    case "garden_zen":
+      return t(lang, "tagGardenZen");
+    case "family_fun":
+      return t(lang, "tagFamilyFun");
     case "no_hotel_counter":
       return t(lang, "tagNoHotelCounter");
     case "noise_penalty":
@@ -148,6 +309,20 @@ function getPersonRoleMeta(lang: Language, role: PersonRole, isVip?: boolean) {
         badgeCls: "bg-red-100 text-red-900 border-red-500",
         icon: <Shield className="w-3.5 h-3.5 text-red-700" />,
       };
+    case "security_guard":
+      return {
+        label: t(lang, "roleSecurityGuard"),
+        headerBg: "#bfdbfe",
+        badgeCls: "bg-blue-100 text-blue-950 border-blue-500",
+        icon: <Shield className="w-3.5 h-3.5 text-blue-800" />,
+      };
+    case "cleaner":
+      return {
+        label: t(lang, "roleCleaner"),
+        headerBg: "#99f6e4",
+        badgeCls: "bg-teal-100 text-teal-950 border-teal-500",
+        icon: <Sparkles className="w-3.5 h-3.5 text-teal-700" />,
+      };
   }
 }
 
@@ -189,6 +364,7 @@ function InspectorPanelBody() {
   const rooms = useGameStore((s) => s.rooms);
   const lifts = useGameStore((s) => s.lifts);
   const people = useGameStore((s) => s.people);
+  const metrics = useGameStore((s) => s.metrics);
   const funds = useGameStore((s) => s.funds);
   const stars = useGameStore((s) => s.stars);
   const sandboxMode = useGameStore((s) => s.sandboxMode);
@@ -220,7 +396,7 @@ function InspectorPanelBody() {
     const netDaily = room.dailyRevenue - def.dailyUpkeep;
 
     return (
-      <aside className="fixed top-20 right-3 z-20 w-80 max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
+      <aside className="fixed bottom-[6.75rem] left-2 right-2 sm:top-20 sm:right-3 sm:left-auto sm:bottom-auto z-20 sm:w-80 max-w-[calc(100vw-1rem)] max-h-[42dvh] sm:max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div
           className="px-3.5 py-2.5 border-b-2 border-slate-800 flex items-center justify-between gap-2"
@@ -290,20 +466,110 @@ function InspectorPanelBody() {
             </div>
           )}
 
-          {/* Classic SimTower VACANT — FOR LEASE Warning Banner */}
-          {room.vacant && (
-            <div
-              role="alert"
-              className="bg-gradient-to-br from-amber-100 via-orange-100 to-rose-100 border-2 border-rose-700 rounded-xl p-2.5 space-y-1 text-rose-950 shadow-[0_2px_0_#9f1239]"
-            >
-              <div className="flex items-center gap-1.5 font-black text-xs tracking-wide text-rose-900">
-                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                <span>🏷️ {t(language, "vacantBannerTitle")}</span>
+          {/* Footfall Leasing Card for newly built vacant rooms OR classic SimTower Vacancy Banner */}
+          {room.vacant && room.leaseProgress !== undefined ? (
+            (() => {
+              const floorFootfall = Math.round(metrics.floorFootfall?.[room.floor] ?? 0);
+              const leaseAppeal = Math.max(0, Math.min(100, Math.round(room.leaseAppeal ?? 0)));
+              const leaseProgress = Math.max(
+                0,
+                Math.min(100, Math.round(room.leaseProgress ?? 0)),
+              );
+              const isLowTraffic = floorFootfall < 25 || leaseAppeal < 35;
+              return (
+                <div
+                  role="status"
+                  className="bg-gradient-to-br from-sky-50 via-indigo-50 to-amber-50 border-2 border-indigo-700 rounded-xl p-2.5 space-y-2 text-slate-900 shadow-[0_2px_0_#3730a3]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-xs text-indigo-950 flex items-center gap-1.5">
+                      <TrendingUp className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <span>{t(language, "footfallLeasingTitle")}</span>
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-black tabular-nums">
+                      {leaseProgress}%
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="bg-white/90 border border-indigo-300 rounded-lg px-2 py-1">
+                      <div className="text-[9px] font-extrabold uppercase text-slate-500">
+                        {t(language, "floorFootfallLabel")}
+                      </div>
+                      <div
+                        className={`text-sm font-black tabular-nums ${
+                          floorFootfall >= 30
+                            ? "text-emerald-700"
+                            : floorFootfall >= 15
+                              ? "text-amber-700"
+                              : "text-rose-700"
+                        }`}
+                      >
+                        {floorFootfall}
+                      </div>
+                    </div>
+                    <div className="bg-white/90 border border-indigo-300 rounded-lg px-2 py-1">
+                      <div className="text-[9px] font-extrabold uppercase text-slate-500">
+                        {t(language, "leaseAppealLabel")}
+                      </div>
+                      <div
+                        className={`text-sm font-black tabular-nums ${
+                          leaseAppeal >= 60
+                            ? "text-emerald-700"
+                            : leaseAppeal >= 35
+                              ? "text-amber-700"
+                              : "text-rose-700"
+                        }`}
+                      >
+                        {leaseAppeal}%
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[10px] font-extrabold text-slate-700">
+                      <span>{t(language, "tenantOpeningProgress")}</span>
+                      <span className="tabular-nums">{leaseProgress}%</span>
+                    </div>
+                    <div className="h-2.5 bg-white border border-slate-800/30 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          isLowTraffic
+                            ? "bg-amber-400"
+                            : "bg-gradient-to-r from-sky-400 to-emerald-400"
+                        }`}
+                        style={{ width: `${Math.max(3, leaseProgress)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <p
+                    className={`text-[10px] font-bold leading-snug ${
+                      isLowTraffic ? "text-amber-900" : "text-emerald-800"
+                    }`}
+                  >
+                    {isLowTraffic
+                      ? t(language, "footfallLowAdvice")
+                      : t(language, "footfallGoodAdvice")}
+                  </p>
+                </div>
+              );
+            })()
+          ) : (
+            room.vacant && (
+              <div
+                role="alert"
+                className="bg-gradient-to-br from-amber-100 via-orange-100 to-rose-100 border-2 border-rose-700 rounded-xl p-2.5 space-y-1 text-rose-950 shadow-[0_2px_0_#9f1239]"
+              >
+                <div className="flex items-center gap-1.5 font-black text-xs tracking-wide text-rose-900">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>🏷️ {t(language, "vacantBannerTitle")}</span>
+                </div>
+                <p className="text-[11px] font-bold leading-snug text-rose-950/90">
+                  {t(language, "vacantBannerHint")}
+                </p>
               </div>
-              <p className="text-[11px] font-bold leading-snug text-rose-950/90">
-                {t(language, "vacantBannerHint")}
-              </p>
-            </div>
+            )
           )}
 
           {/* Missing Hotel Counter Warning */}
@@ -388,23 +654,35 @@ function InspectorPanelBody() {
             </div>
           )}
 
-          {/* 2D Location, Footprint, Facing & Style Badges */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="px-2 py-1 rounded-xl bg-slate-800 text-white font-extrabold tabular-nums">
-              {formatFloorLabel(room.floor)} · ({room.col}, {room.row})
-            </span>
-            <span className="px-2 py-1 rounded-xl bg-indigo-100 border border-slate-800/30 font-extrabold text-indigo-950 tabular-nums">
-              {room.width}×{room.depth}
-            </span>
-            <span className="px-2 py-1 rounded-xl bg-sky-100 border border-slate-800/30 font-bold text-sky-950 flex items-center gap-1">
-              <Compass className="w-3 h-3 text-sky-700" />
-              {formatDirectionLabel(language, room.facing)}
-            </span>
-            <span className="px-2 py-1 rounded-xl bg-amber-100 border border-slate-800/30 font-bold text-slate-800 flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-amber-600" />
-              {t(language, "styleVariant")} #{room.variant + 1}
-            </span>
-          </div>
+          {/* 2D Location, Footprint, Facing & Realistic Style Name Badges */}
+          {(() => {
+            const realisticStyle = getRealisticRoomStyleName(room, language);
+            const heightFloors = room.heightFloors ?? def.heightFloors ?? 1;
+            return (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="px-2 py-1 rounded-xl bg-slate-800 text-white font-extrabold tabular-nums">
+                  {formatFloorLabel(room.floor)} · ({room.col}, {room.row})
+                </span>
+                <span className="px-2 py-1 rounded-xl bg-indigo-100 border border-slate-800/30 font-extrabold text-indigo-950 tabular-nums">
+                  {heightFloors > 1
+                    ? `${room.width}×${room.depth}×${heightFloors}`
+                    : `${room.width}×${room.depth}`}
+                </span>
+                <span className="px-2 py-1 rounded-xl bg-sky-100 border border-slate-800/30 font-bold text-sky-950 flex items-center gap-1">
+                  <Compass className="w-3 h-3 text-sky-700" />
+                  {formatDirectionLabel(language, room.facing)}
+                </span>
+                <span className="px-2 py-1 rounded-xl bg-amber-100 border border-slate-800/30 font-bold text-slate-900 flex items-center gap-1">
+                  <Sparkles className="w-3 h-3 text-amber-600 shrink-0" />
+                  <span>
+                    {realisticStyle
+                      ? realisticStyle
+                      : `${t(language, "styleVariant")} #${room.variant + 1}`}
+                  </span>
+                </span>
+              </div>
+            );
+          })()}
 
           {room.connected && !def.walkable && (
             <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-100 border border-emerald-400 text-[10px] font-extrabold text-emerald-800">
@@ -497,17 +775,20 @@ function InspectorPanelBody() {
                   <span
                     key={tag}
                     className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border inline-flex items-center gap-0.5 ${
-                      tag === "medical_care"
-                        ? "bg-red-100 text-red-900 border-red-500"
-                        : tag === "security_calm"
-                          ? "bg-blue-100 text-blue-900 border-blue-400"
-                          : tag === "restroom_comfort"
-                            ? "bg-cyan-100 text-cyan-900 border-cyan-400"
-                            : tag === "window_view" || tag === "amenity_boost" || tag === "hotel_amenity"
-                              ? "bg-emerald-100 text-emerald-900 border-emerald-400"
-                              : "bg-rose-100 text-rose-900 border-rose-400"
+                      tag === "garden_zen" || tag === "family_fun"
+                        ? "bg-emerald-100 text-emerald-950 border-emerald-500"
+                        : tag === "medical_care"
+                          ? "bg-red-100 text-red-900 border-red-500"
+                          : tag === "security_calm"
+                            ? "bg-blue-100 text-blue-900 border-blue-400"
+                            : tag === "restroom_comfort"
+                              ? "bg-cyan-100 text-cyan-900 border-cyan-400"
+                              : tag === "window_view" || tag === "amenity_boost" || tag === "hotel_amenity"
+                                ? "bg-emerald-100 text-emerald-900 border-emerald-400"
+                                : "bg-rose-100 text-rose-900 border-rose-400"
                     }`}
                   >
+                    {tag === "garden_zen" && <TreePine className="w-2.5 h-2.5 shrink-0 text-emerald-700" />}
                     {tag === "medical_care" && <HeartPulse className="w-2.5 h-2.5 shrink-0" />}
                     {getSynergyTagLabel(language, tag)}
                   </span>
@@ -521,6 +802,45 @@ function InspectorPanelBody() {
               </span>
             </div>
           </div>
+
+          {/* Floor-Planning Attractiveness & Logistics Advisor Card (Gemini UX Feature) */}
+          {!def.walkable && room.type !== "stairs" && (() => {
+            const floorFootfall = Math.round(metrics.floorFootfall?.[room.floor] ?? 0);
+            const advisor = evaluateFloorPlanningAdvisor(room, floorFootfall, language);
+            return (
+              <div
+                className={`border-2 rounded-xl p-2.5 space-y-1.5 ${advisor.ratingMeta.boxCls}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-black text-[11px] text-slate-900 flex items-center gap-1">
+                    <Lightbulb className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>{t(language, "advisorTitle")}</span>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-lg border text-[10px] font-black whitespace-nowrap ${advisor.ratingMeta.badgeCls}`}
+                  >
+                    {advisor.ratingMeta.label}
+                  </span>
+                </div>
+
+                {advisor.isOptimal ? (
+                  <p className="text-[11px] font-extrabold text-emerald-900 leading-snug flex items-start gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>{t(language, "advisorTipOptimal")}</span>
+                  </p>
+                ) : (
+                  <ul className="space-y-1 text-[11px] font-bold text-slate-800 leading-snug">
+                    {advisor.tips.map((tip, i) => (
+                      <li key={i} className="flex items-start gap-1.5">
+                        <span className="text-amber-700 font-black shrink-0">•</span>
+                        <span>{tip}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Condo Sale, Ongoing Management Fee & Owner Buyback Card */}
           {room.type === "residential" && (() => {
@@ -716,7 +1036,7 @@ function InspectorPanelBody() {
     }
 
     return (
-      <aside className="fixed top-20 right-3 z-20 w-80 max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
+      <aside className="fixed bottom-[6.75rem] left-2 right-2 sm:top-20 sm:right-3 sm:left-auto sm:bottom-auto z-20 sm:w-80 max-w-[calc(100vw-1rem)] max-h-[42dvh] sm:max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
         {/* Commuter Card Header */}
         <div
           className="px-3.5 py-2.5 border-b-2 border-slate-800 flex items-center justify-between gap-2"
@@ -767,19 +1087,30 @@ function InspectorPanelBody() {
             </div>
           )}
 
-          {/* Housekeeper / Firefighter Staff Duty Note */}
-          {(person.role === "housekeeper" || person.role === "firefighter") && (
+          {/* Staff Duty Note (Housekeeper, Firefighter, Security Guard, Cleaning Staff) */}
+          {(person.role === "housekeeper" ||
+            person.role === "firefighter" ||
+            person.role === "security_guard" ||
+            person.role === "cleaner") && (
             <div
               className={`border-2 rounded-xl p-2 flex items-start gap-2 ${
                 person.role === "housekeeper"
                   ? "bg-fuchsia-50 border-fuchsia-500 text-fuchsia-950"
-                  : "bg-red-50 border-red-600 text-red-950"
+                  : person.role === "firefighter"
+                    ? "bg-red-50 border-red-600 text-red-950"
+                    : person.role === "security_guard"
+                      ? "bg-blue-50 border-blue-600 text-blue-950"
+                      : "bg-teal-50 border-teal-600 text-teal-950"
               }`}
             >
               {person.role === "housekeeper" ? (
                 <Sparkles className="w-4 h-4 text-fuchsia-600 shrink-0 mt-0.5" />
-              ) : (
+              ) : person.role === "firefighter" ? (
                 <Flame className="w-4 h-4 text-red-600 fill-amber-300 shrink-0 mt-0.5" />
+              ) : person.role === "security_guard" ? (
+                <Shield className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+              ) : (
+                <Sparkles className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
               )}
               <div className="space-y-1">
                 <span className="inline-block px-1.5 py-0.5 rounded-md bg-slate-900 text-white text-[9px] font-black tracking-wide">
@@ -788,7 +1119,11 @@ function InspectorPanelBody() {
                 <p className="text-[11px] font-extrabold leading-snug">
                   {person.role === "housekeeper"
                     ? t(language, "housekeeperBadgeNote")
-                    : t(language, "firefighterBadgeNote")}
+                    : person.role === "firefighter"
+                      ? t(language, "firefighterBadgeNote")
+                      : person.role === "security_guard"
+                        ? t(language, "securityGuardBadgeNote")
+                        : t(language, "cleanerBadgeNote")}
                 </p>
               </div>
             </div>
@@ -1034,7 +1369,7 @@ function InspectorPanelBody() {
         : { label: t(language, "stateIdle"), cls: "bg-slate-200 text-slate-700" };
 
   return (
-    <aside className="fixed top-20 right-3 z-20 w-84 max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
+    <aside className="fixed bottom-[6.75rem] left-2 right-2 sm:top-20 sm:right-3 sm:left-auto sm:bottom-auto z-20 sm:w-84 max-w-[calc(100vw-1rem)] max-h-[42dvh] sm:max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
       {/* Header */}
       <div
         className="px-3.5 py-2.5 border-b-2 border-slate-800 flex items-center justify-between gap-2"

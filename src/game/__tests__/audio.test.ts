@@ -412,6 +412,9 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
     expect(() => playSound("quarter_report", false, 0.85)).not.toThrow();
     expect(() => playSound("treasure", false, 0.85)).not.toThrow();
     expect(() => playSound("santa_bells", false, 0.85)).not.toThrow();
+    expect(() => playSound("camera_shutter", false, 0.85)).not.toThrow();
+    expect(() => playSound("shop_open", false, 0.85)).not.toThrow();
+    expect(() => playSound("land_expand", false, 0.85)).not.toThrow();
     expect(() => setAmbientAudio(true, false, 0.6)).not.toThrow();
     expect(() => setAmbientAudio(false, true, 0)).not.toThrow();
     expect(() => updateLiftMotorAudio(2, 0.8, false, 0.85)).not.toThrow();
@@ -473,5 +476,101 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
     expect(activeCtx).not.toBeNull();
     expect(activeCtx!.oscillators.length).toBe(8);
     expect(activeCtx!.oscillators.every((o) => o.start.mock.calls.length === 1)).toBe(true);
+  });
+
+  it("plays camera_shutter, shop_open, and land_expand with mute, volume, and no AudioContext", () => {
+    installMockAudioContext();
+
+    playSound("camera_shutter", true, 0.9);
+    playSound("shop_open", true, 0.9);
+    playSound("land_expand", true, 0.9);
+    playSound("camera_shutter", false, 0.005);
+    playSound("shop_open", false, 0);
+    playSound("land_expand", false, 0.01);
+    expect(activeCtx).toBeNull();
+
+    // DSLR shutter: noise click + slap transient + body snap
+    playSound("camera_shutter", false, 1);
+    expect(activeCtx).not.toBeNull();
+    expect(activeCtx!.bufferSources.length).toBe(1);
+    expect(activeCtx!.bufferSources[0].start).toHaveBeenCalledTimes(1);
+    expect(activeCtx!.oscillators.length).toBe(2);
+    const fullVolPeak = activeCtx!.gains[0].gain.linearRampToValueAtTime.mock
+      .calls[0][0] as number;
+
+    // Not throttled — a second postcard export clicks again, scaled by volume
+    playSound("camera_shutter", false, 0.5);
+    expect(activeCtx!.bufferSources.length).toBe(2);
+    expect(activeCtx!.oscillators.length).toBe(4);
+    const halfVolPeak = activeCtx!.gains[3].gain.linearRampToValueAtTime.mock
+      .calls[0][0] as number;
+    expect(fullVolPeak).toBeGreaterThan(0);
+    expect(halfVolPeak).toBeCloseTo(fullVolPeak * 0.5, 5);
+
+    // Storefront bell (fundamental + partial) + bright major triad
+    const beforeShop = activeCtx!.oscillators.length;
+    playSound("shop_open", false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(beforeShop + 5);
+    expect(
+      activeCtx!.oscillators.slice(beforeShop).every((o) => o.start.mock.calls.length === 1),
+    ).toBe(true);
+
+    // Low-to-high expansion chord: each voice ramps upward
+    const beforeLand = activeCtx!.oscillators.length;
+    playSound("land_expand", false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(beforeLand + 4);
+    const landVoices = activeCtx!.oscillators.slice(beforeLand);
+    expect(landVoices.length).toBe(4);
+    for (const voice of landVoices) {
+      const startFreq = voice.frequency.setValueAtTime.mock.calls[0][0] as number;
+      const endFreq = voice.frequency.exponentialRampToValueAtTime.mock.calls[0][0] as number;
+      expect(endFreq).toBeGreaterThan(startFreq);
+      expect(voice.start).toHaveBeenCalledTimes(1);
+    }
+
+    // Missing createBuffer still snaps the shutter tones and does not throw
+    resetAudioState();
+    let minimalCtx: {
+      oscillators: Array<{ start: ReturnType<typeof vi.fn> }>;
+    } | null = null;
+    class MinimalAudioContext {
+      state: AudioContextState = "running";
+      currentTime = 3;
+      destination = {};
+      oscillators: Array<{ start: ReturnType<typeof vi.fn> }> = [];
+      constructor() {
+        minimalCtx = this;
+      }
+      createOscillator() {
+        const osc = {
+          type: "sine" as OscillatorType,
+          frequency: createMockParam(440),
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+        this.oscillators.push(osc);
+        return osc;
+      }
+      createGain() {
+        return { gain: createMockParam(1), connect: vi.fn(), disconnect: vi.fn() };
+      }
+      createBiquadFilter() {
+        return {
+          type: "lowpass" as BiquadFilterType,
+          frequency: createMockParam(1000),
+          Q: createMockParam(1),
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+      }
+    }
+    vi.stubGlobal("AudioContext", MinimalAudioContext);
+    expect(() => playSound("camera_shutter", false, 0.8)).not.toThrow();
+    expect(() => playSound("shop_open", false, 0.8)).not.toThrow();
+    expect(() => playSound("land_expand", false, 0.8)).not.toThrow();
+    expect(minimalCtx).not.toBeNull();
+    expect(minimalCtx!.oscillators.length).toBe(2 + 5 + 4);
   });
 });

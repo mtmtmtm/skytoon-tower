@@ -17,12 +17,12 @@ import {
   ChevronUp,
   CopyPlus,
   Crown,
-  DoorOpen,
   Dumbbell,
   Eye,
   Film,
   Flame,
   Footprints,
+  Gamepad2,
   Grid3X3,
   Heart,
   HeartPulse,
@@ -30,15 +30,21 @@ import {
   Layers,
   Lock,
   MousePointer2,
+  MoveHorizontal,
   Plane,
   Presentation,
   RotateCw,
   Route,
   Shield,
   ShoppingBag,
+  Smile,
+  Snowflake,
   Sparkles,
   TrainFront,
   Trash2,
+  TreePine,
+  TrendingUp,
+  Trophy,
   Undo2,
   Utensils,
   UtensilsCrossed,
@@ -49,12 +55,15 @@ import {
 import {
   formatFloorLabel,
   getMaxUnlockedFloor,
+  INITIAL_PLOT_BOUNDS,
+  LAND_EXPANSION_COST,
   LIFT_DEFS,
   MIN_FLOOR,
+  PLOT_LIMITS,
   ROOM_DEFS,
 } from "@/game/constants";
 import { formatCompactMoney, formatMoney, t } from "@/game/i18n";
-import type { BuildTool, CameraPreset, OverlayMode } from "@/game/types";
+import type { BuildTool, CameraPreset, CardinalDir, OverlayMode } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 
 interface ToolItem {
@@ -91,17 +100,32 @@ const TOOL_ITEMS: ToolItem[] = [
     labelKey: "toolCorridor",
     shortcut: "2",
     swatch: ROOM_DEFS.corridor.color,
-    icon: <Route className="w-4 h-4 text-slate-800" />,
+    icon: <Route className="w-4 h-4 text-slate-900" />,
     cost: ROOM_DEFS.corridor.cost,
   },
   {
-    tool: "lobby",
+    tool: "garden",
     group: "zones",
-    labelKey: "toolLobby",
-    shortcut: "3",
-    swatch: ROOM_DEFS.lobby.color,
-    icon: <DoorOpen className="w-4 h-4 text-amber-900" />,
-    cost: ROOM_DEFS.lobby.cost,
+    labelKey: "toolGarden",
+    swatch: ROOM_DEFS.garden.color,
+    icon: <TreePine className="w-4 h-4 text-emerald-950" />,
+    cost: ROOM_DEFS.garden.cost,
+  },
+  {
+    tool: "road",
+    group: "zones",
+    labelKey: "toolRoad",
+    swatch: ROOM_DEFS.road.color,
+    icon: <MoveHorizontal className="w-4 h-4 text-amber-300" />,
+    cost: ROOM_DEFS.road.cost,
+  },
+  {
+    tool: "car_ramp",
+    group: "zones",
+    labelKey: "toolCarRamp",
+    swatch: ROOM_DEFS.car_ramp.color,
+    icon: <TrendingUp className="w-4 h-4 text-amber-200" />,
+    cost: ROOM_DEFS.car_ramp.cost,
   },
   {
     tool: "carpark",
@@ -267,6 +291,42 @@ const TOOL_ITEMS: ToolItem[] = [
     minStars: ROOM_DEFS.cinema.minStars,
   },
   {
+    tool: "ski",
+    group: "zones",
+    labelKey: "toolSki",
+    swatch: ROOM_DEFS.ski.color,
+    icon: <Snowflake className="w-4 h-4 text-sky-950" />,
+    cost: ROOM_DEFS.ski.cost,
+    minStars: ROOM_DEFS.ski.minStars,
+  },
+  {
+    tool: "arcade",
+    group: "zones",
+    labelKey: "toolArcade",
+    swatch: ROOM_DEFS.arcade.color,
+    icon: <Gamepad2 className="w-4 h-4 text-fuchsia-950" />,
+    cost: ROOM_DEFS.arcade.cost,
+    minStars: ROOM_DEFS.arcade.minStars,
+  },
+  {
+    tool: "sport_center",
+    group: "zones",
+    labelKey: "toolSportCenter",
+    swatch: ROOM_DEFS.sport_center.color,
+    icon: <Trophy className="w-4 h-4 text-orange-950" />,
+    cost: ROOM_DEFS.sport_center.cost,
+    minStars: ROOM_DEFS.sport_center.minStars,
+  },
+  {
+    tool: "kid_center",
+    group: "zones",
+    labelKey: "toolKidCenter",
+    swatch: ROOM_DEFS.kid_center.color,
+    icon: <Smile className="w-4 h-4 text-amber-950" />,
+    cost: ROOM_DEFS.kid_center.cost,
+    minStars: ROOM_DEFS.kid_center.minStars,
+  },
+  {
     tool: "helipad",
     group: "services",
     labelKey: "toolHelipad",
@@ -360,6 +420,7 @@ export function BuildDock() {
   const rooms = useGameStore((s) => s.rooms);
   const lifts = useGameStore((s) => s.lifts);
   const metrics = useGameStore((s) => s.metrics);
+  const plotBounds = useGameStore((s) => s.plotBounds ?? INITIAL_PLOT_BOUNDS);
   const activeFloor = useGameStore((s) => s.activeFloor);
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
   const buildRotation = useGameStore((s) => s.buildRotation);
@@ -374,8 +435,19 @@ export function BuildDock() {
   const toggleCutaway = useGameStore((s) => s.toggleCutaway);
   const toggleBuildRotation = useGameStore((s) => s.toggleBuildRotation);
   const cloneFloorUp = useGameStore((s) => s.cloneFloorUp);
+  const expandPlot = useGameStore((s) => s.expandPlot);
   const undo = useGameStore((s) => s.undo);
   const canPlaceAt = useGameStore((s) => s.canPlaceAt);
+
+  const plotCols = plotBounds.maxCol - plotBounds.minCol + 1;
+  const plotRows = plotBounds.maxRow - plotBounds.minRow + 1;
+  const canAffordExpand = sandboxMode || funds >= LAND_EXPANSION_COST;
+  const canExpandDir = (dir: CardinalDir): boolean => {
+    if (dir === "n") return plotBounds.minRow > PLOT_LIMITS.minRow;
+    if (dir === "s") return plotBounds.maxRow < PLOT_LIMITS.maxRow;
+    if (dir === "w") return plotBounds.minCol > PLOT_LIMITS.minCol;
+    return plotBounds.maxCol < PLOT_LIMITS.maxCol;
+  };
 
   const [hoveredTool, setHoveredTool] = useState<ToolItem | null>(null);
 
@@ -529,7 +601,10 @@ export function BuildDock() {
       };
     }
     const def = ROOM_DEFS[item.tool];
-    const footprint = `${def.width}×${def.depth}`;
+    const footprint =
+      def.heightFloors && def.heightFloors > 1
+        ? `${def.width}×${def.depth}×${def.heightFloors}`
+        : `${def.width}×${def.depth}`;
     const range =
       def.minFloor === def.maxFloor
         ? `${t(language, "floorOnly")} ${formatFloorLabel(def.minFloor)}`
@@ -630,10 +705,10 @@ export function BuildDock() {
       {/* Floating Vertical Elevator Floor Control Pod */}
       <aside
         className={`fixed top-1/2 -translate-y-1/2 z-20 pointer-events-auto transition-all duration-200 ${
-          showDashboard ? "hidden sm:flex left-[22.25rem]" : "flex left-3"
+          showDashboard ? "hidden sm:flex left-[22.25rem]" : "flex left-1.5 sm:left-3"
         }`}
       >
-        <div className="toon-panel bg-[#fffdf7] rounded-2xl p-2 w-[82px] flex flex-col items-center gap-1.5">
+        <div className="toon-panel bg-[#fffdf7] rounded-2xl p-1.5 sm:p-2 w-[68px] sm:w-[82px] flex flex-col items-center gap-1 sm:gap-1.5 max-h-[62dvh] overflow-y-auto mobile-scroll">
           {/* Slice Cutaway vs Full Tower Toggle */}
           <button
             type="button"
@@ -719,7 +794,7 @@ export function BuildDock() {
           </button>
 
           {/* Scrollable Quick Floor Strip with Live Queue Dots */}
-          <div className="w-full max-h-44 overflow-y-auto flex flex-col gap-1 pr-0.5 pt-0.5 border-t border-slate-200">
+          <div className="w-full max-h-36 overflow-y-auto flex flex-col gap-1 pr-0.5 pt-0.5 border-t border-slate-200">
             {floorList.map((f) => {
               const isCurrent = f === activeFloor;
               const isBurningFloor = burningFloors.has(f);
@@ -769,18 +844,70 @@ export function BuildDock() {
               );
             })}
           </div>
+
+          {/* Expandable Complex Land Plot Mini-Control (+N / +S / +E / +W) */}
+          <div className="w-full pt-1.5 border-t border-slate-200 flex flex-col items-center gap-1">
+            <div className="w-full flex items-center justify-between px-0.5">
+              <span className="text-[9px] font-black uppercase tracking-wider text-slate-500">
+                {t(language, "expandPlotTitle")}
+              </span>
+              <span className="text-[10px] font-black text-indigo-800 tabular-nums">
+                {plotCols}×{plotRows}
+              </span>
+            </div>
+            <div className="w-full grid grid-cols-2 gap-1">
+              {(
+                [
+                  { dir: "n", label: "+N" },
+                  { dir: "s", label: "+S" },
+                  { dir: "w", label: "+W" },
+                  { dir: "e", label: "+E" },
+                ] as const
+              ).map(({ dir, label }) => {
+                const withinLimit = canExpandDir(dir);
+                const disabled = !withinLimit || !canAffordExpand;
+                return (
+                  <button
+                    key={dir}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => expandPlot(dir)}
+                    title={
+                      !withinLimit
+                        ? t(language, "expandMaxed")
+                        : `${t(language, "expandPlotHint")} (${label}) · ${
+                            sandboxMode
+                              ? t(language, "free")
+                              : formatMoney(LAND_EXPANSION_COST)
+                          }`
+                    }
+                    className={`toon-btn rounded-lg py-0.5 text-[9px] font-black tabular-nums ${
+                      disabled
+                        ? "bg-slate-100 text-slate-400 cursor-not-allowed opacity-65"
+                        : "bg-emerald-200 hover:bg-emerald-300 text-emerald-950"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="text-[9px] font-bold text-slate-500 tabular-nums leading-none">
+              {sandboxMode ? t(language, "free") : formatCompactMoney(LAND_EXPANSION_COST)}
+            </div>
+          </div>
         </div>
       </aside>
 
       {/* Bottom Dock Container */}
-      <div className="fixed bottom-2.5 left-2.5 right-2.5 z-30 pointer-events-none flex flex-col items-center gap-2">
+      <div className="fixed bottom-1.5 sm:bottom-2.5 left-1.5 sm:left-2.5 right-1.5 sm:right-2.5 z-30 pointer-events-none flex flex-col items-center gap-1.5 sm:gap-2 safe-bottom safe-x">
         {/* Row above dock: Tool Tooltip / Hovered Cell Pill (center) + Overlay & Camera Controls (right) */}
-        <div className="w-full flex flex-wrap items-end justify-between gap-2 px-0.5">
+        <div className="w-full flex flex-wrap items-end justify-between gap-1.5 sm:gap-2 px-0.5">
           {/* Left spacer on wide screens to keep hover pill nicely centered */}
           <div className="hidden lg:block lg:flex-1" />
 
-          {/* Center Info Pill: Dock Hover Card takes priority over Canvas Hover Cell */}
-          <div className="flex justify-center flex-1 min-w-[200px]">
+          {/* Center Info Pill: Dock Hover Card takes priority over Canvas Hover Cell (hidden on tiny phones unless cell hovered) */}
+          <div className="hidden sm:flex justify-center flex-1 min-w-[200px]">
             {hoveredTip ? (
               <div className="pointer-events-none toon-panel bg-[#fffdf7] rounded-2xl px-3.5 py-2 max-w-md text-left">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -806,8 +933,8 @@ export function BuildDock() {
             )}
           </div>
 
-          {/* Right Floating Cluster: Overlay Mode + Camera Presets */}
-          <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5 lg:flex-1">
+          {/* Right Floating Cluster: Overlay Mode + Camera Presets (horizontally swipeable on iPhone/mobile!) */}
+          <div className="pointer-events-auto flex items-center justify-end gap-1.5 lg:flex-1 max-w-full overflow-x-auto mobile-scroll">
             {/* Overlay Mode Switcher */}
             <div className="toon-panel bg-[#fffdf7] rounded-2xl p-1 flex items-center gap-1">
               <span className="text-[10px] font-extrabold uppercase text-slate-500 pl-1.5 pr-0.5 hidden sm:inline">
@@ -859,8 +986,8 @@ export function BuildDock() {
           </div>
         </div>
 
-        {/* Main Cartoon Build Dock */}
-        <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-3 py-2 max-w-full overflow-x-auto">
+        {/* Main Cartoon Build Dock (smooth touch swipe scrolling on iPhone/mobile!) */}
+        <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2 sm:px-3 py-1.5 sm:py-2 max-w-full overflow-x-auto mobile-scroll">
           <div className="flex items-end gap-3 w-max">
             {renderGroup("catTools", toolsGroup)}
             {/* Quick Factorio Authoring Controls: Rotate (R) & Undo (Ctrl+Z) */}

@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   BarChart3,
   Building2,
+  Camera,
   Car,
   Check,
   ChevronDown,
@@ -46,8 +47,44 @@ import {
   getSeasonLabel,
   t,
 } from "@/game/i18n";
-import type { RushPhase, Season } from "@/game/types";
+import { EXAMPLE_TOWERS, type ExampleTowerMeta } from "@/game/presets";
+import type { RushPhase, Season, WeatherType } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
+
+const PROVIDER_BADGE_STYLES: Record<ExampleTowerMeta["provider"], string> = {
+  Codex: "bg-emerald-200 text-emerald-950 border-emerald-700",
+  Gemini: "bg-sky-200 text-sky-950 border-sky-700",
+  "Claude Code": "bg-orange-200 text-orange-950 border-orange-700",
+  "Grok 4.7": "bg-violet-200 text-violet-950 border-violet-700",
+};
+
+const WEATHER_PILL_META: Record<
+  WeatherType,
+  { icon: string; labelKey: "weatherSunny" | "weatherRainy" | "weatherHeatwave"; hintKey: "weatherSunnyHint" | "weatherRainyHint" | "weatherHeatwaveHint"; cls: string }
+> = {
+  sunny: {
+    icon: "☀️",
+    labelKey: "weatherSunny",
+    hintKey: "weatherSunnyHint",
+    cls: "bg-amber-100 text-amber-950 border-amber-400",
+  },
+  rainy: {
+    icon: "🌧️",
+    labelKey: "weatherRainy",
+    hintKey: "weatherRainyHint",
+    cls: "bg-sky-200 text-sky-950 border-sky-600",
+  },
+  heatwave: {
+    icon: "🔥",
+    labelKey: "weatherHeatwave",
+    hintKey: "weatherHeatwaveHint",
+    cls: "bg-rose-200 text-rose-950 border-rose-600",
+  },
+};
+
+export interface TopBarProps {
+  onOpenShare?: () => void;
+}
 
 const SEASON_PILL_STYLES: Record<Season, string> = {
   spring: "bg-pink-100 text-pink-950 border-pink-400",
@@ -66,7 +103,7 @@ const RUSH_BADGE_STYLES: Record<RushPhase, string> = {
   nightlife: "bg-indigo-600 text-amber-200",
 };
 
-export function TopBar() {
+export function TopBar({ onOpenShare }: TopBarProps = {}) {
   const funds = useGameStore((s) => s.funds);
   const day = useGameStore((s) => s.day);
   const timeMinutes = useGameStore((s) => s.timeMinutes);
@@ -98,6 +135,7 @@ export function TopBar() {
   const toggleSandbox = useGameStore((s) => s.toggleSandbox);
   const setShowSaveModal = useGameStore((s) => s.setShowSaveModal);
   const loadDemoTower = useGameStore((s) => s.loadDemoTower);
+  const loadExampleTower = useGameStore((s) => s.loadExampleTower);
   const startFreshTower = useGameStore((s) => s.startFreshTower);
   const toggleMute = useGameStore((s) => s.toggleMute);
   const setMasterVolume = useGameStore((s) => s.setMasterVolume);
@@ -216,8 +254,8 @@ export function TopBar() {
   const seasonIcon = getSeasonIcon(metrics.season);
 
   return (
-    <header className="fixed top-2.5 left-2.5 right-2.5 z-30 pointer-events-none flex flex-col gap-2">
-      <div className="w-full flex flex-wrap items-start justify-between gap-2">
+    <header className="fixed top-2 sm:top-2.5 left-2 sm:left-2.5 right-2 sm:right-2.5 z-30 pointer-events-none flex flex-col gap-1.5 sm:gap-2 safe-top safe-x">
+      <div className="w-full flex flex-wrap items-start justify-between gap-1.5 sm:gap-2">
       {/* Left Cluster: Brand, Stars, Cash */}
       <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-full">
         {/* Brand Badge */}
@@ -644,6 +682,21 @@ export function TopBar() {
           <span aria-hidden="true">{seasonIcon}</span>
         </div>
 
+        {/* Crisp Weather Pill */}
+        {(() => {
+          const weather: WeatherType = metrics.weather ?? "sunny";
+          const wMeta = WEATHER_PILL_META[weather];
+          return (
+            <div
+              title={t(language, wMeta.hintKey)}
+              className={`flex items-center gap-1 border-2 rounded-xl px-2 py-0.5 text-xs font-extrabold whitespace-nowrap shadow-[0_2px_0_rgba(30,41,59,0.18)] ${wMeta.cls}`}
+            >
+              <span aria-hidden="true">{wMeta.icon}</span>
+              <span className="hidden sm:inline">{t(language, wMeta.labelKey)}</span>
+            </div>
+          );
+        })()}
+
         {/* Festive Pulsing Santa Flying Pill */}
         {metrics.santaActive && (
           <div
@@ -741,7 +794,20 @@ export function TopBar() {
           <span className="hidden lg:inline">{t(language, "savesBtn")}</span>
         </button>
 
-        {/* Demo / Fresh Tower Dropdown */}
+        {/* Social Media Postcard Share Button */}
+        {onOpenShare && (
+          <button
+            type="button"
+            onClick={onOpenShare}
+            title={t(language, "shareModalTitle")}
+            className="toon-btn rounded-xl px-2 py-1 text-xs font-extrabold bg-gradient-to-r from-sky-200 to-indigo-200 hover:brightness-95 text-slate-950 flex items-center gap-1 whitespace-nowrap"
+          >
+            <Camera className="w-3.5 h-3.5 text-indigo-700" />
+            <span className="hidden md:inline">{t(language, "shareBtn")}</span>
+          </button>
+        )}
+
+        {/* Demo / Fresh / Iconic 10F Example Towers Dropdown */}
         <div className="relative" ref={menuRef}>
           <button
             type="button"
@@ -758,16 +824,16 @@ export function TopBar() {
           </button>
 
           {towerMenuOpen && (
-            <div className="absolute right-0 top-full mt-2 w-48 toon-panel bg-[#fffdf7] rounded-2xl p-1.5 z-50 flex flex-col gap-1">
+            <div className="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-1.5rem)] toon-panel bg-[#fffdf7] rounded-2xl p-2 z-50 flex flex-col gap-1">
               <button
                 type="button"
                 onClick={() => {
                   loadDemoTower();
                   setTowerMenuOpen(false);
                 }}
-                className="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-extrabold text-slate-800 hover:bg-amber-100 flex items-center gap-2 transition-colors"
+                className="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-extrabold text-slate-800 hover:bg-amber-100 flex items-center gap-2 transition-colors cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                <Sparkles className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                 <span>{t(language, "demoTower")}</span>
               </button>
               <button
@@ -776,11 +842,44 @@ export function TopBar() {
                   startFreshTower();
                   setTowerMenuOpen(false);
                 }}
-                className="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-extrabold text-slate-800 hover:bg-sky-100 flex items-center gap-2 transition-colors"
+                className="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-extrabold text-slate-800 hover:bg-sky-100 flex items-center gap-2 transition-colors cursor-pointer"
               >
-                <Building2 className="w-3.5 h-3.5 text-sky-600" />
+                <Building2 className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                 <span>{t(language, "newTower")}</span>
               </button>
+
+              {/* Dedicated Iconic 10F Example Towers Section */}
+              <div className="mt-1 pt-1.5 border-t-2 border-slate-200 space-y-1">
+                <div className="px-2 text-[10px] font-black uppercase tracking-wider text-indigo-700 flex items-center gap-1">
+                  <Crown className="w-3 h-3 text-amber-600" />
+                  <span>{t(language, "exampleTowersHeader")}</span>
+                </div>
+                {EXAMPLE_TOWERS.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => {
+                      loadExampleTower(entry.id);
+                      setTowerMenuOpen(false);
+                    }}
+                    className="w-full text-left px-2.5 py-2 rounded-xl border border-slate-200/90 hover:border-slate-800 hover:bg-amber-50 transition-colors cursor-pointer space-y-0.5"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-black text-slate-900 truncate">
+                        {language === "zh" ? entry.nameZh : entry.nameEn}
+                      </span>
+                      <span
+                        className={`shrink-0 px-1.5 py-0.5 rounded-md border text-[9px] font-black leading-none ${PROVIDER_BADGE_STYLES[entry.provider]}`}
+                      >
+                        {entry.provider}
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-bold text-slate-600 leading-snug">
+                      {language === "zh" ? entry.subtitleZh : entry.subtitleEn}
+                    </div>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </div>

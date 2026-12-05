@@ -4,11 +4,12 @@
   createInitialVipInspection,
   getRotatedDimensions,
   INITIAL_FUNDS,
+  INITIAL_PLOT_BOUNDS,
   LIFT_DEFS,
   ROOM_DEFS,
   rotationToDir,
 } from "./constants";
-import { assignLiftBanks, updateRoomConnectivity } from "./pathfinding";
+import { assignLiftBanks, computeCarRoadPath, updateRoomConnectivity } from "./pathfinding";
 import {
   computeMetrics,
   createNotification,
@@ -20,18 +21,24 @@ import {
 } from "./simulation";
 import type {
   CarAgent,
+  ExampleTowerId,
   GameMetrics,
   GameNotification,
   LiftShaft,
   LiftType,
   ManagementContract,
   PersonAgent,
+  PlotBounds,
   RoomInstance,
   RoomType,
   TelemetrySample,
   VipInspectionState,
   VisualEffectEvent,
 } from "./types";
+import { createHkIfcTowerState } from "./examples/hkIfcPreset";
+import { createMarinaBayTowerState } from "./examples/marinaBayPreset";
+import { createTaipei101TowerState } from "./examples/taipei101Preset";
+import { createTokyoStationTowerState } from "./examples/tokyoStationPreset";
 
 export interface PresetTowerState {
   funds: number;
@@ -39,6 +46,7 @@ export interface PresetTowerState {
   timeMinutes: number;
   stars: number;
   sandboxMode: boolean;
+  plotBounds?: PlotBounds;
   rooms: RoomInstance[];
   lifts: LiftShaft[];
   people: PersonAgent[];
@@ -50,6 +58,55 @@ export interface PresetTowerState {
   visualEffects: VisualEffectEvent[];
   notifications: GameNotification[];
 }
+
+export interface ExampleTowerMeta {
+  id: ExampleTowerId;
+  nameEn: string;
+  nameZh: string;
+  subtitleEn: string;
+  subtitleZh: string;
+  provider: "Codex" | "Gemini" | "Claude Code" | "Grok 4.7";
+  floors: number;
+}
+
+export const EXAMPLE_TOWERS: ReadonlyArray<ExampleTowerMeta> = [
+  {
+    id: "hk_ifc",
+    nameEn: "Hong Kong IFC Complex",
+    nameZh: "香港國際金融中心 (IFC)",
+    subtitleEn: "Twin Finance & Four Seasons Complex · 10F",
+    subtitleZh: "金融商辦＋四季飯店雙塔複合體 · 10層",
+    provider: "Codex",
+    floors: 10,
+  },
+  {
+    id: "tokyo_station",
+    nameEn: "Tokyo Station Marunouchi",
+    nameZh: "東京車站丸之內複合體",
+    subtitleEn: "Metro Hub, Ramen Alley & Station Hotel · 10F",
+    subtitleZh: "地下捷運樞紐、拉麵一番街與車站飯店 · 10層",
+    provider: "Gemini",
+    floors: 10,
+  },
+  {
+    id: "marina_bay",
+    nameEn: "Marina Bay SkyPark Resort",
+    nameZh: "濱海灣金沙度假村",
+    subtitleEn: "Resort Mall, Twin Hotel & Rooftop Pool · 10F",
+    subtitleZh: "精品商場、飯店雙翼與頂樓無邊際泳池 · 10層",
+    provider: "Claude Code",
+    floors: 10,
+  },
+  {
+    id: "taipei_101",
+    nameEn: "Taipei 101 Sky Landmark",
+    nameZh: "台北 101 金融摩天大樓",
+    subtitleEn: "MRT Mall, Finance Offices & Sky Observatory · 10F",
+    subtitleZh: "捷運精品購物、金融總部與高空觀景台 · 10層",
+    provider: "Grok 4.7",
+    floors: 10,
+  },
+];
 
 export function makeRoom(
   type: RoomType,
@@ -68,6 +125,7 @@ export function makeRoom(
     row,
     width,
     depth,
+    ...(def.heightFloors ? { heightFloors: def.heightFloors } : {}),
     facing: rotationToDir(rotation),
     connected: false,
     occupants: 0,
@@ -143,18 +201,48 @@ function createTower(demo: boolean): PresetTowerState {
   lifts = assignLiftBanks(lifts);
 
   // Central east-west corridor spine (row 4) and front entrance spine (col 4, rows 5..9)
-  // Stairs sit BESIDE a walkable tile on f, keep (f+1, col, row) strictly empty as the open stairwell,
-  // and are U-shaped switchbacks: they arrive on the SAME side on floor f+1 into a connected walkable tile.
+  // On B1/B2 in Demo Tower, row 5..6 is our real Car Road + 1x1 Car Parks connected to the B1 West Car Gate (0, 5)!
   for (let f = minFloor; f <= maxFloor; f++) {
-    for (let c = 0; c < 10; c++)
-      rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, c, 4));
-    for (let r = 5; r < 10; r++)
-      rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, 4, r));
+    if (f >= 0) {
+      for (let c = 0; c < 10; c++)
+        rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, c, 4));
+      for (let r = 5; r < 10; r++)
+        rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, 4, r));
+    } else {
+      // Basement B1/B2: corridor along row 4 for lifts/stairs + real Car Road from West Gate (0, 5)!
+      for (let c = 0; c < 10; c++) rooms.push(makeRoom("corridor", f, c, 4));
+      if (f === -1) {
+        // B1 Car Road enters at West Gate (0, 5), keeps (-1, 5, 5) strictly open for B2 stair at (5,5),
+        // and connects cleanly to the B2 Car Ramp opening at (6..7, 5) and all 1x1 Car Parks!
+        for (const [rc, rr] of [
+          [0, 5], [1, 5], [2, 5], [2, 6], [3, 6], [4, 6], [4, 5], [5, 6], [6, 6], [7, 6], [8, 5], [9, 5],
+        ]) {
+          rooms.push(makeRoom("road", -1, rc, rr));
+        }
+        // 1x1 Car Park bays directly touching the B1 Car Road!
+        for (const [pc, pr] of [
+          [0, 6], [1, 6], [4, 7], [5, 7], [6, 7], [7, 7], [8, 6], [9, 6],
+        ]) {
+          rooms.push(makeRoom("carpark", -1, pc, pr));
+        }
+      } else {
+        // B2 Car Road connected to B1 via the 2x1 uphill/downhill Car Ramp at (6..7, 5)!
+        rooms.push(makeRoom("car_ramp", -2, 6, 5, 0));
+        for (const [rc, rr] of [
+          [4, 5], [4, 6], [5, 6], [6, 6], [7, 6], [8, 5], [9, 5],
+        ]) {
+          rooms.push(makeRoom("road", -2, rc, rr));
+        }
+        for (const [pc, pr] of [
+          [4, 7], [5, 7], [6, 7], [7, 7], [8, 6], [9, 6],
+        ]) {
+          rooms.push(makeRoom("carpark", -2, pc, pr));
+        }
+      }
+    }
   }
   if (demo) {
     // Staggered U-shaped stairs across B2..1F, all entered from and exiting onto the col-4 spine:
-    // - Even floors (B2, 0F) at (5,5) facing West (enter from (4,5) -> switchback -> exit (4,5) on f+1)
-    // - Odd floors (B1, 1F) at (3,5) facing East (enter from (4,5) -> switchback -> exit (4,5) on f+1)
     rooms.push(
       makeRoom("stairs", -2, 5, 5, 3),
       makeRoom("stairs", -1, 3, 5, 1),
@@ -163,16 +251,14 @@ function createTower(demo: boolean): PresetTowerState {
     );
   } else {
     // Starter 2-floor tower: 0F U-shaped stair at (5,5) faces West (enter from 0F lobby (4,5))
-    // and exits onto the SAME West side on 1F at the (4,5) corridor, keeping 1F (5,5) open!
     rooms.push(makeRoom("stairs", 0, 5, 5, 3));
   }
 
   if (demo) {
-    // Basement Car Parks + 2 Power & HVAC plants to keep the grid green with headroom
-    for (const f of [-2, -1]) {
-      rooms.push(makeRoom("carpark", f, 1, 2), makeRoom("carpark", f, 7, 2));
-    }
-    rooms.push(makeRoom("utility", -2, 1, 5), makeRoom("utility", -1, 1, 5));
+    // Power & HVAC plants on B2/B1 North side (row 2..3) to keep the grid green with headroom
+    rooms.push(makeRoom("utility", -2, 1, 2), makeRoom("utility", -1, 1, 2));
+    // Add a lush Sky Garden on Ground Floor plaza!
+    rooms.push(makeRoom("garden", 0, 3, 6), makeRoom("garden", 0, 5, 6));
 
     // Ground & 1F Mall + Food Court
     rooms.push(
@@ -237,11 +323,20 @@ function createTower(demo: boolean): PresetTowerState {
         );
       if (p) people.push(p);
     }
-    const parking = rooms.find((r) => r.type === "carpark")!;
+    // Spawn active Security Guard & Cleaning Staff patrolling Demo Tower!
+    const patrolDest = destinations[0] ?? lobby;
+    const guard = makePerson("security_guard", lobby, patrolDest, rooms, lifts);
+    if (guard) people.push(guard);
+    const cleaner = makePerson("cleaner", lobby, destinations[1] ?? patrolDest, rooms, lifts);
+    if (cleaner) people.push(cleaner);
+
+    const carparks = rooms.filter((r) => r.type === "carpark" && r.connected);
     const carPalette = ["#f59e0b", "#3b82f6", "#ef4444"];
     const carStyles: CarAgent["style"][] = ["sedan", "hatch", "taxi"];
-    for (let i = 0; i < 3; i++) {
-      const pos = getCarParkingSlotPos(parking, i);
+    for (let i = 0; i < Math.min(3, carparks.length); i++) {
+      const bay = carparks[i];
+      const pos = getCarParkingSlotPos(bay, 0);
+      const roadPath = computeCarRoadPath(bay, rooms, INITIAL_PLOT_BOUNDS) ?? undefined;
       cars.push({
         id: nextEntityId("car"),
         color: carPalette[i % carPalette.length],
@@ -251,17 +346,18 @@ function createTower(demo: boolean): PresetTowerState {
         y: 0,
         z: STREET_IN_Z,
         rotationY: -Math.PI / 2,
-        parkedRoomId: parking.id,
-        parkedFloor: parking.floor,
+        parkedRoomId: bay.id,
+        parkedFloor: bay.floor,
         parkedCol: pos.col,
         parkedRow: pos.row,
-        slotIndex: i,
+        slotIndex: 0,
         ownerPersonId: null,
         progress: 0.2,
+        roadPath,
       });
     }
   } else {
-    // Give the 2-floor starter tower immediate starter commuters so corridors & lift come alive
+    // Give the 2-floor starter tower immediate starter commuters + building staff!
     const lobby = rooms
       .filter((r) => r.floor === 0 && r.type === "lobby" && r.connected)
       .sort((a, b) => b.row - a.row || Math.abs(a.col - 4) - Math.abs(b.col - 4))[0];
@@ -280,6 +376,10 @@ function createTower(demo: boolean): PresetTowerState {
         );
         if (p) people.push(p);
       }
+      const guard = makePerson("security_guard", lobby, destinations[0], rooms, lifts);
+      if (guard) people.push(guard);
+      const cleaner = makePerson("cleaner", lobby, destinations[destinations.length - 1], rooms, lifts);
+      if (cleaner) people.push(cleaner);
     }
   }
 
@@ -290,6 +390,7 @@ function createTower(demo: boolean): PresetTowerState {
     timeMinutes: 8 * 60,
     stars: demo ? 2 : 1,
     sandboxMode: false,
+    plotBounds: { ...INITIAL_PLOT_BOUNDS },
     rooms,
     lifts,
     people,
@@ -327,4 +428,17 @@ export function createDemoTowerState(): PresetTowerState {
 
 export function createFreshTowerState(): PresetTowerState {
   return createTower(false);
+}
+
+export function createExampleTowerState(id: ExampleTowerId): PresetTowerState {
+  switch (id) {
+    case "hk_ifc":
+      return createHkIfcTowerState();
+    case "tokyo_station":
+      return createTokyoStationTowerState();
+    case "marina_bay":
+      return createMarinaBayTowerState();
+    case "taipei_101":
+      return createTaipei101TowerState();
+  }
 }

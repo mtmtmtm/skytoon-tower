@@ -141,13 +141,25 @@ function createTower(demo: boolean): PresetTowerState {
   lifts = assignLiftBanks(lifts);
 
   // Central east-west corridor spine (row 4) and front entrance spine (col 4, rows 5..9)
-  // Stairs sit BESIDE the corridor at (9, 3) facing South into (9, 4) — never replacing walkable corridor tiles!
+  // Stairs sit BESIDE the corridor (never replacing walkable tiles) and keep (f+1, col, row) strictly empty
+  // so the stairwell opening from the floor below is clearly visible and connects directly to the upper corridor!
   for (let f = minFloor; f <= maxFloor; f++) {
     for (let c = 0; c < 10; c++)
       rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, c, 4));
     for (let r = 5; r < 10; r++)
       rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, 4, r));
-    if (f <= (demo ? 1 : 0)) rooms.push(makeRoom("stairs", f, 9, 3, 0));
+  }
+  if (demo) {
+    // Staggered stairs across B2..1F so every floor above has an unobstructed empty stairwell opening beside row 4!
+    rooms.push(
+      makeRoom("stairs", -2, 9, 3, 0),
+      makeRoom("stairs", -1, 3, 3, 0),
+      makeRoom("stairs", 0, 9, 3, 0),
+      makeRoom("stairs", 1, 3, 3, 0),
+    );
+  } else {
+    // Starter 2-floor tower: 0F stair at (9,3) opens cleanly into empty (9,3) on 1F next to (9,4) corridor
+    rooms.push(makeRoom("stairs", 0, 9, 3, 0));
   }
 
   if (demo) {

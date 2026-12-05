@@ -156,6 +156,8 @@ export interface RouteStep {
   col: number;
   row: number;
   shaftId?: string;
+  stairCol?: number;
+  stairRow?: number;
 }
 
 export interface PersonAgent {

@@ -215,7 +215,8 @@ export function BuildGhost() {
       const w = width * TILE_SIZE;
       const d = depth * TILE_SIZE;
       const isFlatTile = activeTool === "corridor" || activeTool === "lobby";
-      const h = isFlatTile ? 0.34 : FLOOR_HEIGHT * 0.72;
+      const isStairs = activeTool === "stairs";
+      const h = isFlatTile ? 0.34 : isStairs ? FLOOR_HEIGHT - 0.08 : FLOOR_HEIGHT * 0.72;
       const centerCol = col + (width - 1) / 2;
       const centerRow = row + (depth - 1) / 2;
       const centerY = floorToWorldY(floor) + h / 2 + 0.04;
@@ -229,6 +230,7 @@ export function BuildGhost() {
         color,
         isDemolish: false,
         isValid: check.ok,
+        isStairs,
         showOrientationArrow: !isFlatTile,
         arrowLocalY: floorToWorldY(floor) - centerY + 0.22,
       };
@@ -271,6 +273,18 @@ export function BuildGhost() {
           </mesh>
 
           <GhostOutline width={ghostBox.w} height={ghostBox.h} depth={ghostBox.d} color={ghostBox.color} />
+
+          {/* Upper-floor stairwell opening indicator when placing Stairs/Escalator */}
+          {"isStairs" in ghostBox && ghostBox.isStairs && (
+            <group position={[0, ghostBox.h / 2 + 0.12, 0]}>
+              <GhostOutline
+                width={TILE_SIZE - 0.12}
+                height={0.22}
+                depth={TILE_SIZE - 0.12}
+                color={ghostBox.isValid ? "#818cf8" : "#fb7185"}
+              />
+            </group>
+          )}
 
           {/* Glowing emerald/cyan doorway orientation chevron arrow pointing in exact buildRotation direction */}
           {ghostBox.showOrientationArrow && (() => {

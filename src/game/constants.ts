@@ -257,8 +257,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     accentColor: "#6366f1",
     labelEn: "Escalator / Stairs",
     labelZh: "手扶梯 / 樓梯",
-    descEn: "Zero-wait 1×1 link to floor above (-1 kW). Build next to a Corridor or Lobby!",
-    descZh: "連接上下樓層免等電梯（耗電1 kW），必須建造在走廊或大廳旁！",
+    descEn: "Zero-wait 1×1 link to floor above (-1 kW). Keeps the tile above open & connects to a walkable corridor/lobby on both floors!",
+    descZh: "連接上下樓層免等電梯（耗電1 kW），上方樓層同格保留為樓梯口，且上下皆須連通走廊或大廳！",
   },
   utility: {
     type: "utility",

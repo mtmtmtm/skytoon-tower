@@ -813,7 +813,23 @@ export function stepSimulation(
     } else if (step.kind === "stairs") {
       p.state = "using_stairs";
       p.floor = moveToward(p.floor, step.toFloor, dt * 1.1);
+      const span = Math.abs(step.toFloor - step.fromFloor) || 1;
+      const t = Math.max(
+        0,
+        Math.min(1, Math.abs(p.floor - step.fromFloor) / span),
+      );
+      if (step.stairCol !== undefined && step.stairRow !== undefined) {
+        if (t < 0.5) {
+          movePerson(p, step.stairCol, step.stairRow, dt * 3.2);
+        } else {
+          movePerson(p, step.col, step.row, dt * 3.2);
+        }
+      } else {
+        movePerson(p, step.col, step.row, dt * 2.4);
+      }
       if (p.floor === step.toFloor) {
+        p.col = step.col;
+        p.row = step.row;
         p.route.shift();
         p.state = "walking";
       }

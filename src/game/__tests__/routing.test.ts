@@ -140,14 +140,33 @@ describe("2D corridor routes", () => {
     ).toBe(6);
   });
 
-  it("allows stairs beside corridors only when the floor above also has a walkable landing", () => {
+  it("allows stairs beside corridors only when the floor above has an adjacent walkable landing", () => {
     const rooms = [
-      room("corridor", 0, 2, 3),
+      room("lobby", 0, 2, 3),
       room("stairs", 0, 2, 2),
       room("corridor", 1, 2, 3),
     ];
     expect(computeRoute(0, 2, 3, 1, 2, 3, rooms, [])?.[0].kind).toBe("stairs");
+    expect(
+      updateRoomConnectivity(rooms, []).find((r) => r.type === "stairs")
+        ?.connected,
+    ).toBe(true);
+
+    // Without an adjacent walkable tile on floor 1, the stair is disconnected & unroutable
     expect(computeRoute(0, 2, 3, 1, 2, 3, rooms.slice(0, 2), [])).toBeNull();
+    expect(
+      updateRoomConnectivity(rooms.slice(0, 2), []).find(
+        (r) => r.type === "stairs",
+      )?.connected,
+    ).toBe(false);
+
+    // A corridor directly ON (1, 2, 2) instead of adjacent does NOT count as an adjacent upper landing
+    const coveredRooms = [
+      room("lobby", 0, 2, 3),
+      room("stairs", 0, 2, 2),
+      room("corridor", 1, 2, 2),
+    ];
+    expect(computeRoute(0, 2, 3, 1, 2, 2, coveredRooms, [])).toBeNull();
   });
 
   it("keeps distinct queue positions on corridor tiles around a bend", () => {

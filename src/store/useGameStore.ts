@@ -98,6 +98,20 @@ function span(floor: number, max: number, size: number) {
   return { minFloor, maxFloor };
 }
 
+function isStairOpeningFromBelow(
+  rooms: RoomInstance[],
+  floor: number,
+  col: number,
+  row: number,
+  width = 1,
+  depth = 1,
+) {
+  const rect = { col, row, width, depth };
+  return rooms.some(
+    (r) => r.type === "stairs" && r.floor === floor - 1 && overlaps(rect, r),
+  );
+}
+
 function occupied(
   rooms: RoomInstance[],
   lifts: LiftShaft[],
@@ -110,6 +124,7 @@ function occupied(
   const rect = { col, row, width, depth };
   return (
     rooms.some((r) => r.floor === floor && overlaps(rect, r)) ||
+    isStairOpeningFromBelow(rooms, floor, col, row, width, depth) ||
     lifts.some(
       (l) =>
         floor >= l.minFloor &&
@@ -464,6 +479,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           "The room extends beyond the 10 × 10 floor.",
           "房間超出 10 × 10 樓層範圍。",
         );
+      if (isStairOpeningFromBelow(s.rooms, floor, col, row, width, depth))
+        return fail(
+          "This tile is an open stairwell for stairs rising from the floor below.",
+          "此格位為下方樓梯延伸上來的樓梯口，必須保持空位。",
+        );
       if (occupied(s.rooms, s.lifts, floor, col, row, width, depth))
         return fail(
           "Another room or lift occupies these tiles.",
@@ -482,6 +502,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           return fail(
             "Stairs / Escalator must be built next to a corridor or lobby.",
             "手扶梯／樓梯必須建在走廊或大廳旁。",
+          );
+        }
+        // The matching tile on floor + 1 must remain strictly empty to show the rising stairwell opening!
+        const maxUnlocked = getMaxUnlockedFloor(s.stars, s.sandboxMode);
+        if (floor + 1 > maxUnlocked) {
+          return fail(
+            `Cannot open a stairwell above unlocked ${maxUnlocked}F.`,
+            `無法在已解鎖的 ${maxUnlocked}F 以上開設樓梯口。`,
+          );
+        }
+        if (occupied(s.rooms, s.lifts, floor + 1, col, row, 1, 1)) {
+          return fail(
+            "The tile on the floor above must be empty to show the rising stair.",
+            "正上方樓層的同格位必須保持空位，才能顯示延伸上來的樓梯。",
           );
         }
       }
@@ -516,7 +550,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const s = get();
     if (s.activeTool === "demolish") return s.demolishAt(floor, col, row);
     if (s.activeTool === "select") {
-      const room = s.rooms.find((r) => roomContains(r, floor, col, row)),
+      const room =
+          s.rooms.find((r) => roomContains(r, floor, col, row)) ??
+          s.rooms.find(
+            (r) =>
+              r.type === "stairs" &&
+              r.floor === floor - 1 &&
+              r.col === col &&
+              r.row === row,
+          ),
         lift = s.lifts.find(
           (l) =>
             l.col === col &&

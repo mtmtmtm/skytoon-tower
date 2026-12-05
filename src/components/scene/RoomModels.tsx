@@ -16,8 +16,8 @@ import {
   formatFloorLabel,
   rowToWorldZ,
 } from "@/game/constants";
-import type { LiftShaft, OverlayMode, RoomInstance } from "@/game/types";
-import { getLiftDoorCell, getRoomDoor } from "@/game/pathfinding";
+import type { CardinalDir, LiftShaft, OverlayMode, RoomInstance } from "@/game/types";
+import { getLiftDoorCell, getRoomDoor, getStairUpperLanding } from "@/game/pathfinding";
 import { useGameStore } from "@/store/useGameStore";
 import {
   CARTOON_PALETTE,
@@ -1407,15 +1407,18 @@ function FloorNumberMarkers({
 }
 
 /**
- * Full-Tower Glass Curtain-Wall Facade, Corner Pilasters, Spandrel Trims & Rooftop Crown
- * when cutawayEnabled === false (Full Tower mode). Keeps interiors clearly visible!
+ * Exterior Building Walls, Panoramic Curtain-Wall Windows, Corner Pilasters, Spandrel Trims & Rooftop Crown.
+ * Renders for BOTH Full Tower mode AND Floor Cutaway mode (showing cutaway exterior walls & glass windows
+ * on the displaying activeFloor so it always reads as a real enclosed building floor!).
  */
 function TowerStructureSlabs({
   maxBuiltFloor,
+  activeFloor,
   cutawayEnabled,
   nightGlow,
 }: {
   maxBuiltFloor: number;
+  activeFloor: number;
   cutawayEnabled: boolean;
   nightGlow: number;
 }) {
@@ -1428,27 +1431,69 @@ function TowerStructureSlabs({
     }
   });
 
-  if (cutawayEnabled) return null;
-
-  const topFloor = Math.max(0, maxBuiltFloor);
-  const aboveGroundFloors = topFloor + 1;
-  const facadeHeight = aboveGroundFloors * FLOOR_HEIGHT;
-  const facadeCenterY = facadeHeight / 2;
   const halfW = TOWER_WIDTH / 2;
   const halfD = TOWER_DEPTH / 2;
   const glassOffset = 0.14;
   const mullionOffsets = [-6.6, -2.2, 2.2, 6.6];
 
-  const spandrelFloors: number[] = [];
-  for (let f = 0; f <= topFloor + 1; f++) {
-    spandrelFloors.push(f);
-  }
-
   // Translucent sky-glass panel properties (warm golden sheen at night)
   const glassColor = nightGlow > 0.4 ? "#fde68a" : "#7dd3fc";
   const glassEmissive = "#fbbf24";
-  const glassEmissiveIntensity = nightGlow * 0.44;
-  const glassOpacity = 0.16 + nightGlow * 0.08;
+  const glassEmissiveIntensity = nightGlow * 0.48;
+  const glassOpacity = 0.2 + nightGlow * 0.1;
+
+  // Basement cutaway retaining walls when displaying B1 / B2
+  if (cutawayEnabled && activeFloor < 0) {
+    const baseY = floorToWorldY(activeFloor);
+    const wallH = FLOOR_HEIGHT * 0.7;
+    return (
+      <group position={[0, baseY, 0]}>
+        {/* North, West, East concrete basement retaining walls (South stays open for cutaway view) */}
+        <mesh
+          position={[0, wallH / 2, -halfD - glassOffset]}
+          receiveShadow
+          material={getToonMaterial("#475569")}
+        >
+          <boxGeometry args={[TOWER_WIDTH + 0.36, wallH, 0.2]} />
+          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+        </mesh>
+        <mesh
+          position={[-halfW - glassOffset, wallH / 2, 0]}
+          receiveShadow
+          material={getToonMaterial("#475569")}
+        >
+          <boxGeometry args={[0.2, wallH, TOWER_DEPTH + 0.36]} />
+          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+        </mesh>
+        <mesh
+          position={[halfW + glassOffset, wallH / 2, 0]}
+          receiveShadow
+          material={getToonMaterial("#475569")}
+        >
+          <boxGeometry args={[0.2, wallH, TOWER_DEPTH + 0.36]} />
+          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+        </mesh>
+      </group>
+    );
+  }
+
+  const topFloor = cutawayEnabled ? Math.max(0, activeFloor) : Math.max(0, maxBuiltFloor);
+  // In cutaway mode, slice the active displaying floor cleanly to 72% height so walls & windows show clearly without hiding interiors
+  const facadeHeight = cutawayEnabled
+    ? topFloor * FLOOR_HEIGHT + FLOOR_HEIGHT * 0.72
+    : (topFloor + 1) * FLOOR_HEIGHT;
+  const facadeCenterY = facadeHeight / 2;
+  const aboveGroundFloors = topFloor + 1;
+
+  const spandrelFloors: number[] = [];
+  for (let f = 0; f <= (cutawayEnabled ? topFloor : topFloor + 1); f++) {
+    spandrelFloors.push(f);
+  }
+
+  // Displaying floor knee-wall & panoramic window ribbon dimensions
+  const sliceBaseY = floorToWorldY(topFloor);
+  const kneeWallH = 0.56;
+  const windowRibbonH = FLOOR_HEIGHT * 0.72 - kneeWallH;
 
   return (
     <group>
@@ -1466,7 +1511,7 @@ function TowerStructureSlabs({
           receiveShadow
           material={getToonMaterial(CARTOON_PALETTE.trimCream)}
         >
-          <boxGeometry args={[0.42, facadeHeight + 0.24, 0.42]} />
+          <boxGeometry args={[0.42, facadeHeight + 0.12, 0.42]} />
           <Edges color={INK_OUTLINE_COLOR} threshold={15} />
         </mesh>
       ))}
@@ -1504,6 +1549,100 @@ function TowerStructureSlabs({
         );
       })}
 
+      {/* Displaying Floor Exterior Knee-Walls (North, West, East, plus flanking South walls on upper floors) */}
+      {cutawayEnabled && (
+        <group position={[0, sliceBaseY + kneeWallH / 2, 0]}>
+          {/* North exterior knee-wall */}
+          <mesh
+            position={[0, 0, -halfD - glassOffset]}
+            castShadow
+            receiveShadow
+            material={getToonMaterial(CARTOON_PALETTE.trimCream)}
+          >
+            <boxGeometry args={[TOWER_WIDTH + 0.24, kneeWallH, 0.18]} />
+            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+          </mesh>
+          {/* West exterior knee-wall */}
+          <mesh
+            position={[-halfW - glassOffset, 0, 0]}
+            castShadow
+            receiveShadow
+            material={getToonMaterial(CARTOON_PALETTE.trimCream)}
+          >
+            <boxGeometry args={[0.18, kneeWallH, TOWER_DEPTH + 0.24]} />
+            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+          </mesh>
+          {/* East exterior knee-wall */}
+          <mesh
+            position={[halfW + glassOffset, 0, 0]}
+            castShadow
+            receiveShadow
+            material={getToonMaterial(CARTOON_PALETTE.trimCream)}
+          >
+            <boxGeometry args={[0.18, kneeWallH, TOWER_DEPTH + 0.24]} />
+            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+          </mesh>
+          {/* South exterior knee-wall (leaves Ground entrance open at center cols 4..5!) */}
+          {topFloor > 0 ? (
+            <mesh
+              position={[0, 0, halfD + glassOffset]}
+              castShadow
+              receiveShadow
+              material={getToonMaterial(CARTOON_PALETTE.trimCream)}
+            >
+              <boxGeometry args={[TOWER_WIDTH + 0.24, kneeWallH * 0.78, 0.16]} />
+              <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+            </mesh>
+          ) : (
+            <>
+              <mesh
+                position={[-halfW * 0.56, 0, halfD + glassOffset]}
+                castShadow
+                material={getToonMaterial(CARTOON_PALETTE.trimCream)}
+              >
+                <boxGeometry args={[TOWER_WIDTH * 0.44, kneeWallH * 0.78, 0.16]} />
+                <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+              </mesh>
+              <mesh
+                position={[halfW * 0.56, 0, halfD + glassOffset]}
+                castShadow
+                material={getToonMaterial(CARTOON_PALETTE.trimCream)}
+              >
+                <boxGeometry args={[TOWER_WIDTH * 0.44, kneeWallH * 0.78, 0.16]} />
+                <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+              </mesh>
+            </>
+          )}
+          {/* Crisp top window frame rail along the sliced displaying floor */}
+          <mesh
+            position={[0, windowRibbonH + kneeWallH / 2, -halfD - glassOffset]}
+            material={getToonMaterial("#334155")}
+          >
+            <boxGeometry args={[TOWER_WIDTH + 0.26, 0.08, 0.12]} />
+          </mesh>
+          <mesh
+            position={[-halfW - glassOffset, windowRibbonH + kneeWallH / 2, 0]}
+            material={getToonMaterial("#334155")}
+          >
+            <boxGeometry args={[0.12, 0.08, TOWER_DEPTH + 0.26]} />
+          </mesh>
+          <mesh
+            position={[halfW + glassOffset, windowRibbonH + kneeWallH / 2, 0]}
+            material={getToonMaterial("#334155")}
+          >
+            <boxGeometry args={[0.12, 0.08, TOWER_DEPTH + 0.26]} />
+          </mesh>
+          {topFloor > 0 && (
+            <mesh
+              position={[0, windowRibbonH + kneeWallH / 2, halfD + glassOffset]}
+              material={getToonMaterial("#334155")}
+            >
+              <boxGeometry args={[TOWER_WIDTH + 0.26, 0.08, 0.12]} />
+            </mesh>
+          )}
+        </group>
+      )}
+
       {/* Sleek Vertical Facade Mullions */}
       {mullionOffsets.map((offset, idx) => (
         <group key={`mullion-${idx}`}>
@@ -1512,14 +1651,18 @@ function TowerStructureSlabs({
             position={[offset, facadeCenterY, -halfD - glassOffset]}
             material={getToonMaterial("#cbd5e1")}
           >
-            <boxGeometry args={[0.08, facadeHeight, 0.08]} />
+            <boxGeometry args={[0.09, facadeHeight, 0.09]} />
           </mesh>
           {aboveGroundFloors > 1 && (
             <mesh
-              position={[offset, FLOOR_HEIGHT + (facadeHeight - FLOOR_HEIGHT) / 2, halfD + glassOffset]}
+              position={[
+                offset,
+                FLOOR_HEIGHT + (facadeHeight - FLOOR_HEIGHT) / 2,
+                halfD + glassOffset,
+              ]}
               material={getToonMaterial("#cbd5e1")}
             >
-              <boxGeometry args={[0.08, facadeHeight - FLOOR_HEIGHT, 0.08]} />
+              <boxGeometry args={[0.09, Math.max(0.2, facadeHeight - FLOOR_HEIGHT), 0.09]} />
             </mesh>
           )}
           {/* West & East */}
@@ -1527,21 +1670,21 @@ function TowerStructureSlabs({
             position={[-halfW - glassOffset, facadeCenterY, offset]}
             material={getToonMaterial("#cbd5e1")}
           >
-            <boxGeometry args={[0.08, facadeHeight, 0.08]} />
+            <boxGeometry args={[0.09, facadeHeight, 0.09]} />
           </mesh>
           <mesh
             position={[halfW + glassOffset, facadeCenterY, offset]}
             material={getToonMaterial("#cbd5e1")}
           >
-            <boxGeometry args={[0.08, facadeHeight, 0.08]} />
+            <boxGeometry args={[0.09, facadeHeight, 0.09]} />
           </mesh>
         </group>
       ))}
 
-      {/* Translucent Tinted Sky-Glass Curtain-Wall Panels (interiors remain clearly visible!) */}
+      {/* Translucent Tinted Sky-Glass Curtain-Wall Windows (interiors remain clearly visible!) */}
       {/* North face */}
       <mesh position={[0, facadeCenterY, -halfD - glassOffset + 0.02]}>
-        <boxGeometry args={[TOWER_WIDTH, facadeHeight - 0.12, 0.05]} />
+        <boxGeometry args={[TOWER_WIDTH, Math.max(0.2, facadeHeight - 0.12), 0.05]} />
         <meshStandardMaterial
           color={glassColor}
           emissive={glassEmissive}
@@ -1555,7 +1698,7 @@ function TowerStructureSlabs({
       </mesh>
       {/* West face */}
       <mesh position={[-halfW - glassOffset + 0.02, facadeCenterY, 0]}>
-        <boxGeometry args={[0.05, facadeHeight - 0.12, TOWER_DEPTH]} />
+        <boxGeometry args={[0.05, Math.max(0.2, facadeHeight - 0.12), TOWER_DEPTH]} />
         <meshStandardMaterial
           color={glassColor}
           emissive={glassEmissive}
@@ -1569,7 +1712,7 @@ function TowerStructureSlabs({
       </mesh>
       {/* East face */}
       <mesh position={[halfW + glassOffset - 0.02, facadeCenterY, 0]}>
-        <boxGeometry args={[0.05, facadeHeight - 0.12, TOWER_DEPTH]} />
+        <boxGeometry args={[0.05, Math.max(0.2, facadeHeight - 0.12), TOWER_DEPTH]} />
         <meshStandardMaterial
           color={glassColor}
           emissive={glassEmissive}
@@ -1581,7 +1724,49 @@ function TowerStructureSlabs({
           depthWrite={false}
         />
       </mesh>
-      {/* South face above Ground Floor (keeps Ground Lobby front entrance welcoming & open!) */}
+      {/* South face windows: flanking storefront windows on Ground Floor + full panoramic glazing above */}
+      {cutawayEnabled && topFloor === 0 && (
+        <>
+          <mesh
+            position={[
+              -halfW * 0.56,
+              kneeWallH + windowRibbonH / 2,
+              halfD + glassOffset - 0.02,
+            ]}
+          >
+            <boxGeometry args={[TOWER_WIDTH * 0.44, Math.max(0.2, windowRibbonH - 0.06), 0.05]} />
+            <meshStandardMaterial
+              color={glassColor}
+              emissive={glassEmissive}
+              emissiveIntensity={glassEmissiveIntensity}
+              transparent
+              opacity={glassOpacity * 0.85}
+              roughness={0.15}
+              metalness={0.1}
+              depthWrite={false}
+            />
+          </mesh>
+          <mesh
+            position={[
+              halfW * 0.56,
+              kneeWallH + windowRibbonH / 2,
+              halfD + glassOffset - 0.02,
+            ]}
+          >
+            <boxGeometry args={[TOWER_WIDTH * 0.44, Math.max(0.2, windowRibbonH - 0.06), 0.05]} />
+            <meshStandardMaterial
+              color={glassColor}
+              emissive={glassEmissive}
+              emissiveIntensity={glassEmissiveIntensity}
+              transparent
+              opacity={glassOpacity * 0.85}
+              roughness={0.15}
+              metalness={0.1}
+              depthWrite={false}
+            />
+          </mesh>
+        </>
+      )}
       {aboveGroundFloors > 1 && (
         <mesh
           position={[
@@ -1590,83 +1775,98 @@ function TowerStructureSlabs({
             halfD + glassOffset - 0.02,
           ]}
         >
-          <boxGeometry args={[TOWER_WIDTH, facadeHeight - FLOOR_HEIGHT - 0.12, 0.05]} />
+          <boxGeometry
+            args={[TOWER_WIDTH, Math.max(0.2, facadeHeight - FLOOR_HEIGHT - 0.12), 0.05]}
+          />
           <meshStandardMaterial
             color={glassColor}
             emissive={glassEmissive}
             emissiveIntensity={glassEmissiveIntensity}
             transparent
-            opacity={glassOpacity}
+            opacity={glassOpacity * 0.85}
             roughness={0.15}
             metalness={0.1}
             depthWrite={false}
           />
         </mesh>
       )}
-      {/* Welcoming Ground Floor South Entrance Canopy */}
-      <mesh
-        position={[0, FLOOR_HEIGHT - 0.12, halfD + 0.65]}
-        castShadow
-        material={getToonMaterial("#f59e0b")}
-      >
-        <boxGeometry args={[TILE_SIZE * 2.6, 0.18, 1.15]} />
-        <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-      </mesh>
+      {/* Welcoming Ground Floor South Entrance Canopy (visible when showing Ground or Full Tower) */}
+      {(!cutawayEnabled || activeFloor >= 1) && (
+        <mesh
+          position={[0, FLOOR_HEIGHT - 0.12, halfD + 0.65]}
+          castShadow
+          material={getToonMaterial("#f59e0b")}
+        >
+          <boxGeometry args={[TILE_SIZE * 2.6, 0.18, 1.15]} />
+          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+        </mesh>
+      )}
 
-      {/* Rooftop Parapet Crown & Blinking Aviation Beacon above top floor */}
-      <group position={[0, floorToWorldY(topFloor + 1), 0]}>
-        {/* Main crown cornice slab */}
-        <mesh
-          position={[0, 0.18, 0]}
-          castShadow
-          receiveShadow
-          material={getToonMaterial(CARTOON_PALETTE.trimCream)}
-        >
-          <boxGeometry args={[TOWER_WIDTH + 0.72, 0.36, TOWER_DEPTH + 0.72]} />
-          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-        </mesh>
-        {/* Stylized rooftop accent band */}
-        <mesh position={[0, 0.44, 0]} castShadow material={getToonMaterial("#38bdf8")}>
-          <boxGeometry args={[TOWER_WIDTH - 0.8, 0.18, TOWER_DEPTH - 0.8]} />
-          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-        </mesh>
-        {/* Rooftop spire */}
-        <mesh
-          position={[0, 1.6, -TOWER_DEPTH * 0.25]}
-          castShadow
-          material={getToonMaterial("#64748b")}
-        >
-          <cylinderGeometry args={[0.1, 0.26, 2.3, 8]} />
-        </mesh>
-        <mesh position={[0, 2.84, -TOWER_DEPTH * 0.25]}>
-          <sphereGeometry args={[0.22, 10, 10]} />
-          <meshStandardMaterial
-            ref={beaconMatRef}
-            color="#ef4444"
-            emissive="#ef4444"
-            emissiveIntensity={1.2}
-          />
-        </mesh>
-      </group>
+      {/* Rooftop Parapet Crown & Blinking Aviation Beacon (Full Tower mode only) */}
+      {!cutawayEnabled && (
+        <group position={[0, floorToWorldY(topFloor + 1), 0]}>
+          {/* Main crown cornice slab */}
+          <mesh
+            position={[0, 0.18, 0]}
+            castShadow
+            receiveShadow
+            material={getToonMaterial(CARTOON_PALETTE.trimCream)}
+          >
+            <boxGeometry args={[TOWER_WIDTH + 0.72, 0.36, TOWER_DEPTH + 0.72]} />
+            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+          </mesh>
+          {/* Stylized rooftop accent band */}
+          <mesh position={[0, 0.44, 0]} castShadow material={getToonMaterial("#38bdf8")}>
+            <boxGeometry args={[TOWER_WIDTH - 0.8, 0.18, TOWER_DEPTH - 0.8]} />
+            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+          </mesh>
+          {/* Rooftop spire */}
+          <mesh
+            position={[0, 1.6, -TOWER_DEPTH * 0.25]}
+            castShadow
+            material={getToonMaterial("#64748b")}
+          >
+            <cylinderGeometry args={[0.1, 0.26, 2.3, 8]} />
+          </mesh>
+          <mesh position={[0, 2.84, -TOWER_DEPTH * 0.25]}>
+            <sphereGeometry args={[0.22, 10, 10]} />
+            <meshStandardMaterial
+              ref={beaconMatRef}
+              color="#ef4444"
+              emissive="#ef4444"
+              emissiveIntensity={1.2}
+            />
+          </mesh>
+        </group>
+      )}
     </group>
   );
 }
 
-/** Leave real openings for lift wells instead of drawing concrete through cabins. */
+/** Leave real openings for lift wells AND stairwells rising from the floor below! */
 function FloorSlab({
   floor,
   activeFloor,
   lifts,
+  rooms,
 }: {
   floor: number;
   activeFloor: number;
   lifts: LiftShaft[];
+  rooms: RoomInstance[];
 }) {
-  const holesKey = lifts
-    .filter((shaft) => shaft.minFloor <= floor && shaft.maxFloor >= floor)
-    .map((shaft) => `${shaft.col},${shaft.row}`)
-    .sort()
-    .join(";");
+  const holeCells = new Set<string>();
+  for (const shaft of lifts) {
+    if (shaft.minFloor <= floor && shaft.maxFloor >= floor) {
+      holeCells.add(`${shaft.col},${shaft.row}`);
+    }
+  }
+  for (const room of rooms) {
+    if (room.type === "stairs" && room.floor === floor - 1) {
+      holeCells.add(`${room.col},${room.row}`);
+    }
+  }
+  const holesKey = Array.from(holeCells).sort().join(";");
   const geometry = useMemo(() => {
     const halfWidth = TOWER_WIDTH / 2 + 0.09;
     const halfDepth = TOWER_DEPTH / 2 + 0.09;
@@ -1702,6 +1902,167 @@ function FloorSlab({
         floor < 0 ? "#475569" : floor === activeFloor ? "#e2e8f0" : "#cbd5e1",
       )}
     />
+  );
+}
+
+/**
+ * Architectural open stairwell collar & safety guardrails rendered on the floor ABOVE a stair (stair.floor + 1).
+ * The tile stays strictly empty so the rising stair from the floor below is clearly visible;
+ * guardrails enclose the 3 non-walkway sides while leaving the side connected to a walkable corridor/lobby open!
+ */
+function StairUpperOpening({
+  stair,
+  openDir,
+  isSelected,
+  isActiveFloor,
+  onSelect,
+}: {
+  stair: RoomInstance;
+  openDir: CardinalDir | null;
+  isSelected: boolean;
+  isActiveFloor: boolean;
+  onSelect: (id: string) => void;
+}) {
+  const warningSpriteRef = useRef<THREE.Sprite | null>(null);
+  const warningTexture = useMemo(
+    () => getSpeechBubbleTexture("!", "#f59e0b", "#ffffff"),
+    [],
+  );
+
+  useFrame(({ clock }) => {
+    if (warningSpriteRef.current) {
+      const t = clock.getElapsedTime();
+      warningSpriteRef.current.position.y = 1.12 + Math.sin(t * 4.2) * 0.08;
+    }
+  });
+
+  const upperFloor = stair.floor + 1;
+  const x = colToWorldX(stair.col);
+  const y = floorToWorldY(upperFloor);
+  const z = rowToWorldZ(stair.row);
+  const half = (TILE_SIZE - 0.14) / 2;
+  const rimThick = 0.09;
+  const railH = 0.56;
+  const isConnected = openDir !== null;
+  const trimColor = isSelected ? "#facc15" : isConnected ? "#6366f1" : "#f59e0b";
+
+  const sides: Array<{
+    dir: CardinalDir;
+    pos: [number, number, number];
+    rimArgs: [number, number, number];
+    railArgs: [number, number, number];
+    glassArgs: [number, number, number];
+  }> = [
+    {
+      dir: "n",
+      pos: [0, 0, -half],
+      rimArgs: [TILE_SIZE - 0.06, 0.07, rimThick],
+      railArgs: [TILE_SIZE - 0.14, 0.07, 0.07],
+      glassArgs: [TILE_SIZE - 0.22, railH - 0.1, 0.03],
+    },
+    {
+      dir: "s",
+      pos: [0, 0, half],
+      rimArgs: [TILE_SIZE - 0.06, 0.07, rimThick],
+      railArgs: [TILE_SIZE - 0.14, 0.07, 0.07],
+      glassArgs: [TILE_SIZE - 0.22, railH - 0.1, 0.03],
+    },
+    {
+      dir: "w",
+      pos: [-half, 0, 0],
+      rimArgs: [rimThick, 0.07, TILE_SIZE - 0.06],
+      railArgs: [0.07, 0.07, TILE_SIZE - 0.14],
+      glassArgs: [0.03, railH - 0.1, TILE_SIZE - 0.22],
+    },
+    {
+      dir: "e",
+      pos: [half, 0, 0],
+      rimArgs: [rimThick, 0.07, TILE_SIZE - 0.06],
+      railArgs: [0.07, 0.07, TILE_SIZE - 0.14],
+      glassArgs: [0.03, railH - 0.1, TILE_SIZE - 0.22],
+    },
+  ];
+
+  return (
+    <group
+      position={[x, y, z]}
+      onClick={(e) => {
+        if (useGameStore.getState().activeTool !== "select") return;
+        e.stopPropagation();
+        onSelect(stair.id);
+      }}
+    >
+      {/* 4 corner guardrail posts */}
+      {[
+        [-half, -half],
+        [half, -half],
+        [-half, half],
+        [half, half],
+      ].map(([px, pz], idx) => (
+        <mesh
+          key={`post-${idx}`}
+          position={[px, railH / 2 + 0.02, pz]}
+          material={getToonMaterial("#334155")}
+        >
+          <boxGeometry args={[0.09, railH + 0.04, 0.09]} />
+        </mesh>
+      ))}
+
+      {/* Floor opening rim + safety glass guardrails (connected walkable side stays OPEN!) */}
+      {sides.map((side) => {
+        const isOpenEntry = side.dir === openDir;
+        return (
+          <group key={side.dir} position={side.pos}>
+            {/* Crisp floor cutout collar rim */}
+            <mesh
+              position={[0, 0.035, 0]}
+              material={getToonMaterial(isOpenEntry ? "#818cf8" : trimColor)}
+            >
+              <boxGeometry args={side.rimArgs} />
+              <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+            </mesh>
+            {isOpenEntry ? (
+              /* Glowing step-off threshold bar into adjacent walkable corridor/lobby */
+              <mesh position={[0, 0.075, 0]}>
+                <boxGeometry args={side.railArgs} />
+                <meshStandardMaterial
+                  color="#34d399"
+                  emissive="#10b981"
+                  emissiveIntensity={isActiveFloor ? 0.9 : 0.35}
+                />
+              </mesh>
+            ) : (
+              /* Safety glass balustrade + indigo top handrail on enclosed sides */
+              <>
+                <mesh position={[0, railH / 2 + 0.02, 0]}>
+                  <boxGeometry args={side.glassArgs} />
+                  <meshStandardMaterial
+                    color={isConnected ? "#c7d2fe" : "#fde68a"}
+                    transparent
+                    opacity={0.34}
+                    depthWrite={false}
+                  />
+                </mesh>
+                <mesh
+                  position={[0, railH + 0.02, 0]}
+                  material={getToonMaterial(trimColor)}
+                >
+                  <boxGeometry args={side.railArgs} />
+                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                </mesh>
+              </>
+            )}
+          </group>
+        );
+      })}
+
+      {/* Floating amber warning indicator when upper stairwell opening has no adjacent walkable corridor/lobby */}
+      {!isConnected && warningTexture && (
+        <sprite ref={warningSpriteRef} position={[0, 1.12, 0]} scale={[1.08, 0.64, 1]}>
+          <spriteMaterial map={warningTexture} transparent depthTest={false} />
+        </sprite>
+      )}
+    </group>
   );
 }
 
@@ -1759,12 +2120,27 @@ export function RoomModels() {
         }
       }
     }
-    // Also mark lift shaft cells reachable from their door cell so corridor runners connect to lift thresholds
+    // Also mark lift door links & stair landing links (both lower stair on f and rising stairwell opening from f-1!)
     const liftDoorLinks = new Set<string>();
     for (const shaft of lifts) {
       for (let f = shaft.minFloor; f <= shaft.maxFloor; f++) {
         const door = getLiftDoorCell(shaft, f);
         liftDoorLinks.add(`${f}:${door.col}:${door.row}->${shaft.col}:${shaft.row}`);
+      }
+    }
+    for (const r of rooms) {
+      if (r.type !== "stairs") continue;
+      const lowerDoor = getRoomDoor(r, rooms);
+      if (lowerDoor) {
+        liftDoorLinks.add(
+          `${r.floor}:${lowerDoor.col}:${lowerDoor.row}->${r.col}:${r.row}`,
+        );
+      }
+      const upperLanding = getStairUpperLanding(r, rooms);
+      if (upperLanding) {
+        liftDoorLinks.add(
+          `${r.floor + 1}:${upperLanding.cell.col}:${upperLanding.cell.row}->${r.col}:${r.row}`,
+        );
       }
     }
 
@@ -1818,19 +2194,52 @@ export function RoomModels() {
     return m;
   }, [rooms]);
 
+  // Compute upper stairwell openings (on stair.floor + 1) visible in current view
+  const stairUpperOpenings = useMemo(() => {
+    return rooms
+      .filter(
+        (r) =>
+          r.type === "stairs" && (!cutawayEnabled || r.floor + 1 <= activeFloor),
+      )
+      .map((stair) => ({
+        stair,
+        openDir: getStairUpperLanding(stair, rooms)?.dir ?? null,
+      }));
+  }, [rooms, cutawayEnabled, activeFloor]);
+
   // Subtle base concrete slab for built floors under cutaway so empty 10x10 tiles look grounded
   const visibleBuiltFloors = useMemo(() => {
     const set = new Set<number>();
-    for (const r of visibleRooms) set.add(r.floor);
+    for (const r of visibleRooms) {
+      if (!cutawayEnabled || r.floor <= activeFloor) set.add(r.floor);
+    }
     set.add(activeFloor);
     return Array.from(set).sort((a, b) => a - b);
-  }, [visibleRooms, activeFloor]);
+  }, [visibleRooms, cutawayEnabled, activeFloor]);
 
   return (
     <group>
-      {/* Structural floor plates */}
+      {/* Structural floor plates (punches real 1x1 openings for lift wells AND stairs rising from below!) */}
       {visibleBuiltFloors.map((f) => (
-        <FloorSlab key={`slab-${f}`} floor={f} activeFloor={activeFloor} lifts={lifts} />
+        <FloorSlab
+          key={`slab-${f}`}
+          floor={f}
+          activeFloor={activeFloor}
+          lifts={lifts}
+          rooms={rooms}
+        />
+      ))}
+
+      {/* Upper-floor open stairwell collars & guardrails connecting rising stairs to walkable corridors */}
+      {stairUpperOpenings.map(({ stair, openDir }) => (
+        <StairUpperOpening
+          key={`stair-open-${stair.id}`}
+          stair={stair}
+          openDir={openDir}
+          isSelected={selected?.kind === "room" && selected.id === stair.id}
+          isActiveFloor={cutawayEnabled && stair.floor + 1 === activeFloor}
+          onSelect={handleSelectRoom}
+        />
       ))}
 
       {visibleRooms.map((room) => (
@@ -1851,6 +2260,7 @@ export function RoomModels() {
 
       <TowerStructureSlabs
         maxBuiltFloor={maxBuiltFloor}
+        activeFloor={activeFloor}
         cutawayEnabled={cutawayEnabled}
         nightGlow={nightGlow}
       />

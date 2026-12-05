@@ -181,6 +181,24 @@ export function chooseRoomFacing(
   );
 }
 
+/**
+ * Finds the adjacent walkable corridor/lobby landing on the floor ABOVE a stair (stair.floor + 1).
+ * The stairwell tile itself on floor + 1 stays empty so the stair rising from below is visible;
+ * commuters step off the stairwell opening onto an adjacent walkable tile on floor + 1.
+ */
+export function getStairUpperLanding(
+  stair: RoomInstance,
+  rooms: RoomInstance[],
+): { cell: Cell; dir: CardinalDir } | null {
+  const upperStub: RoomInstance = { ...stair, floor: stair.floor + 1 };
+  const preferredDirs: CardinalDir[] = [stair.facing, "s", "n", "e", "w"];
+  for (const dir of preferredDirs) {
+    const door = getRoomDoor(upperStub, rooms, dir);
+    if (door) return { cell: door, dir };
+  }
+  return null;
+}
+
 function roomsAreAdjacent2D(a: RoomInstance, b: RoomInstance): boolean {
   if (a.floor !== b.floor || a.id === b.id) return false;
   const xOverlap = a.col < b.col + b.width && a.col + a.width > b.col;
@@ -327,6 +345,8 @@ function buildGraph(
     kind: "lift" | "stairs",
     cost: number,
     shaftId?: string,
+    stairCol?: number,
+    stairRow?: number,
   ) => {
     const from = cellKey(a.floor, a.col, a.row),
       to = cellKey(b.floor, b.col, b.row);
@@ -341,25 +361,23 @@ function buildGraph(
         col: b.col,
         row: b.row,
         ...(shaftId ? { shaftId } : {}),
+        ...(stairCol !== undefined && stairRow !== undefined
+          ? { stairCol, stairRow }
+          : {}),
       },
     });
   };
   for (const r of rooms)
     if (r.type === "stairs") {
-      // Stairs sit beside a corridor/lobby (not on top of one) and connect adjacent landings between f and f+1
+      // Stairs sit beside a walkable corridor/lobby on f, keep (f+1, col, row) open as the stairwell,
+      // and MUST connect to an adjacent walkable corridor/lobby landing on f+1!
       const lowerLanding =
         getRoomDoor(r, rooms, r.facing) ??
         getRoomDoor(r, rooms, chooseRoomFacing(r, rooms));
-      const upperStub: RoomInstance = { ...r, floor: r.floor + 1 };
-      const upperLanding =
-        getRoomDoor(upperStub, rooms, r.facing) ??
-        getRoomDoor(upperStub, rooms, chooseRoomFacing(upperStub, rooms)) ??
-        (cells.has(cellKey(r.floor + 1, r.col, r.row))
-          ? { floor: r.floor + 1, col: r.col, row: r.row }
-          : null);
+      const upperLanding = getStairUpperLanding(r, rooms)?.cell ?? null;
       if (lowerLanding && upperLanding) {
-        add(lowerLanding, upperLanding, "stairs", 2.05);
-        add(upperLanding, lowerLanding, "stairs", 2.05);
+        add(lowerLanding, upperLanding, "stairs", 2.05, undefined, r.col, r.row);
+        add(upperLanding, lowerLanding, "stairs", 2.05, undefined, r.col, r.row);
       }
     }
   const skyLobbyFloors = getSkyLobbyFloors(rooms);
@@ -406,6 +424,20 @@ export function updateRoomConnectivity(
         pending.push(e.to);
       }
   const connectedRooms = oriented.map((r) => {
+    if (r.type === "stairs") {
+      const lowerDoor = getRoomDoor(r, oriented);
+      const upperDoor = getStairUpperLanding(r, oriented)?.cell ?? null;
+      return {
+        ...r,
+        connected:
+          !!lowerDoor &&
+          !!upperDoor &&
+          cells.has(cellKey(lowerDoor.floor, lowerDoor.col, lowerDoor.row)) &&
+          cells.has(cellKey(upperDoor.floor, upperDoor.col, upperDoor.row)) &&
+          seen.has(cellKey(lowerDoor.floor, lowerDoor.col, lowerDoor.row)) &&
+          seen.has(cellKey(upperDoor.floor, upperDoor.col, upperDoor.row)),
+      };
+    }
     const door = ROOM_DEFS[r.type].walkable ? r : getRoomDoor(r, oriented);
     return {
       ...r,

@@ -5,8 +5,10 @@ import {
   ArrowUpDown,
   Building2,
   Camera,
+  Crown,
   Keyboard,
   Sparkles,
+  Star,
   X,
 } from "lucide-react";
 import { t } from "@/game/i18n";
@@ -134,6 +136,33 @@ export function HelpModal() {
               <li>{t(language, "helpEcoOffice")}</li>
               <li>{t(language, "helpEcoCondo")}</li>
               <li>{t(language, "helpEcoTransit")}</li>
+            </ul>
+          </section>
+
+          {/* Star-Unlocked Iconic Facilities */}
+          <section className="bg-violet-50 border-2 border-slate-800 rounded-2xl p-3.5 space-y-1.5">
+            <h3 className="font-extrabold text-sm text-slate-950 flex items-center gap-1.5">
+              <Star className="w-4 h-4 fill-amber-400 text-slate-800" />
+              {t(language, "helpStarFacilitiesTitle")}
+            </h3>
+            <ul className="list-disc pl-5 space-y-1 font-semibold text-slate-700 leading-snug">
+              <li>{t(language, "helpEcoSecurity")}</li>
+              <li>{t(language, "helpEcoHotel")}</li>
+              <li>{t(language, "helpEcoCinema")}</li>
+              <li>{t(language, "helpEcoHelipad")}</li>
+            </ul>
+          </section>
+
+          {/* VIP Inspections, Commuter Inspector & Multi-Slot Saves */}
+          <section className="bg-yellow-50 border-2 border-slate-800 rounded-2xl p-3.5 space-y-1.5">
+            <h3 className="font-extrabold text-sm text-slate-950 flex items-center gap-1.5">
+              <Crown className="w-4 h-4 text-amber-600" />
+              {t(language, "helpVipSavesTitle")}
+            </h3>
+            <ul className="list-disc pl-5 space-y-1 font-semibold text-slate-700 leading-snug">
+              <li>{t(language, "helpVipTip1")}</li>
+              <li>{t(language, "helpVipTip2")}</li>
+              <li>{t(language, "helpVipTip3")}</li>
             </ul>
           </section>
 

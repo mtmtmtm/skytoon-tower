@@ -22,6 +22,7 @@ import { RoomModels } from "./RoomModels";
 import { LiftModels } from "./LiftModels";
 import { AgentsRenderer } from "./AgentsRenderer";
 import { BuildGhost } from "./BuildGhost";
+import { SceneEffects } from "./SceneEffects";
 
 const CAMERA_PRESETS: Record<
   CameraPreset,
@@ -362,6 +363,7 @@ export function TowerScene() {
         <RoomModels />
         <LiftModels />
         <AgentsRenderer />
+        <SceneEffects />
         <FloorplateGridGuides />
         <BuildGhost />
       </Canvas>

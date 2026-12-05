@@ -3,6 +3,9 @@ import { ROOM_DEFS } from "@/game/constants";
 import type { CardinalDir, FloorTrafficStats, OverlayMode, RoomInstance } from "@/game/types";
 
 let cachedToonGradient: THREE.DataTexture | null = null;
+const cachedToonMaterials = new Map<string, THREE.MeshToonMaterial>();
+
+export const INK_OUTLINE_COLOR = "#1e293b";
 
 /**
  * Procedural 4-step cel-shading gradient map (RGBAFormat for broad WebGL2 compatibility).
@@ -31,6 +34,23 @@ export function getToonGradientMap(): THREE.DataTexture {
 
   cachedToonGradient = tex;
   return tex;
+}
+
+/**
+ * Shared cel-shaded MeshToonMaterial cache keyed by hex/CSS color string.
+ * Prevents duplicate GPU shader/material instances across rooms, lifts, and agents.
+ */
+export function getToonMaterial(color: string): THREE.MeshToonMaterial {
+  const key = color.toLowerCase();
+  const existing = cachedToonMaterials.get(key);
+  if (existing) return existing;
+
+  const mat = new THREE.MeshToonMaterial({
+    color,
+    gradientMap: getToonGradientMap(),
+  });
+  cachedToonMaterials.set(key, mat);
+  return mat;
 }
 
 /**

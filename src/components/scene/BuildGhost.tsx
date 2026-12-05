@@ -57,6 +57,7 @@ export function BuildGhost() {
   const shiftPaintingRef = useRef<boolean>(false);
   const lastPaintedKeyRef = useRef<string | null>(null);
   const ghostMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const arrowGroupRef = useRef<THREE.Group | null>(null);
 
   const maxUnlockedFloor = getMaxUnlockedFloor(stars, sandboxMode);
   const planeY = floorToWorldY(activeFloor) + 0.18;
@@ -69,8 +70,12 @@ export function BuildGhost() {
   }, [activeFloor, activeTool, setHoveredCell]);
 
   useFrame(({ clock }) => {
+    const t = clock.getElapsedTime();
     if (ghostMatRef.current) {
-      ghostMatRef.current.opacity = 0.34 + Math.sin(clock.getElapsedTime() * 6) * 0.1;
+      ghostMatRef.current.opacity = 0.34 + Math.sin(t * 6) * 0.1;
+    }
+    if (arrowGroupRef.current) {
+      arrowGroupRef.current.position.z = Math.sin(t * 5.2) * 0.1;
     }
   });
 
@@ -171,6 +176,9 @@ export function BuildGhost() {
         d: TILE_SIZE - 0.12,
         color: "#ef4444",
         isDemolish: true,
+        isValid: false,
+        showOrientationArrow: false,
+        arrowLocalY: 0,
       };
     }
 
@@ -183,15 +191,19 @@ export function BuildGhost() {
       const clampedMax = Math.min(maxUnlockedFloor, clampedMin + def.defaultSpan - 1);
       const span = Math.max(1, clampedMax - clampedMin + 1);
       const height = span * FLOOR_HEIGHT;
+      const centerY = floorToWorldY(clampedMin) + height / 2;
       return {
         x: colToWorldX(col),
-        y: floorToWorldY(clampedMin) + height / 2,
+        y: centerY,
         z: rowToWorldZ(row),
         w: TILE_SIZE - 0.16,
         h: height - 0.12,
         d: TILE_SIZE - 0.16,
         color,
         isDemolish: false,
+        isValid: check.ok,
+        showOrientationArrow: true,
+        arrowLocalY: floorToWorldY(floor) - centerY + 0.22,
       };
     }
 
@@ -204,15 +216,19 @@ export function BuildGhost() {
       const h = isFlatTile ? 0.34 : FLOOR_HEIGHT * 0.72;
       const centerCol = col + (width - 1) / 2;
       const centerRow = row + (depth - 1) / 2;
+      const centerY = floorToWorldY(floor) + h / 2 + 0.04;
       return {
         x: colToWorldX(centerCol),
-        y: floorToWorldY(floor) + h / 2 + 0.04,
+        y: centerY,
         z: rowToWorldZ(centerRow),
         w: w - 0.1,
         h,
         d: d - 0.1,
         color,
         isDemolish: false,
+        isValid: check.ok,
+        showOrientationArrow: !isFlatTile,
+        arrowLocalY: floorToWorldY(floor) - centerY + 0.22,
       };
     }
 
@@ -253,6 +269,51 @@ export function BuildGhost() {
           </mesh>
 
           <GhostOutline width={ghostBox.w} height={ghostBox.h} depth={ghostBox.d} color={ghostBox.color} />
+
+          {/* Glowing emerald/cyan doorway orientation chevron arrow on +Z (front) side */}
+          {ghostBox.showOrientationArrow && (
+            <group position={[0, ghostBox.arrowLocalY, ghostBox.d / 2]}>
+              {/* Front doorway threshold highlight strip */}
+              <mesh position={[0, 0, 0.04]}>
+                <boxGeometry args={[Math.min(ghostBox.w * 0.62, TILE_SIZE * 0.9), 0.07, 0.12]} />
+                <meshStandardMaterial
+                  color={ghostBox.isValid ? "#34d399" : "#fb7185"}
+                  emissive={ghostBox.isValid ? "#10b981" : "#f43f5e"}
+                  emissiveIntensity={1.2}
+                />
+              </mesh>
+              {/* Animated directional chevron arrow pointing along +Z */}
+              <group ref={arrowGroupRef}>
+                {/* Chevron left wing */}
+                <mesh position={[-0.22, 0.04, 0.42]} rotation={[0, Math.PI / 4, 0]}>
+                  <boxGeometry args={[0.14, 0.09, 0.56]} />
+                  <meshStandardMaterial
+                    color={ghostBox.isValid ? "#22d3ee" : "#fb7185"}
+                    emissive={ghostBox.isValid ? "#06b6d4" : "#f43f5e"}
+                    emissiveIntensity={1.5}
+                  />
+                </mesh>
+                {/* Chevron right wing */}
+                <mesh position={[0.22, 0.04, 0.42]} rotation={[0, -Math.PI / 4, 0]}>
+                  <boxGeometry args={[0.14, 0.09, 0.56]} />
+                  <meshStandardMaterial
+                    color={ghostBox.isValid ? "#22d3ee" : "#fb7185"}
+                    emissive={ghostBox.isValid ? "#06b6d4" : "#f43f5e"}
+                    emissiveIntensity={1.5}
+                  />
+                </mesh>
+                {/* Center pointer tip */}
+                <mesh position={[0, 0.04, 0.58]} rotation={[Math.PI / 2, 0, 0]}>
+                  <coneGeometry args={[0.24, 0.36, 4]} />
+                  <meshStandardMaterial
+                    color={ghostBox.isValid ? "#34d399" : "#fda4af"}
+                    emissive={ghostBox.isValid ? "#10b981" : "#f43f5e"}
+                    emissiveIntensity={1.45}
+                  />
+                </mesh>
+              </group>
+            </group>
+          )}
 
           {/* Bold red X cross on demolish tool */}
           {ghostBox.isDemolish && (

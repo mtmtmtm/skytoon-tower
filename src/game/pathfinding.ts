@@ -9,6 +9,7 @@ import type {
   CardinalDir,
   LiftShaft,
   RoomInstance,
+  RoomType,
   RouteStep,
   SynergyTag,
 } from "./types";
@@ -37,9 +38,26 @@ export function roomContains(
   );
 }
 
-export function doesLiftServeFloor(shaft: LiftShaft, floor: number): boolean {
+export function getSkyLobbyFloors(rooms: RoomInstance[]): Set<number> {
+  const floors = new Set<number>();
+  for (const r of rooms) {
+    if (r.type === "lobby" && r.floor > 0) {
+      floors.add(r.floor);
+    }
+  }
+  return floors;
+}
+
+export function doesLiftServeFloor(
+  shaft: LiftShaft,
+  floor: number,
+  skyLobbyFloors?: Set<number>,
+): boolean {
   if (floor < shaft.minFloor || floor > shaft.maxFloor) return false;
-  if (shaft.type === "express" && !isExpressStopFloor(shaft, floor)) {
+  if (
+    shaft.type === "express" &&
+    !isExpressStopFloor(shaft, floor, skyLobbyFloors)
+  ) {
     return false;
   }
 
@@ -57,11 +75,14 @@ export function doesLiftServeFloor(shaft: LiftShaft, floor: number): boolean {
   return true;
 }
 
-export function getLiftServedFloors(shaft: LiftShaft): number[] {
+export function getLiftServedFloors(
+  shaft: LiftShaft,
+  skyLobbyFloors?: Set<number>,
+): number[] {
   return Array.from(
     { length: shaft.maxFloor - shaft.minFloor + 1 },
     (_, i) => shaft.minFloor + i,
-  ).filter((f) => doesLiftServeFloor(shaft, f));
+  ).filter((f) => doesLiftServeFloor(shaft, f, skyLobbyFloors));
 }
 
 export function getLiftDoorCell(shaft: LiftShaft, floor: number): Cell {
@@ -169,18 +190,35 @@ function roomsAreAdjacent2D(a: RoomInstance, b: RoomInstance): boolean {
   return (xOverlap && zTouch) || (zOverlap && xTouch);
 }
 
+const TENANT_SYNERGY_TYPES: ReadonlySet<RoomType> = new Set([
+  "commercial",
+  "residential",
+  "hotel",
+  "mall",
+  "foodcourt",
+  "cinema",
+]);
+
 /**
  * Factorio-style 2D floorplate spatial synergy evaluator:
- * - Outer perimeter Window View (+12%) for Commercial & Residential
+ * - Outer perimeter Window View (+12%) for Commercial, Residential & Hotel
  * - Connected Food Court / Mall within 2 floors (+10%) for Commercial Offices
- * - Noise Isolation penalty (-12%) for Residential directly touching Mall / Food Court / Utility
+ * - Connected Security Hub within 1 floor (+6%) for tenant rooms
+ * - Noise Isolation penalty (-12%) for Residential & Hotel touching Mall / Food Court / Cinema / Utility
  */
 export function computeSpatialSynergies(rooms: RoomInstance[]): RoomInstance[] {
   const connectedAmenities = rooms.filter(
     (r) => r.connected && (r.type === "foodcourt" || r.type === "mall"),
   );
+  const connectedSecurity = rooms.filter(
+    (r) => r.connected && r.type === "security",
+  );
   const noisyRooms = rooms.filter(
-    (r) => r.type === "mall" || r.type === "foodcourt" || r.type === "utility",
+    (r) =>
+      r.type === "mall" ||
+      r.type === "foodcourt" ||
+      r.type === "cinema" ||
+      r.type === "utility",
   );
 
   return rooms.map((r) => {
@@ -204,7 +242,7 @@ export function computeSpatialSynergies(rooms: RoomInstance[]): RoomInstance[] {
 
     if (
       touchesPerimeter &&
-      (r.type === "commercial" || r.type === "residential")
+      (r.type === "commercial" || r.type === "residential" || r.type === "hotel")
     ) {
       bonus += 12;
       tags.push("window_view");
@@ -220,11 +258,21 @@ export function computeSpatialSynergies(rooms: RoomInstance[]): RoomInstance[] {
       }
     }
 
-    if (r.type === "residential") {
+    if (r.type === "residential" || r.type === "hotel") {
       const hasAdjacentNoise = noisyRooms.some((n) => roomsAreAdjacent2D(r, n));
       if (hasAdjacentNoise) {
         bonus -= 12;
         tags.push("noise_penalty");
+      }
+    }
+
+    if (TENANT_SYNERGY_TYPES.has(r.type)) {
+      const hasSecurityCalm = connectedSecurity.some(
+        (sec) => Math.abs(r.floor - sec.floor) <= 1,
+      );
+      if (hasSecurityCalm) {
+        bonus += 6;
+        tags.push("security_calm");
       }
     }
 
@@ -303,8 +351,11 @@ function buildGraph(
       add(a, b, "stairs", 2.05);
       add(b, a, "stairs", 2.05);
     }
+  const skyLobbyFloors = getSkyLobbyFloors(rooms);
   for (const s of lifts) {
-    const stops = getLiftServedFloors(s).map((f) => getLiftDoorCell(s, f));
+    const stops = getLiftServedFloors(s, skyLobbyFloors).map((f) =>
+      getLiftDoorCell(s, f),
+    );
     for (const a of stops) {
       const qCount = queuePressure?.get(`${s.id}:${a.floor}`) ?? 0;
       const queuePenalty = (qCount / Math.max(1, s.car.capacity)) * 5.0;

@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowUpDown,
+  BedDouble,
   Briefcase,
   Building2,
   Camera,
@@ -14,15 +15,19 @@ import {
   CopyPlus,
   DoorOpen,
   Eye,
+  Film,
   Flame,
   Footprints,
   Grid3X3,
   Heart,
   Home,
   Layers,
+  Lock,
   MousePointer2,
+  Plane,
   RotateCw,
   Route,
+  Shield,
   ShoppingBag,
   Trash2,
   Undo2,
@@ -48,6 +53,7 @@ interface ToolItem {
   swatch: string;
   icon: ReactNode;
   cost?: number;
+  minStars?: number;
 }
 
 const TOOL_ITEMS: ToolItem[] = [
@@ -138,6 +144,43 @@ const TOOL_ITEMS: ToolItem[] = [
     swatch: ROOM_DEFS.utility.color,
     icon: <Zap className="w-4 h-4 text-emerald-950" />,
     cost: ROOM_DEFS.utility.cost,
+    minStars: ROOM_DEFS.utility.minStars,
+  },
+  {
+    tool: "security",
+    group: "zones",
+    labelKey: "toolSecurity",
+    swatch: ROOM_DEFS.security.color,
+    icon: <Shield className="w-4 h-4 text-blue-950" />,
+    cost: ROOM_DEFS.security.cost,
+    minStars: ROOM_DEFS.security.minStars,
+  },
+  {
+    tool: "hotel",
+    group: "zones",
+    labelKey: "toolHotel",
+    swatch: ROOM_DEFS.hotel.color,
+    icon: <BedDouble className="w-4 h-4 text-purple-950" />,
+    cost: ROOM_DEFS.hotel.cost,
+    minStars: ROOM_DEFS.hotel.minStars,
+  },
+  {
+    tool: "cinema",
+    group: "zones",
+    labelKey: "toolCinema",
+    swatch: ROOM_DEFS.cinema.color,
+    icon: <Film className="w-4 h-4 text-rose-950" />,
+    cost: ROOM_DEFS.cinema.cost,
+    minStars: ROOM_DEFS.cinema.minStars,
+  },
+  {
+    tool: "helipad",
+    group: "zones",
+    labelKey: "toolHelipad",
+    swatch: ROOM_DEFS.helipad.color,
+    icon: <Plane className="w-4 h-4 text-amber-950" />,
+    cost: ROOM_DEFS.helipad.cost,
+    minStars: ROOM_DEFS.helipad.minStars,
   },
   {
     tool: "stairs",
@@ -309,11 +352,18 @@ export function BuildDock() {
   const transitGroup = TOOL_ITEMS.filter((i) => i.group === "transit");
 
   const getTooltipMeta = (item: ToolItem) => {
+    const reqStars = item.minStars ?? 1;
+    const isLocked = !sandboxMode && stars < reqStars;
+    const lockNote = isLocked
+      ? `${t(language, "requiresStar")} ${reqStars}★ (${t(language, "orSandbox")})`
+      : null;
+
     if (item.tool === "select") {
       return {
         title: t(language, "toolSelect"),
         desc: t(language, "toolSelectDesc"),
         meta: null as string | null,
+        lockNote: null as string | null,
       };
     }
     if (item.tool === "demolish") {
@@ -321,6 +371,7 @@ export function BuildDock() {
         title: t(language, "toolDemolish"),
         desc: t(language, "toolDemolishDesc"),
         meta: null as string | null,
+        lockNote: null as string | null,
       };
     }
     if (item.tool === "lift_standard" || item.tool === "lift_express") {
@@ -329,6 +380,7 @@ export function BuildDock() {
         title: language === "zh" ? def.labelZh : def.labelEn,
         desc: language === "zh" ? def.descZh : def.descEn,
         meta: `1×1 · ${t(language, "singleCarWellShort")} · ${t(language, "upkeepLabel")} ${formatMoney(def.dailyUpkeep)}${t(language, "perDay")}`,
+        lockNote,
       };
     }
     const def = ROOM_DEFS[item.tool];
@@ -339,6 +391,7 @@ export function BuildDock() {
       title: language === "zh" ? def.labelZh : def.labelEn,
       desc: `${language === "zh" ? def.descZh : def.descEn}${extraHint}`,
       meta: `${t(language, "footprintLabel")} ${footprint} · ${range}`,
+      lockNote,
     };
   };
 
@@ -350,14 +403,19 @@ export function BuildDock() {
       <div className="flex items-center gap-1.5">
         {items.map((item) => {
           const isActive = activeTool === item.tool;
+          const reqStars = item.minStars ?? 1;
+          const isStarLocked = !sandboxMode && stars < reqStars;
           const unaffordable = !sandboxMode && item.cost !== undefined && funds < item.cost;
 
           return (
             <button
               key={item.tool}
               type="button"
-              onClick={() => setTool(item.tool)}
+              onClick={() => {
+                if (!isStarLocked) setTool(item.tool);
+              }}
               aria-pressed={isActive}
+              aria-disabled={isStarLocked}
               onFocus={() => setHoveredTool(item)}
               onBlur={() => setHoveredTool(null)}
               onMouseEnter={() => setHoveredTool(item)}
@@ -365,15 +423,24 @@ export function BuildDock() {
                 setHoveredTool((curr) => (curr?.tool === item.tool ? null : curr))
               }
               className={`toon-btn rounded-xl px-2 py-1.5 min-w-[58px] flex flex-col items-center gap-0.5 relative ${
-                isActive
-                  ? "bg-amber-300 -translate-y-1 ring-2 ring-slate-900"
-                  : "bg-white hover:bg-amber-50"
+                isStarLocked
+                  ? "bg-slate-100/90 opacity-65 saturate-75 hover:opacity-85 cursor-not-allowed"
+                  : isActive
+                    ? "bg-amber-300 -translate-y-1 ring-2 ring-slate-900"
+                    : "bg-white hover:bg-amber-50"
               }`}
             >
-              {item.shortcut && (
-                <span className="absolute -top-1.5 -right-1 px-1 py-0 rounded-md bg-slate-800 text-white text-[9px] font-bold leading-tight">
-                  {item.shortcut}
+              {isStarLocked ? (
+                <span className="absolute -top-2 -right-1.5 z-10 px-1.5 py-0.5 rounded-lg bg-gradient-to-r from-amber-300 via-yellow-300 to-amber-400 border border-slate-900 text-slate-950 text-[9px] font-black leading-none flex items-center gap-0.5 shadow-[0_1px_0_#1e293b]">
+                  <Lock className="w-2.5 h-2.5" />
+                  <span>{reqStars}★</span>
                 </span>
+              ) : (
+                item.shortcut && (
+                  <span className="absolute -top-1.5 -right-1 px-1 py-0 rounded-md bg-slate-800 text-white text-[9px] font-bold leading-tight">
+                    {item.shortcut}
+                  </span>
+                )
               )}
               <div
                 className="w-7 h-7 rounded-lg border-2 border-slate-800 flex items-center justify-center"
@@ -387,7 +454,11 @@ export function BuildDock() {
               {item.cost !== undefined ? (
                 <span
                   className={`text-[10px] font-bold tabular-nums leading-tight ${
-                    unaffordable ? "text-rose-600" : "text-slate-600"
+                    isStarLocked
+                      ? "text-amber-700"
+                      : unaffordable
+                        ? "text-rose-600"
+                        : "text-slate-600"
                   }`}
                 >
                   {sandboxMode ? t(language, "free") : formatCompactMoney(item.cost)}
@@ -557,13 +628,21 @@ export function BuildDock() {
           <div className="flex justify-center flex-1 min-w-[200px]">
             {hoveredTip ? (
               <div className="pointer-events-none toon-panel bg-[#fffdf7] rounded-2xl px-3.5 py-2 max-w-md text-left">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-extrabold text-xs text-slate-900">{hoveredTip.title}</span>
-                  {hoveredTip.meta && (
-                    <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 whitespace-nowrap">
-                      {hoveredTip.meta}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1">
+                    {hoveredTip.lockNote && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-black px-1.5 py-0.5 rounded-lg bg-amber-300 border border-slate-900 text-slate-950 whitespace-nowrap">
+                        <Lock className="w-2.5 h-2.5" />
+                        {hoveredTip.lockNote}
+                      </span>
+                    )}
+                    {hoveredTip.meta && (
+                      <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 whitespace-nowrap">
+                        {hoveredTip.meta}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <p className="text-[11px] text-slate-600 leading-snug mt-0.5">{hoveredTip.desc}</p>
               </div>

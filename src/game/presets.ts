@@ -1,5 +1,6 @@
 ﻿import {
   createInitialContracts,
+  createInitialVipInspection,
   INITIAL_FUNDS,
   LIFT_DEFS,
   ROOM_DEFS,
@@ -25,6 +26,8 @@ import type {
   RoomInstance,
   RoomType,
   TelemetrySample,
+  VipInspectionState,
+  VisualEffectEvent,
 } from "./types";
 
 export interface PresetTowerState {
@@ -40,6 +43,8 @@ export interface PresetTowerState {
   metrics: GameMetrics;
   telemetryHistory: TelemetrySample[];
   contracts: ManagementContract[];
+  vipInspection: VipInspectionState;
+  visualEffects: VisualEffectEvent[];
   notifications: GameNotification[];
 }
 
@@ -260,6 +265,8 @@ function createTower(demo: boolean): PresetTowerState {
       },
     ],
     contracts: createInitialContracts(),
+    vipInspection: createInitialVipInspection(),
+    visualEffects: [],
     notifications: [
       createNotification(
         "info",

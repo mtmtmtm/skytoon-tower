@@ -1,0 +1,313 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  isExpressStopFloor,
+  LIFT_DEFS,
+  ROOM_DEFS,
+  SAVE_STORAGE_KEY,
+} from "../constants";
+import { computeRoute } from "../pathfinding";
+import { makeLiftShaft, makeRoom } from "../presets";
+import {
+  deleteTowerSlot,
+  listSaveSlots,
+  loadTowerSlot,
+  parseAndMigrateTowerJson,
+  SAVE_SLOTS,
+  saveTowerSlot,
+  serializeTowerToJson,
+} from "../storage";
+import type { SerializedTowerState } from "../types";
+import { useGameStore } from "../../store/useGameStore";
+
+function createMockLocalStorage() {
+  const map = new Map<string, string>();
+  const mock = {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      map.set(key, value);
+    },
+    removeItem: (key: string) => {
+      map.delete(key);
+    },
+    clear: () => {
+      map.clear();
+    },
+  };
+  vi.stubGlobal("localStorage", mock);
+  return { map, mock };
+}
+
+function makeSnapshotFromStore(name?: string): SerializedTowerState {
+  const s = useGameStore.getState();
+  return {
+    version: 4,
+    name,
+    savedAt: Date.now(),
+    funds: s.funds,
+    day: s.day,
+    timeMinutes: s.timeMinutes,
+    stars: s.stars,
+    sandboxMode: s.sandboxMode,
+    rooms: s.rooms,
+    lifts: s.lifts,
+    contracts: s.contracts,
+  };
+}
+
+describe("SkyToon Tower v3.0 features", () => {
+  beforeEach(() => {
+    useGameStore.getState().loadDemoTower();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("enforces Star-gating for Security (2★), Hotel (2★), Cinema (3★), and Helipad (4★), with Sandbox bypass", () => {
+    expect(ROOM_DEFS.security.minStars).toBe(2);
+    expect(ROOM_DEFS.hotel.minStars).toBe(2);
+    expect(ROOM_DEFS.cinema.minStars).toBe(3);
+    expect(ROOM_DEFS.helipad.minStars).toBe(4);
+
+    useGameStore.getState().startFreshTower();
+    useGameStore.setState({ funds: 250000, stars: 1, sandboxMode: false });
+
+    // At 1★ (non-sandbox), all four advanced rooms are rejected
+    expect(useGameStore.getState().canPlaceAt("security", 1, 0, 0).ok).toBe(
+      false,
+    );
+    expect(useGameStore.getState().canPlaceAt("hotel", 2, 0, 0).ok).toBe(false);
+    expect(useGameStore.getState().canPlaceAt("cinema", 2, 0, 0).ok).toBe(
+      false,
+    );
+    expect(useGameStore.getState().canPlaceAt("helipad", 4, 0, 0).ok).toBe(
+      false,
+    );
+
+    // At 2★, Security & Hotel unlock while Cinema & Helipad remain locked
+    useGameStore.setState({ stars: 2 });
+    expect(useGameStore.getState().canPlaceAt("security", 1, 0, 0).ok).toBe(
+      true,
+    );
+    expect(useGameStore.getState().canPlaceAt("hotel", 2, 0, 0).ok).toBe(true);
+    expect(useGameStore.getState().canPlaceAt("cinema", 2, 0, 0).ok).toBe(
+      false,
+    );
+    expect(useGameStore.getState().canPlaceAt("helipad", 4, 0, 0).ok).toBe(
+      false,
+    );
+
+    // At 3★, Cinema unlocks while Helipad remains locked
+    useGameStore.setState({ stars: 3 });
+    expect(useGameStore.getState().canPlaceAt("cinema", 2, 0, 0).ok).toBe(true);
+    expect(useGameStore.getState().canPlaceAt("helipad", 4, 0, 0).ok).toBe(
+      false,
+    );
+
+    // At 4★, Helipad unlocks
+    useGameStore.setState({ stars: 4 });
+    expect(useGameStore.getState().canPlaceAt("helipad", 4, 0, 0).ok).toBe(
+      true,
+    );
+
+    // In Sandbox mode, all four are allowed even at 1★
+    useGameStore.setState({ stars: 1, sandboxMode: true, funds: 0 });
+    expect(useGameStore.getState().canPlaceAt("security", 1, 0, 0).ok).toBe(
+      true,
+    );
+    expect(useGameStore.getState().canPlaceAt("hotel", 2, 0, 0).ok).toBe(true);
+    expect(useGameStore.getState().canPlaceAt("cinema", 2, 0, 0).ok).toBe(true);
+    expect(useGameStore.getState().canPlaceAt("helipad", 4, 0, 0).ok).toBe(
+      true,
+    );
+  });
+
+  it("applies Security Hub calming synergy (security_calm) and Express lift Sky Lobby stops", () => {
+    // 1) Security calming synergy on nearby connected rooms
+    useGameStore.getState().startFreshTower();
+    useGameStore.setState({ funds: 250000, stars: 2, sandboxMode: false });
+
+    useGameStore.getState().setTool("commercial");
+    expect(useGameStore.getState().placeAt(2, 0, 2)).toBe(true);
+
+    const officeBefore = useGameStore
+      .getState()
+      .rooms.find((r) => r.floor === 2 && r.type === "commercial");
+    expect(officeBefore).toBeDefined();
+    expect(officeBefore!.connected).toBe(true);
+    expect(officeBefore!.synergyTags ?? []).not.toContain("security_calm");
+
+    useGameStore.getState().setTool("security");
+    expect(useGameStore.getState().placeAt(2, 7, 2)).toBe(true);
+
+    const officeAfter = useGameStore
+      .getState()
+      .rooms.find((r) => r.floor === 2 && r.type === "commercial");
+    expect(officeAfter).toBeDefined();
+    expect(officeAfter!.synergyTags ?? []).toContain("security_calm");
+    expect(officeAfter!.synergyBonus ?? 0).toBeGreaterThan(
+      officeBefore!.synergyBonus ?? 0,
+    );
+
+    // 2) Express lift stops at player-built Sky Lobbies
+    const expressShaft = makeLiftShaft("express", 4, 3, 0, 8);
+    expect(isExpressStopFloor(expressShaft, 3)).toBe(false);
+    expect(isExpressStopFloor(expressShaft, 3, new Set([3]))).toBe(true);
+    expect(isExpressStopFloor(expressShaft, 5)).toBe(true);
+
+    const groundLobby = makeRoom("lobby", 0, 4, 4);
+    const floor3Corridor = makeRoom("corridor", 3, 4, 4);
+    const floor3SkyLobby = makeRoom("lobby", 3, 4, 4);
+
+    // Without a Sky Lobby on 3F, an express lift cannot stop at 3F
+    const routeWithoutSkyLobby = computeRoute(
+      0,
+      4,
+      4,
+      3,
+      4,
+      4,
+      [groundLobby, floor3Corridor],
+      [expressShaft],
+    );
+    expect(routeWithoutSkyLobby).toBeNull();
+
+    // With a player-built Sky Lobby on 3F, the express lift serves 3F directly
+    const routeWithSkyLobby = computeRoute(
+      0,
+      4,
+      4,
+      3,
+      4,
+      4,
+      [groundLobby, floor3SkyLobby],
+      [expressShaft],
+    );
+    expect(routeWithSkyLobby).not.toBeNull();
+    expect(
+      routeWithSkyLobby!.some(
+        (step) => step.kind === "lift" && step.toFloor === 3,
+      ),
+    ).toBe(true);
+  });
+
+  it("spawns a VIP Inspector and activates vipInspection when triggerVipInspection() is called", () => {
+    const before = useGameStore.getState();
+    expect(before.vipInspection.active).toBe(false);
+
+    const triggered = before.triggerVipInspection();
+    expect(triggered).toBe(true);
+
+    const after = useGameStore.getState();
+    expect(after.vipInspection.active).toBe(true);
+    expect(after.vipInspection.status).toBe("inspecting");
+    expect(after.vipInspection.inspectorId).toBeTruthy();
+
+    const inspector = after.people.find((p) => p.isVipInspector === true);
+    expect(inspector).toBeDefined();
+    expect(inspector!.role).toBe("vip");
+    expect(inspector!.id).toBe(after.vipInspection.inspectorId);
+  });
+
+  it("supports multi-slot persistence, v2 migration, quota safety, and JSON share-code roundtrip", () => {
+    const { map } = createMockLocalStorage();
+    expect(SAVE_SLOTS).toEqual(["slot-1", "slot-2", "slot-3", "autosave"]);
+
+    const demoSnap = makeSnapshotFromStore("Sunshine Plaza");
+    expect(saveTowerSlot("slot-1", demoSnap)).toBe(true);
+    // Slot-1 stays backward-compatible with SAVE_STORAGE_KEY
+    expect(map.has(SAVE_STORAGE_KEY)).toBe(true);
+
+    useGameStore.getState().startFreshTower();
+    useGameStore.setState({ funds: 43210, day: 3, stars: 2 });
+    const slot2Snap = makeSnapshotFromStore("Midtown Spire");
+    expect(saveTowerSlot("slot-2", slot2Snap)).toBe(true);
+    expect(
+      saveTowerSlot("autosave", {
+        ...slot2Snap,
+        name: "Auto-Save",
+        day: 4,
+      }),
+    ).toBe(true);
+
+    const slots = listSaveSlots();
+    expect(slots.map((s) => s.slotId)).toEqual([
+      "slot-1",
+      "slot-2",
+      "autosave",
+    ]);
+    const meta2 = slots.find((s) => s.slotId === "slot-2")!;
+    expect(meta2.name).toBe("Midtown Spire");
+    expect(meta2.day).toBe(3);
+    expect(meta2.stars).toBe(2);
+    expect(meta2.funds).toBe(43210);
+    expect(meta2.roomCount).toBe(slot2Snap.rooms.length);
+    expect(meta2.liftCount).toBe(slot2Snap.lifts.length);
+
+    const loaded2 = loadTowerSlot("slot-2");
+    expect(loaded2).not.toBeNull();
+    expect(loaded2!.funds).toBe(43210);
+    expect(loaded2!.day).toBe(3);
+    expect(loaded2!.rooms.length).toBe(slot2Snap.rooms.length);
+
+    deleteTowerSlot("slot-2");
+    expect(loadTowerSlot("slot-2")).toBeNull();
+    expect(listSaveSlots().map((s) => s.slotId)).toEqual([
+      "slot-1",
+      "autosave",
+    ]);
+
+    // Legacy v2 migration upgrades old lift capacities to LIFT_DEFS[type].carCapacity
+    const legacyV2: SerializedTowerState = {
+      ...demoSnap,
+      version: 2,
+      lifts: demoSnap.lifts.map((l) => ({
+        ...l,
+        car: { ...l.car, capacity: 6 },
+      })),
+    };
+    const migrated = parseAndMigrateTowerJson(JSON.stringify(legacyV2));
+    expect(migrated).not.toBeNull();
+    expect(migrated!.version).toBe(4);
+    for (const lift of migrated!.lifts) {
+      expect(lift.car.capacity).toBe(LIFT_DEFS[lift.type].carCapacity);
+    }
+
+    // Export / Import JSON roundtrip via store
+    useGameStore.getState().loadDemoTower();
+    useGameStore.setState({ funds: 99887, day: 7, stars: 3 });
+    const exportedJson = useGameStore.getState().exportTowerJson();
+    expect(exportedJson).toContain('"version":4');
+    expect(parseAndMigrateTowerJson(exportedJson)).not.toBeNull();
+
+    // Also test serializeTowerToJson directly
+    expect(
+      parseAndMigrateTowerJson(serializeTowerToJson(demoSnap)),
+    ).not.toBeNull();
+
+    useGameStore.getState().startFreshTower();
+    expect(useGameStore.getState().day).toBe(1);
+
+    expect(useGameStore.getState().importTowerJson(exportedJson)).toBe(true);
+    const restored = useGameStore.getState();
+    expect(restored.funds).toBe(99887);
+    expect(restored.day).toBe(7);
+    expect(restored.stars).toBe(3);
+
+    // Invalid JSON import leaves state untouched
+    expect(useGameStore.getState().importTowerJson("{bad json")).toBe(false);
+    expect(useGameStore.getState().day).toBe(7);
+
+    // QuotaExceededError handled safely without throwing
+    vi.stubGlobal("localStorage", {
+      getItem: () => null,
+      setItem: () => {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      },
+      removeItem: () => {},
+    });
+    expect(saveTowerSlot("slot-3", demoSnap)).toBe(false);
+  });
+});

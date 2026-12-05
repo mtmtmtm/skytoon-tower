@@ -8,6 +8,7 @@ import type {
   RoomDef,
   RoomType,
   RushPhase,
+  VipInspectionState,
 } from "./types";
 
 // 2D floorplate dimensions per floor (10 x 10 square skyscraper grid)
@@ -136,8 +137,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     accentColor: "#f59e0b",
     labelEn: "Lobby / Sky Lobby",
     labelZh: "大廳 / 空中大廳",
-    descEn: "High-capacity entrance & lift-queue transfer zone with stress relief.",
-    descZh: "高容量入口與電梯轉乘排隊大廳，可舒緩候梯壓力。",
+    descEn: "High-capacity entrance & Sky Lobby hub—Express lifts auto-stop on any Sky Lobby floor!",
+    descZh: "高容量入口與空中轉乘大廳！高速電梯會自動停靠任何建有空中大廳的樓層。",
   },
   carpark: {
     type: "carpark",
@@ -147,7 +148,7 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     cost: 2800,
     dailyUpkeep: 140,
     baseRentOrFee: 180,
-    capacity: 4, // 4 parked cars
+    capacity: 4,
     powerDrawKw: 2,
     minFloor: MIN_FLOOR,
     maxFloor: -1,
@@ -176,8 +177,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     accentColor: "#ec4899",
     labelEn: "Mall Shop (2×2)",
     labelZh: "商場精品店 (2×2)",
-    descEn: "2D boutique shop (-3 kW). Boosts nearby offices; keep away from condos.",
-    descZh: "商場精品店（耗電3 kW），可加成附近辦公室，避免緊鄰住宅。",
+    descEn: "2D boutique shop (-3 kW). Boosts nearby offices; keep away from condos & hotels.",
+    descZh: "商場精品店（耗電3 kW），可加成附近辦公室，避免緊鄰住宅與飯店。",
   },
   foodcourt: {
     type: "foodcourt",
@@ -280,6 +281,86 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     descEn: "Supplies +60 kW to prevent brownouts & keep lifts at 100% speed! Noisy near condos.",
     descZh: "提供 +60 kW 電力維持電梯滿速運作！請遠離住宅區避免噪音扣分。",
   },
+  security: {
+    type: "security",
+    width: 2,
+    depth: 2,
+    walkable: false,
+    cost: 5200,
+    dailyUpkeep: 260,
+    baseRentOrFee: 0,
+    capacity: 4,
+    powerDrawKw: 3,
+    minFloor: MIN_FLOOR,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 2,
+    color: "#93c5fd",
+    accentColor: "#2563eb",
+    labelEn: "Security Hub (2×2)",
+    labelZh: "保全管理室 (2×2)",
+    descEn: "2★ Unlock (-3 kW). Calms lift queues within 1 floor (-45% stress!) & gives +6% room synergy.",
+    descZh: "2★ 解鎖（耗電3 kW）。安撫鄰近樓層候梯焦躁（-45% 壓力），並提供房間 +6% 安心加成。",
+  },
+  hotel: {
+    type: "hotel",
+    width: 2,
+    depth: 2,
+    walkable: false,
+    cost: 6200,
+    dailyUpkeep: 290,
+    baseRentOrFee: 1850,
+    capacity: 6,
+    powerDrawKw: 4,
+    minFloor: 2,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 2,
+    color: "#d8b4fe",
+    accentColor: "#9333ea",
+    labelEn: "Hotel Suite (2×2)",
+    labelZh: "精品飯店套房 (2×2)",
+    descEn: "2★ Unlock (-4 kW). Lucrative evening check-ins & morning check-outs; loves quiet outer views!",
+    descZh: "2★ 解鎖（耗電4 kW）。晚間入住、早晨退房帶來豐厚住宿營收，喜愛安靜外牆景觀。",
+  },
+  cinema: {
+    type: "cinema",
+    width: 3,
+    depth: 2,
+    walkable: false,
+    cost: 9500,
+    dailyUpkeep: 460,
+    baseRentOrFee: 320,
+    capacity: 18,
+    powerDrawKw: 7,
+    minFloor: 0,
+    maxFloor: 10,
+    minStars: 3,
+    color: "#fda4af",
+    accentColor: "#e11d48",
+    labelEn: "Sky Cinema (3×2)",
+    labelZh: "空中電影院 (3×2)",
+    descEn: "3★ Unlock (-7 kW). Scheduled 13:00 / 17:30 / 20:30 showtimes create thrilling rush bursts & $320 tickets!",
+    descZh: "3★ 解鎖（耗電7 kW）。定時 13:00／17:30／20:30 放映場次帶來大批購票人潮與高門票收益！",
+  },
+  helipad: {
+    type: "helipad",
+    width: 3,
+    depth: 3,
+    walkable: false,
+    cost: 18000,
+    dailyUpkeep: 620,
+    baseRentOrFee: 650,
+    capacity: 4,
+    powerDrawKw: 6,
+    minFloor: 4,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 4,
+    color: "#fde047",
+    accentColor: "#ca8a04",
+    labelEn: "Rooftop Helipad (3×3)",
+    labelZh: "頂樓停機坪 (3×3)",
+    descEn: "4★ Unlock (-6 kW). Lands cartoon helicopters carrying wealthy VIPs straight to upper floors ($650/landing)!",
+    descZh: "4★ 解鎖（耗電6 kW）。卡通直升機直降高樓層接送貴賓 VIP，每次降落賺取 $650！",
+  },
 };
 
 export interface LiftDef {
@@ -330,7 +411,7 @@ export const LIFT_DEFS: Record<LiftType, LiftDef> = {
     labelEn: "Express Lift Well",
     labelZh: "特快電梯井",
     descEn: "1 high-speed car per well (10 pax, -8 kW). Express trunk serving Basement, Lobby, Sky Lobbies & top.",
-    descZh: "單井高速車廂（載重10人、耗電8 kW），直達地下室、大廳、每5層空中大廳與頂層。",
+    descZh: "單井高速車廂（載重10人、耗電8 kW），直達地下室、大廳、空中大廳與頂層。",
   },
 };
 
@@ -399,6 +480,17 @@ export const LIFT_ZONE_INFO: Record<
     hintZh: "停靠地下室、大廳與雙數樓層（2F、4F、6F…）。",
   },
 };
+
+export function createInitialVipInspection(): VipInspectionState {
+  return {
+    active: false,
+    targetStar: 2,
+    inspectorId: null,
+    maxWaitAllowed: 25,
+    observedWaitSec: 0,
+    status: "idle",
+  };
+}
 
 export function createInitialContracts(): ManagementContract[] {
   return [
@@ -527,10 +619,15 @@ export function dirToDelta(dir: CardinalDir): { dCol: number; dRow: number } {
   }
 }
 
-export function isExpressStopFloor(shaft: { minFloor: number; maxFloor: number }, floor: number): boolean {
+export function isExpressStopFloor(
+  shaft: { minFloor: number; maxFloor: number },
+  floor: number,
+  skyLobbyFloors?: Set<number>,
+): boolean {
   if (floor < shaft.minFloor || floor > shaft.maxFloor) return false;
   if (floor <= 0) return true; // Serves basement car parks & ground lobby
   if (floor === shaft.maxFloor) return true;
   if (floor % 5 === 0) return true; // Sky lobby every 5 floors
+  if (skyLobbyFloors?.has(floor)) return true; // Any player-built Sky Lobby!
   return false;
 }

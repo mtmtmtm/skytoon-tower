@@ -10,8 +10,8 @@ import {
   ChevronDown,
   Clock,
   Coins,
+  Crown,
   FastForward,
-  FolderOpen,
   Frown,
   HelpCircle,
   Infinity as InfinityIcon,
@@ -20,6 +20,7 @@ import {
   Meh,
   Pause,
   Play,
+  Radio,
   Save,
   Smile,
   Sparkles,
@@ -56,39 +57,82 @@ export function TopBar() {
   const stars = useGameStore((s) => s.stars);
   const sandboxMode = useGameStore((s) => s.sandboxMode);
   const rooms = useGameStore((s) => s.rooms);
+  const people = useGameStore((s) => s.people);
   const metrics = useGameStore((s) => s.metrics);
+  const vipInspection = useGameStore((s) => s.vipInspection);
   const activeFloor = useGameStore((s) => s.activeFloor);
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
   const language = useGameStore((s) => s.language);
   const muted = useGameStore((s) => s.muted);
+  const masterVolume = useGameStore((s) => s.masterVolume);
+  const ambientEnabled = useGameStore((s) => s.ambientEnabled);
   const showDashboard = useGameStore((s) => s.showDashboard);
 
   const setSpeed = useGameStore((s) => s.setSpeed);
   const toggleCutaway = useGameStore((s) => s.toggleCutaway);
+  const setCutawayEnabled = useGameStore((s) => s.setCutawayEnabled);
+  const setActiveFloor = useGameStore((s) => s.setActiveFloor);
+  const setSelected = useGameStore((s) => s.setSelected);
   const toggleDashboard = useGameStore((s) => s.toggleDashboard);
   const jumpToBottleneck = useGameStore((s) => s.jumpToBottleneck);
+  const triggerVipInspection = useGameStore((s) => s.triggerVipInspection);
   const toggleSandbox = useGameStore((s) => s.toggleSandbox);
-  const saveToLocalStorage = useGameStore((s) => s.saveToLocalStorage);
-  const loadFromLocalStorage = useGameStore((s) => s.loadFromLocalStorage);
+  const setShowSaveModal = useGameStore((s) => s.setShowSaveModal);
   const loadDemoTower = useGameStore((s) => s.loadDemoTower);
   const startFreshTower = useGameStore((s) => s.startFreshTower);
   const toggleMute = useGameStore((s) => s.toggleMute);
+  const setMasterVolume = useGameStore((s) => s.setMasterVolume);
+  const toggleAmbient = useGameStore((s) => s.toggleAmbient);
   const setLanguage = useGameStore((s) => s.setLanguage);
   const setShowHelp = useGameStore((s) => s.setShowHelp);
 
+  const [starPopoverOpen, setStarPopoverOpen] = useState(false);
   const [towerMenuOpen, setTowerMenuOpen] = useState(false);
+  const [audioPopoverOpen, setAudioPopoverOpen] = useState(false);
+  const starRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const audioRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!towerMenuOpen) return;
+    if (!towerMenuOpen && !starPopoverOpen && !audioPopoverOpen) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (towerMenuOpen && menuRef.current && !menuRef.current.contains(target)) {
         setTowerMenuOpen(false);
+      }
+      if (starPopoverOpen && starRef.current && !starRef.current.contains(target)) {
+        setStarPopoverOpen(false);
+      }
+      if (audioPopoverOpen && audioRef.current && !audioRef.current.contains(target)) {
+        setAudioPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setTowerMenuOpen(false);
+        setStarPopoverOpen(false);
+        setAudioPopoverOpen(false);
       }
     };
     window.addEventListener("mousedown", onPointerDown);
-    return () => window.removeEventListener("mousedown", onPointerDown);
-  }, [towerMenuOpen]);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [towerMenuOpen, starPopoverOpen, audioPopoverOpen]);
+
+  const handleSelectVip = () => {
+    const vip =
+      (vipInspection.inspectorId
+        ? people.find((p) => p.id === vipInspection.inspectorId)
+        : undefined) ?? people.find((p) => p.isVipInspector || p.role === "vip");
+    if (vip) {
+      setActiveFloor(Math.round(vip.floor));
+      setCutawayEnabled(true);
+      setSelected({ kind: "person", id: vip.id });
+    }
+  };
 
   const rushPhase = getRushPhase(timeMinutes);
   const nextStarReq = STAR_REQUIREMENTS.find((r) => r.star === stars + 1) ?? null;
@@ -137,9 +181,23 @@ export function TopBar() {
           </span>
         </div>
 
-        {/* Star Rating + Hover Goal Tooltip */}
-        <div className="relative group">
-          <div className="flex items-center gap-0.5 bg-amber-100/90 border-2 border-slate-800 rounded-xl px-2 py-1 cursor-help">
+        {/* Clickable Star Rating + Tap-Friendly Goal & VIP Popover */}
+        <div className="relative" ref={starRef}>
+          <button
+            type="button"
+            onClick={() => {
+              setStarPopoverOpen((v) => !v);
+              setTowerMenuOpen(false);
+              setAudioPopoverOpen(false);
+            }}
+            aria-expanded={starPopoverOpen}
+            title={t(language, "starRating")}
+            className={`toon-btn flex items-center gap-0.5 rounded-xl px-2 py-1 cursor-pointer ${
+              starPopoverOpen
+                ? "bg-amber-300"
+                : "bg-amber-100/90 hover:bg-amber-200"
+            }`}
+          >
             {[1, 2, 3, 4, 5].map((n) => (
               <Star
                 key={n}
@@ -150,101 +208,146 @@ export function TopBar() {
                 }`}
               />
             ))}
-          </div>
+            <ChevronDown className="w-3 h-3 ml-0.5 text-slate-700" />
+          </button>
 
-          {/* Hover Tooltip */}
-          <div className="invisible opacity-0 group-hover:visible group-hover:opacity-100 transition-opacity duration-150 absolute left-0 top-full mt-2 w-64 toon-panel bg-[#fffdf7] rounded-2xl p-3 z-50 text-xs text-slate-800 pointer-events-none">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="font-extrabold text-slate-900">
-                {t(language, "starRating")} · {stars}★
-              </span>
-              {nextStarReq && (
-                <span className="px-1.5 py-0.5 rounded-lg bg-amber-300 border border-slate-800 font-bold text-[11px]">
-                  → {nextStarReq.star}★
+          {/* Clickable Star & VIP Inspection Popover */}
+          {starPopoverOpen && (
+            <div className="absolute left-0 top-full mt-2 w-72 toon-panel bg-[#fffdf7] rounded-2xl p-3 z-50 text-xs text-slate-800">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="font-extrabold text-slate-900">
+                  {t(language, "starRating")} · {stars}★
                 </span>
+                {nextStarReq && (
+                  <span className="px-1.5 py-0.5 rounded-lg bg-amber-300 border border-slate-800 font-bold text-[11px]">
+                    → {nextStarReq.star}★
+                  </span>
+                )}
+              </div>
+
+              {!nextStarReq ? (
+                <div className="text-emerald-700 font-bold bg-emerald-50 border border-emerald-300 rounded-xl p-2 flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>{t(language, "maxStarReached")}</span>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">{t(language, "reqPopulation")}</span>
+                    <span
+                      className={`font-bold ${
+                        metrics.population >= nextStarReq.minPopulation
+                          ? "text-emerald-600"
+                          : "text-slate-900"
+                      }`}
+                    >
+                      {metrics.population} / {nextStarReq.minPopulation}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">{t(language, "reqSatisfaction")}</span>
+                    <span
+                      className={`font-bold ${
+                        satRounded >= nextStarReq.minSatisfaction
+                          ? "text-emerald-600"
+                          : "text-slate-900"
+                      }`}
+                    >
+                      {satRounded}% / {nextStarReq.minSatisfaction}%
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">{t(language, "reqMaxWait")}</span>
+                    <span
+                      className={`font-bold ${
+                        metrics.avgLiftWaitSec <= nextStarReq.maxAvgWait
+                          ? "text-emerald-600"
+                          : "text-rose-600"
+                      }`}
+                    >
+                      {metrics.avgLiftWaitSec.toFixed(1)}s ≤ {nextStarReq.maxAvgWait}s
+                    </span>
+                  </div>
+
+                  {/* Required Zones */}
+                  <div className="pt-1 border-t border-slate-200">
+                    <div className="text-[11px] font-semibold text-slate-500 mb-1">
+                      {t(language, "reqZones")}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {nextStarReq.requireCarPark && (
+                        <ZoneCheckBadge label={t(language, "zoneCarPark")} ok={hasCarPark} />
+                      )}
+                      {nextStarReq.requireMall && (
+                        <ZoneCheckBadge label={t(language, "zoneMall")} ok={hasMall} />
+                      )}
+                      {nextStarReq.requireCommercial && (
+                        <ZoneCheckBadge label={t(language, "zoneOffice")} ok={hasCommercial} />
+                      )}
+                      {nextStarReq.requireResidential && (
+                        <ZoneCheckBadge label={t(language, "zoneCondo")} ok={hasResidential} />
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between text-[11px]">
+                    <span className="text-slate-600">
+                      {t(language, "unlocksUpTo")}{" "}
+                      <strong className="text-slate-900">
+                        {formatFloorLabel(nextStarReq.maxFloor)}
+                      </strong>
+                    </span>
+                    <span className="font-extrabold text-emerald-700">
+                      {t(language, "rewardBonus")} +{formatMoney(nextStarReq.bonusCash)}
+                    </span>
+                  </div>
+
+                  {/* Call VIP Inspector CTA */}
+                  <div className="pt-2 border-t border-slate-200">
+                    {vipInspection.active ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSelectVip();
+                          setStarPopoverOpen(false);
+                        }}
+                        className="toon-btn w-full rounded-xl py-1.5 px-2.5 bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-300 text-amber-950 font-black text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Crown className="w-3.5 h-3.5 text-amber-800" />
+                        <span>{t(language, "vipInspectingPill")}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerVipInspection();
+                          setStarPopoverOpen(false);
+                        }}
+                        className="toon-btn w-full rounded-xl py-1.5 px-2.5 bg-gradient-to-r from-amber-300 to-yellow-400 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Crown className="w-3.5 h-3.5 text-amber-900" />
+                        <span>{t(language, "callVipBtn")}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
               )}
             </div>
-
-            {!nextStarReq ? (
-              <div className="text-emerald-700 font-bold bg-emerald-50 border border-emerald-300 rounded-xl p-2 flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 shrink-0" />
-                <span>{t(language, "maxStarReached")}</span>
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                <div className="flex justify-between">
-                  <span className="text-slate-600">{t(language, "reqPopulation")}</span>
-                  <span
-                    className={`font-bold ${
-                      metrics.population >= nextStarReq.minPopulation
-                        ? "text-emerald-600"
-                        : "text-slate-900"
-                    }`}
-                  >
-                    {metrics.population} / {nextStarReq.minPopulation}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">{t(language, "reqSatisfaction")}</span>
-                  <span
-                    className={`font-bold ${
-                      satRounded >= nextStarReq.minSatisfaction
-                        ? "text-emerald-600"
-                        : "text-slate-900"
-                    }`}
-                  >
-                    {satRounded}% / {nextStarReq.minSatisfaction}%
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">{t(language, "reqMaxWait")}</span>
-                  <span
-                    className={`font-bold ${
-                      metrics.avgLiftWaitSec <= nextStarReq.maxAvgWait
-                        ? "text-emerald-600"
-                        : "text-rose-600"
-                    }`}
-                  >
-                    {metrics.avgLiftWaitSec.toFixed(1)}s ≤ {nextStarReq.maxAvgWait}s
-                  </span>
-                </div>
-
-                {/* Required Zones */}
-                <div className="pt-1 border-t border-slate-200">
-                  <div className="text-[11px] font-semibold text-slate-500 mb-1">
-                    {t(language, "reqZones")}
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {nextStarReq.requireCarPark && (
-                      <ZoneCheckBadge label={t(language, "zoneCarPark")} ok={hasCarPark} />
-                    )}
-                    {nextStarReq.requireMall && (
-                      <ZoneCheckBadge label={t(language, "zoneMall")} ok={hasMall} />
-                    )}
-                    {nextStarReq.requireCommercial && (
-                      <ZoneCheckBadge label={t(language, "zoneOffice")} ok={hasCommercial} />
-                    )}
-                    {nextStarReq.requireResidential && (
-                      <ZoneCheckBadge label={t(language, "zoneCondo")} ok={hasResidential} />
-                    )}
-                  </div>
-                </div>
-
-                <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between text-[11px]">
-                  <span className="text-slate-600">
-                    {t(language, "unlocksUpTo")}{" "}
-                    <strong className="text-slate-900">
-                      {formatFloorLabel(nextStarReq.maxFloor)}
-                    </strong>
-                  </span>
-                  <span className="font-extrabold text-emerald-700">
-                    {t(language, "rewardBonus")} +{formatMoney(nextStarReq.bonusCash)}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
+          )}
         </div>
+
+        {/* Shimmering Golden VIP Inspecting Pill */}
+        {vipInspection.active && (
+          <button
+            type="button"
+            onClick={handleSelectVip}
+            title={t(language, "vipInspectingHint")}
+            className="toon-btn rounded-xl px-2.5 py-1 bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-300 hover:brightness-105 text-amber-950 text-xs font-black flex items-center gap-1 animate-pulse whitespace-nowrap"
+          >
+            <Crown className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+            <span>{t(language, "vipInspectingPill")}</span>
+          </button>
+        )}
 
         {/* Cash & Daily Net Cashflow */}
         <div className="flex items-center gap-1.5 bg-emerald-50 border-2 border-slate-800 rounded-xl px-2.5 py-1">
@@ -509,29 +612,26 @@ export function TopBar() {
           <span className="hidden xl:inline">{t(language, "sandbox")}</span>
         </button>
 
-        {/* Save / Load */}
+        {/* Multi-Slot Saves & Share Code Button */}
         <button
           type="button"
-          onClick={() => saveToLocalStorage()}
-          title={t(language, "save")}
-          className="toon-btn rounded-xl p-1.5 bg-white text-slate-800 hover:bg-emerald-100"
+          onClick={() => setShowSaveModal(true)}
+          title={t(language, "saveModalTitle")}
+          className="toon-btn rounded-xl px-2 py-1 text-xs font-extrabold bg-emerald-100 text-slate-900 hover:bg-emerald-200 flex items-center gap-1"
         >
-          <Save className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => loadFromLocalStorage()}
-          title={t(language, "load")}
-          className="toon-btn rounded-xl p-1.5 bg-white text-slate-800 hover:bg-sky-100"
-        >
-          <FolderOpen className="w-3.5 h-3.5" />
+          <Save className="w-3.5 h-3.5 text-emerald-700" />
+          <span className="hidden lg:inline">{t(language, "savesBtn")}</span>
         </button>
 
         {/* Demo / Fresh Tower Dropdown */}
         <div className="relative" ref={menuRef}>
           <button
             type="button"
-            onClick={() => setTowerMenuOpen((v) => !v)}
+            onClick={() => {
+              setTowerMenuOpen((v) => !v);
+              setStarPopoverOpen(false);
+              setAudioPopoverOpen(false);
+            }}
             title={t(language, "towerMenu")}
             className="toon-btn rounded-xl px-2 py-1 text-xs font-extrabold bg-amber-100 text-slate-900 hover:bg-amber-200 flex items-center gap-0.5"
           >
@@ -567,19 +667,93 @@ export function TopBar() {
           )}
         </div>
 
-        {/* Mute / Unmute */}
-        <button
-          type="button"
-          onClick={toggleMute}
-          title={muted ? t(language, "unmute") : t(language, "mute")}
-          className={`toon-btn rounded-xl p-1.5 ${
-            muted
-              ? "bg-slate-200 text-slate-500"
-              : "bg-white text-slate-800 hover:bg-slate-100"
-          }`}
-        >
-          {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-        </button>
+        {/* Compact Audio Popover */}
+        <div className="relative" ref={audioRef}>
+          <button
+            type="button"
+            onClick={() => {
+              setAudioPopoverOpen((v) => !v);
+              setStarPopoverOpen(false);
+              setTowerMenuOpen(false);
+            }}
+            aria-expanded={audioPopoverOpen}
+            title={t(language, "audioSettings")}
+            className={`toon-btn rounded-xl p-1.5 ${
+              muted
+                ? "bg-slate-200 text-slate-500"
+                : audioPopoverOpen
+                  ? "bg-sky-200 text-slate-900"
+                  : "bg-white text-slate-800 hover:bg-slate-100"
+            }`}
+          >
+            {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+          </button>
+
+          {audioPopoverOpen && (
+            <div className="absolute right-0 top-full mt-2 w-60 toon-panel bg-[#fffdf7] rounded-2xl p-3 z-50 space-y-2.5 text-xs text-slate-800">
+              <div className="flex items-center justify-between">
+                <span className="font-extrabold text-slate-900">
+                  {t(language, "audioSettings")}
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  className={`toon-btn rounded-lg px-2 py-0.5 text-[10px] font-extrabold flex items-center gap-1 ${
+                    muted
+                      ? "bg-rose-100 text-rose-800"
+                      : "bg-emerald-100 text-emerald-900"
+                  }`}
+                >
+                  {muted ? (
+                    <VolumeX className="w-3 h-3" />
+                  ) : (
+                    <Volume2 className="w-3 h-3" />
+                  )}
+                  <span>{muted ? t(language, "unmute") : t(language, "mute")}</span>
+                </button>
+              </div>
+
+              {/* Master Volume Slider */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
+                  <span>{t(language, "masterVolumeLabel")}</span>
+                  <span className="font-extrabold text-slate-900 tabular-nums">
+                    {muted ? "0%" : `${Math.round(masterVolume * 100)}%`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={muted ? 0 : Math.round(masterVolume * 100)}
+                  onChange={(e) => setMasterVolume(Number(e.target.value) / 100)}
+                  aria-label={t(language, "masterVolumeLabel")}
+                  className="w-full accent-indigo-600 cursor-pointer"
+                />
+              </div>
+
+              {/* Ambient Tower Hum Toggle */}
+              <button
+                type="button"
+                onClick={toggleAmbient}
+                aria-pressed={ambientEnabled}
+                className={`toon-btn w-full rounded-xl px-2.5 py-1.5 flex items-center justify-between text-[11px] font-extrabold ${
+                  ambientEnabled
+                    ? "bg-sky-200 text-slate-950"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Radio className="w-3.5 h-3.5 text-indigo-700" />
+                  <span>{t(language, "ambientHumLabel")}</span>
+                </span>
+                <span className="px-1.5 py-0.5 rounded-md bg-slate-900 text-white text-[9px] font-black uppercase">
+                  {ambientEnabled ? "ON" : "OFF"}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* EN / 繁中 Toggle */}
         <button

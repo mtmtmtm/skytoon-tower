@@ -9,8 +9,10 @@ import {
   CheckCircle2,
   Clock,
   Coins,
+  Crown,
   Home,
   ShoppingBag,
+  Unlink,
   Users,
   X,
   Zap,
@@ -21,6 +23,7 @@ import {
   getRushPhase,
   LIFT_POLICY_INFO,
   MIN_FLOOR,
+  ROOM_DEFS,
 } from "@/game/constants";
 import { formatMoney, getRushPhaseLabel, t } from "@/game/i18n";
 import { useGameStore } from "@/store/useGameStore";
@@ -54,6 +57,7 @@ function TrafficDashboardBody() {
   const metrics = useGameStore((s) => s.metrics);
   const telemetryHistory = useGameStore((s) => s.telemetryHistory);
   const contracts = useGameStore((s) => s.contracts);
+  const vipInspection = useGameStore((s) => s.vipInspection);
   const lifts = useGameStore((s) => s.lifts);
   const rooms = useGameStore((s) => s.rooms);
   const people = useGameStore((s) => s.people);
@@ -63,9 +67,37 @@ function TrafficDashboardBody() {
 
   const toggleDashboard = useGameStore((s) => s.toggleDashboard);
   const setSelected = useGameStore((s) => s.setSelected);
+  const setTool = useGameStore((s) => s.setTool);
   const setActiveFloor = useGameStore((s) => s.setActiveFloor);
   const setCutawayEnabled = useGameStore((s) => s.setCutawayEnabled);
   const jumpToBottleneck = useGameStore((s) => s.jumpToBottleneck);
+
+  const handleSelectVip = () => {
+    const vip =
+      (vipInspection.inspectorId
+        ? people.find((p) => p.id === vipInspection.inspectorId)
+        : undefined) ?? people.find((p) => p.isVipInspector || p.role === "vip");
+    if (vip) {
+      setActiveFloor(Math.round(vip.floor));
+      setCutawayEnabled(true);
+      setTool("select");
+      setSelected({ kind: "person", id: vip.id });
+    }
+  };
+
+  const handleJumpDisconnectedRoom = () => {
+    const broken = rooms.find(
+      (r) => !ROOM_DEFS[r.type].walkable && r.type !== "utility" && !r.connected
+    );
+    if (broken) {
+      setActiveFloor(broken.floor);
+      setCutawayEnabled(true);
+      setTool("select");
+      setSelected({ kind: "room", id: broken.id });
+    } else {
+      jumpToBottleneck();
+    }
+  };
 
   const rushPhase = getRushPhase(timeMinutes);
   const normalizedMin = ((timeMinutes % 1440) + 1440) % 1440;
@@ -111,6 +143,43 @@ function TrafficDashboardBody() {
 
       {/* Scrollable Sections */}
       <div className="p-3 space-y-3 overflow-y-auto text-xs text-slate-800">
+        {/* Compact VIP Inspection Status Banner */}
+        {vipInspection.active && (
+          <button
+            type="button"
+            onClick={handleSelectVip}
+            title={t(language, "vipInspectingHint")}
+            className="toon-btn w-full text-left rounded-xl p-2.5 bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-300 text-amber-950 space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-black text-xs flex items-center gap-1.5">
+                <Crown className="w-4 h-4 text-amber-800 shrink-0" />
+                <span>{t(language, "vipBannerTitle")}</span>
+              </span>
+              <span className="px-1.5 py-0.5 rounded-lg bg-slate-900 text-amber-300 text-[10px] font-black tabular-nums">
+                {t(language, "vipTargetStar")} {vipInspection.targetStar}★
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[11px] font-extrabold tabular-nums">
+              <span>
+                {t(language, "vipObservedWait")}:{" "}
+                <strong
+                  className={
+                    vipInspection.observedWaitSec > vipInspection.maxWaitAllowed
+                      ? "text-rose-700"
+                      : "text-emerald-800"
+                  }
+                >
+                  {vipInspection.observedWaitSec.toFixed(1)}s
+                </strong>
+              </span>
+              <span>
+                {t(language, "vipMaxWait")}: ≤ {vipInspection.maxWaitAllowed}s
+              </span>
+            </div>
+          </button>
+        )}
+
         {/* 0. Factorio-Style Efficiency, Power Grid & Bottleneck Triage */}
         <section className="bg-gradient-to-br from-slate-900 to-indigo-950 text-white border-2 border-slate-800 rounded-xl p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -169,6 +238,28 @@ function TrafficDashboardBody() {
               </div>
             )}
           </div>
+
+          {/* Clickable Disconnected Rooms Triage Row */}
+          {metrics.disconnectedRooms > 0 && (
+            <button
+              type="button"
+              onClick={handleJumpDisconnectedRoom}
+              className="w-full rounded-lg bg-amber-300/20 hover:bg-amber-300/30 border border-amber-300/60 px-2 py-1.5 flex items-center justify-between text-[11px] font-extrabold text-amber-200 transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-1.5">
+                <Unlink className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>
+                  {t(language, "disconnectedRoomsLabel")}:{" "}
+                  <strong className="text-white tabular-nums">
+                    {metrics.disconnectedRooms}
+                  </strong>
+                </span>
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-300 text-slate-950 text-[10px] font-black">
+                {t(language, "clickToFixRoom")}
+              </span>
+            </button>
+          )}
 
           {/* Live SVG Sparkline: Wait Time (amber) & Throughput (cyan) */}
           {telemetryHistory.length >= 2 && (

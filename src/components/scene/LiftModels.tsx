@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useMemo, useRef } from "react";
+import React, { useCallback, useMemo, useRef } from "react";
 import { ThreeEvent, useFrame } from "@react-three/fiber";
+import { Edges } from "@react-three/drei";
 import * as THREE from "three";
 import {
   FLOOR_HEIGHT,
@@ -16,15 +17,20 @@ import type { LiftShaft } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 import {
   CARTOON_PALETTE,
+  INK_OUTLINE_COLOR,
   dirToRotationY,
   getBadgeTexture,
-  getToonGradientMap,
+  getToonMaterial,
 } from "./CartoonMaterials";
+
+const EMPTY_WAITING: Record<number, number> = {};
+const LANTERN_TRI_GEOM = new THREE.ConeGeometry(0.085, 0.14, 3);
 
 interface LiftShaftMeshProps {
   shaft: LiftShaft;
   isSelected: boolean;
   waitingByFloor: Record<number, number>;
+  skyLobbyFloors: Set<number>;
   activeFloor: number;
   cutawayEnabled: boolean;
   onSelect: (id: string) => void;
@@ -35,12 +41,12 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
   shaft,
   isSelected,
   waitingByFloor,
+  skyLobbyFloors,
   activeFloor,
   cutawayEnabled,
   onSelect,
   onDemolish,
 }: LiftShaftMeshProps) {
-  const gradMap = useMemo(() => getToonGradientMap(), []);
   const fullBadgeTex = useMemo(() => getBadgeTexture("FULL", "#ef4444", "#ffffff", "#fef2f2"), []);
   const downPosRef = useRef<{ x: number; y: number } | null>(null);
   const pulleyRef = useRef<THREE.Mesh | null>(null);
@@ -120,7 +126,7 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
 
   const servedFloors: number[] = [];
   for (let f = shaft.minFloor; f <= visibleMaxFloor; f++) {
-    if (!isExpress || isExpressStopFloor(shaft, f)) {
+    if (!isExpress || isExpressStopFloor(shaft, f, skyLobbyFloors)) {
       servedFloors.push(f);
     }
   }
@@ -163,19 +169,19 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
           key={idx}
           position={[px, baseY + shaftHeight / 2, pz]}
           castShadow
+          material={getToonMaterial("#334155")}
         >
           <boxGeometry args={[0.13, shaftHeight, 0.13]} />
-          <meshToonMaterial color="#334155" gradientMap={gradMap} />
         </mesh>
       ))}
 
       {/* Back solid shaft wall (-Z in local space, opposite doorway +Z) */}
-      <mesh position={[0, baseY + shaftHeight / 2, -halfWell + 0.05]} receiveShadow>
+      <mesh
+        position={[0, baseY + shaftHeight / 2, -halfWell + 0.05]}
+        receiveShadow
+        material={getToonMaterial(isExpress ? "#1e3a5f" : "#475569")}
+      >
         <boxGeometry args={[wellSize, shaftHeight, 0.1]} />
-        <meshToonMaterial
-          color={isExpress ? "#1e3a5f" : "#475569"}
-          gradientMap={gradMap}
-        />
       </mesh>
 
       {/* Side frosted glass panels so lift car is clearly visible from bird's-eye angle */}
@@ -192,26 +198,37 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
       ))}
 
       {/* Pit floor pad */}
-      <mesh position={[0, baseY + 0.06, 0]} receiveShadow>
+      <mesh
+        position={[0, baseY + 0.06, 0]}
+        receiveShadow
+        material={getToonMaterial("#334155")}
+      >
         <boxGeometry args={[wellSize, 0.12, wellSize]} />
-        <meshToonMaterial color="#334155" gradientMap={gradMap} />
       </mesh>
 
-      {/* Top motor penthouse (hidden if cutaway sliced mid-shaft; show crisp cutaway rim instead) */}
+      {/* Top motor penthouse with crisp comic ink outlines (hidden if cutaway sliced mid-shaft) */}
       {!isSlicedTop ? (
         <group position={[0, topY, 0]}>
-          <mesh position={[0, 0.34, 0]} castShadow>
+          <mesh
+            position={[0, 0.34, 0]}
+            castShadow
+            material={getToonMaterial(accentColor)}
+          >
             <boxGeometry args={[wellSize + 0.12, 0.68, wellSize + 0.12]} />
-            <meshToonMaterial color={accentColor} gradientMap={gradMap} />
+            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
-          <mesh position={[0, 0.72, 0]}>
+          <mesh position={[0, 0.72, 0]} material={getToonMaterial("#1e293b")}>
             <boxGeometry args={[wellSize - 0.25, 0.12, wellSize - 0.25]} />
-            <meshToonMaterial color="#1e293b" gradientMap={gradMap} />
+            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
           {/* Spinning hoist pulley */}
-          <mesh ref={pulleyRef} position={[0, 0.34, halfWell - 0.04]} rotation={[Math.PI / 2, 0, 0]}>
+          <mesh
+            ref={pulleyRef}
+            position={[0, 0.34, halfWell - 0.04]}
+            rotation={[Math.PI / 2, 0, 0]}
+            material={getToonMaterial("#f8fafc")}
+          >
             <cylinderGeometry args={[0.24, 0.24, 0.12, 12]} />
-            <meshToonMaterial color="#f8fafc" gradientMap={gradMap} />
           </mesh>
         </group>
       ) : (
@@ -236,43 +253,98 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
         </group>
       )}
 
-      {/* Per-floor doorway thresholds, queue floor mats & waiting queue counters */}
+      {/* Per-floor doorway thresholds, directional hall lanterns (▲ / ▼), queue mats & pressure bar */}
       {servedFloors.map((f) => {
         const fy = floorToWorldY(f);
         const waiting = waitingByFloor[f] ?? 0;
         const showMat = !cutawayEnabled || f === activeFloor;
+
+        const isAtFloor = Math.abs(car.currentFloor - f) < 0.35;
+        const approachingUp =
+          car.direction === 1 &&
+          ((car.state === "moving" &&
+            car.currentFloor <= f + 0.15 &&
+            (car.targetFloor === null || car.targetFloor >= f)) ||
+            (car.state === "doors_open" && isAtFloor));
+        const approachingDown =
+          car.direction === -1 &&
+          ((car.state === "moving" &&
+            car.currentFloor >= f - 0.15 &&
+            (car.targetFloor === null || car.targetFloor <= f)) ||
+            (car.state === "doors_open" && isAtFloor));
+
         return (
           <group key={f} position={[0, fy, 0]}>
             {/* Doorway threshold sill facing +Z */}
-            <mesh position={[0, 0.08, halfWell - 0.04]}>
+            <mesh
+              position={[0, 0.08, halfWell - 0.04]}
+              material={getToonMaterial(accentColor)}
+            >
               <boxGeometry args={[wellSize - 0.12, 0.1, 0.18]} />
-              <meshToonMaterial color={accentColor} gradientMap={gradMap} />
             </mesh>
+
+            {/* Hall Lantern Header Box with crisp ▲ / ▼ directional indicators */}
+            <group position={[0, FLOOR_HEIGHT - 0.42, halfWell + 0.07]}>
+              <mesh material={getToonMaterial("#1e293b")}>
+                <boxGeometry args={[0.62, 0.24, 0.08]} />
+              </mesh>
+              {/* ▲ UP Lantern */}
+              <mesh
+                geometry={LANTERN_TRI_GEOM}
+                position={[-0.14, 0.01, 0.06]}
+                rotation={[0, 0, 0]}
+              >
+                <meshStandardMaterial
+                  color={approachingUp ? "#4ade80" : "#334155"}
+                  emissive={approachingUp ? "#22c55e" : "#000000"}
+                  emissiveIntensity={approachingUp ? 1.8 : 0}
+                />
+              </mesh>
+              {/* ▼ DOWN Lantern */}
+              <mesh
+                geometry={LANTERN_TRI_GEOM}
+                position={[0.14, -0.01, 0.06]}
+                rotation={[0, 0, Math.PI]}
+              >
+                <meshStandardMaterial
+                  color={approachingDown ? "#fbbf24" : "#334155"}
+                  emissive={approachingDown ? "#f59e0b" : "#000000"}
+                  emissiveIntensity={approachingDown ? 1.8 : 0}
+                />
+              </mesh>
+            </group>
 
             {/* Queue runway carpet extending out in front of the lift doors (+Z) */}
             {showMat && (
               <group position={[0, 0.17, halfWell + 0.92]}>
-                <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+                <mesh
+                  rotation={[-Math.PI / 2, 0, 0]}
+                  receiveShadow
+                  material={getToonMaterial(
+                    waiting >= car.capacity ? "#fecaca" : isExpress ? "#e0f2fe" : "#fef3c7",
+                  )}
+                >
                   <planeGeometry args={[TILE_SIZE * 0.62, 1.55]} />
-                  <meshToonMaterial
-                    color={waiting >= car.capacity ? "#fecaca" : isExpress ? "#e0f2fe" : "#fef3c7"}
-                    gradientMap={gradMap}
-                  />
                 </mesh>
                 {/* Stanchion lane rails flanking the queue line */}
                 {[-TILE_SIZE * 0.31, TILE_SIZE * 0.31].map((rx, idx) => (
-                  <mesh key={idx} position={[rx, 0.14, 0]}>
+                  <mesh
+                    key={idx}
+                    position={[rx, 0.14, 0]}
+                    material={getToonMaterial(accentColor)}
+                  >
                     <boxGeometry args={[0.05, 0.22, 1.4]} />
-                    <meshToonMaterial color={accentColor} gradientMap={gradMap} />
                   </mesh>
                 ))}
               </group>
             )}
 
-            {/* Waiting crowd pressure dot on doorway top */}
+            {/* Waiting crowd pressure bar above hall lantern */}
             {waiting > 0 && (
-              <mesh position={[0, FLOOR_HEIGHT - 0.32, halfWell + 0.08]}>
-                <boxGeometry args={[Math.min(wellSize - 0.3, 0.35 + waiting * 0.14), 0.18, 0.12]} />
+              <mesh position={[0, FLOOR_HEIGHT - 0.16, halfWell + 0.08]}>
+                <boxGeometry
+                  args={[Math.min(wellSize - 0.3, 0.35 + waiting * 0.14), 0.14, 0.1]}
+                />
                 <meshBasicMaterial
                   color={waiting >= car.capacity ? "#ef4444" : waiting >= 3 ? "#f59e0b" : "#22c55e"}
                 />
@@ -294,27 +366,39 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
       {!carAboveSlice && (
         <group ref={carGroupRef} position={[0, floorToWorldY(car.currentFloor) + 0.14, 0]}>
           {/* Cabin floor */}
-          <mesh position={[0, 0.06, 0]} castShadow>
+          <mesh position={[0, 0.06, 0]} castShadow material={getToonMaterial("#334155")}>
             <boxGeometry args={[carW, 0.12, carD]} />
-            <meshToonMaterial color="#334155" gradientMap={gradMap} />
           </mesh>
 
-          {/* Cabin back & side walls */}
-          <mesh position={[0, carH / 2, -carD / 2 + 0.06]} castShadow>
+          {/* Cabin back & side walls with crisp comic ink outlines */}
+          <mesh
+            position={[0, carH / 2, -carD / 2 + 0.06]}
+            castShadow
+            material={getToonMaterial(accentColor)}
+          >
             <boxGeometry args={[carW, carH, 0.1]} />
-            <meshToonMaterial color={accentColor} gradientMap={gradMap} />
+            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
           {[-carW / 2 + 0.05, carW / 2 - 0.05].map((sx, idx) => (
-            <mesh key={idx} position={[sx, carH / 2, 0]} castShadow>
+            <mesh
+              key={idx}
+              position={[sx, carH / 2, 0]}
+              castShadow
+              material={getToonMaterial(accentColor)}
+            >
               <boxGeometry args={[0.09, carH, carD - 0.12]} />
-              <meshToonMaterial color={accentColor} gradientMap={gradMap} />
+              <Edges color={INK_OUTLINE_COLOR} threshold={15} />
             </mesh>
           ))}
 
           {/* Illuminated cabin ceiling */}
-          <mesh position={[0, carH - 0.07, 0]} castShadow>
+          <mesh
+            position={[0, carH - 0.07, 0]}
+            castShadow
+            material={getToonMaterial("#1e293b")}
+          >
             <boxGeometry args={[carW + 0.06, 0.14, carD + 0.06]} />
-            <meshToonMaterial color="#1e293b" gradientMap={gradMap} />
+            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
           <mesh position={[0, carH - 0.16, 0]}>
             <boxGeometry args={[carW - 0.35, 0.06, carD - 0.35]} />
@@ -372,7 +456,12 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
             <group position={[0, carH + 0.36, 0]}>
               <mesh>
                 <boxGeometry args={[carW * 0.85, 0.14, carD * 0.85]} />
-                <meshBasicMaterial ref={fullGlowRef} color="#ef4444" transparent opacity={0.85} />
+                <meshBasicMaterial
+                  ref={fullGlowRef}
+                  color="#ef4444"
+                  transparent
+                  opacity={0.85}
+                />
               </mesh>
               {fullBadgeTex && (
                 <sprite position={[0, 0.38, 0]} scale={[1.25, 0.56, 1]}>
@@ -403,12 +492,35 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
 
 export function LiftModels() {
   const lifts = useGameStore((s) => s.lifts);
+  const rooms = useGameStore((s) => s.rooms);
   const people = useGameStore((s) => s.people);
   const selected = useGameStore((s) => s.selected);
   const activeFloor = useGameStore((s) => s.activeFloor);
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
   const setSelected = useGameStore((s) => s.setSelected);
   const demolishAt = useGameStore((s) => s.demolishAt);
+
+  const handleSelectLift = useCallback(
+    (id: string) => setSelected({ kind: "lift", id }),
+    [setSelected],
+  );
+  const handleDemolishLift = useCallback(
+    (floor: number, col: number, row: number) => {
+      demolishAt(floor, col, row);
+    },
+    [demolishAt],
+  );
+
+  // Player-built Sky Lobbies (floor > 0) so Express lifts render mats & hall lanterns there
+  const skyLobbyFloors = useMemo(() => {
+    const set = new Set<number>();
+    for (const r of rooms) {
+      if (r.type === "lobby" && r.floor > 0) {
+        set.add(r.floor);
+      }
+    }
+    return set;
+  }, [rooms]);
 
   // Count waiting queues per (shaftId, floor)
   const waitingMap = useMemo(() => {
@@ -430,11 +542,12 @@ export function LiftModels() {
           key={shaft.id}
           shaft={shaft}
           isSelected={selected?.kind === "lift" && selected.id === shaft.id}
-          waitingByFloor={waitingMap[shaft.id] ?? {}}
+          waitingByFloor={waitingMap[shaft.id] ?? EMPTY_WAITING}
+          skyLobbyFloors={skyLobbyFloors}
           activeFloor={activeFloor}
           cutawayEnabled={cutawayEnabled}
-          onSelect={(id) => setSelected({ kind: "lift", id })}
-          onDemolish={(floor, col, row) => demolishAt(floor, col, row)}
+          onSelect={handleSelectLift}
+          onDemolish={handleDemolishLift}
         />
       ))}
     </group>

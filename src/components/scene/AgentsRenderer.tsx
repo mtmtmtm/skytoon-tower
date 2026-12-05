@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
+import React, { useCallback, useMemo, useRef } from "react";
+import { ThreeEvent, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
   colToWorldX,
@@ -14,7 +14,7 @@ import {
   dirToRotationY,
   getSkyPalette,
   getSpeechBubbleTexture,
-  getToonGradientMap,
+  getToonMaterial,
   oppositeDir,
 } from "./CartoonMaterials";
 
@@ -24,23 +24,31 @@ const TORSO_GEOM = new THREE.CylinderGeometry(0.14, 0.17, 0.42, 8);
 const LEG_GEOM = new THREE.BoxGeometry(0.1, 0.28, 0.1);
 const BRIEFCASE_GEOM = new THREE.BoxGeometry(0.18, 0.14, 0.07);
 const BAG_GEOM = new THREE.BoxGeometry(0.16, 0.18, 0.12);
-const CROWN_GEOM = new THREE.ConeGeometry(0.13, 0.18, 5);
+const CROWN_GEOM = new THREE.ConeGeometry(0.14, 0.19, 5);
+const CROWN_BAND_GEOM = new THREE.TorusGeometry(0.11, 0.028, 6, 12);
+const HIT_CYL_GEOM = new THREE.CylinderGeometry(0.32, 0.32, 1.12, 8);
+const SELECT_RING_GEOM = new THREE.TorusGeometry(0.42, 0.045, 8, 24);
+const SELECT_PIP_GEOM = new THREE.BoxGeometry(0.1, 0.06, 0.1);
+const VIP_AURA_GEOM = new THREE.RingGeometry(0.24, 0.34, 18);
 
 const WHEEL_GEOM = new THREE.CylinderGeometry(0.22, 0.22, 0.14, 10);
 const HEADLIGHT_GEOM = new THREE.BoxGeometry(0.14, 0.12, 0.08);
 
 interface PersonMeshProps {
   person: PersonAgent;
+  isSelected: boolean;
   shaftFacingMap: Record<string, LiftShaft["doorFacing"]>;
   seatOffset?: { col: number; row: number };
+  onSelect: (id: string) => void;
 }
 
 const PersonMesh = React.memo(function PersonMesh({
   person,
+  isSelected,
   shaftFacingMap,
   seatOffset,
+  onSelect,
 }: PersonMeshProps) {
-  const gradMap = useMemo(() => getToonGradientMap(), []);
   const fullBubbleTex = useMemo(
     () => getSpeechBubbleTexture("FULL!", "#ef4444", "#ffffff", "#fef2f2"),
     [],
@@ -55,11 +63,18 @@ const PersonMesh = React.memo(function PersonMesh({
   );
 
   const rootRef = useRef<THREE.Group | null>(null);
+  const selectRingRef = useRef<THREE.Group | null>(null);
+  const vipCrownRef = useRef<THREE.Group | null>(null);
+  const vipSuitMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const downPosRef = useRef<{ x: number; y: number } | null>(null);
+
   const prevPosRef = useRef<{ x: number; z: number; rotY: number }>({
     x: colToWorldX(person.col),
     z: rowToWorldZ(person.row),
     rotY: 0,
   });
+
+  const isVip = person.role === "vip" || Boolean(person.isVipInspector);
 
   const phaseSeed = useMemo(() => {
     let h = 0;
@@ -69,9 +84,10 @@ const PersonMesh = React.memo(function PersonMesh({
     return (h / 997) * Math.PI * 2;
   }, [person.id]);
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, delta) => {
     if (!rootRef.current) return;
     const t = clock.getElapsedTime();
+    const dt = Math.min(delta, 0.1);
     const wx = colToWorldX(person.col + (seatOffset?.col ?? 0));
     const wz = rowToWorldZ(person.row + (seatOffset?.row ?? 0));
     const baseY = floorToWorldY(person.floor) + (person.state === "riding_lift" ? 0.27 : 0.17);
@@ -104,7 +120,41 @@ const PersonMesh = React.memo(function PersonMesh({
 
     rootRef.current.position.set(wx, baseY + bobY, wz);
     rootRef.current.rotation.set(0, prevPosRef.current.rotY, tiltZ);
+
+    // Golden spinning selection ring under selected commuter
+    if (selectRingRef.current && isSelected) {
+      selectRingRef.current.rotation.y += dt * 3.2;
+      const pulse = 1 + Math.sin(t * 5.5) * 0.08;
+      selectRingRef.current.scale.set(pulse, 1, pulse);
+    }
+
+    // VIP floating crown & shimmering gold suit
+    if (isVip) {
+      if (vipCrownRef.current) {
+        vipCrownRef.current.position.y = 1.16 + Math.sin(t * 4.2 + phaseSeed) * 0.06;
+        vipCrownRef.current.rotation.y += dt * 2.4;
+      }
+      if (vipSuitMatRef.current) {
+        vipSuitMatRef.current.emissiveIntensity = 0.48 + Math.sin(t * 5.0 + phaseSeed) * 0.24;
+      }
+    }
   });
+
+  const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
+    downPosRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handlePointerUp = (e: ThreeEvent<PointerEvent>) => {
+    const start = downPosRef.current;
+    downPosRef.current = null;
+    if (!start) return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6) return;
+
+    if (useGameStore.getState().activeTool === "select") {
+      e.stopPropagation();
+      onSelect(person.id);
+    }
+  };
 
   const showFullBubble = person.rejectedByFullTimer > 0;
   const showAngryBubble = !showFullBubble && person.state === "waiting_lift" && person.stress > 65;
@@ -123,46 +173,141 @@ const PersonMesh = React.memo(function PersonMesh({
     <group
       ref={rootRef}
       position={[colToWorldX(person.col), floorToWorldY(person.floor) + 0.14, rowToWorldZ(person.row)]}
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
     >
-      {/* Legs */}
-      <mesh geometry={LEG_GEOM} position={[-0.07, 0.14, 0]} castShadow>
-        <meshToonMaterial color={person.pantsColor} gradientMap={gradMap} />
-      </mesh>
-      <mesh geometry={LEG_GEOM} position={[0.07, 0.14, 0]} castShadow>
-        <meshToonMaterial color={person.pantsColor} gradientMap={gradMap} />
+      {/* Generous invisible hit cylinder so moving cartoon commuters are effortless to click */}
+      <mesh geometry={HIT_CYL_GEOM} position={[0, 0.56, 0]}>
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
 
-      {/* Rounded Cartoon Torso */}
-      <mesh geometry={TORSO_GEOM} position={[0, 0.48, 0]} castShadow>
-        <meshToonMaterial color={person.shirtColor} gradientMap={gradMap} />
-      </mesh>
+      {/* Legs */}
+      <mesh
+        geometry={LEG_GEOM}
+        position={[-0.07, 0.14, 0]}
+        castShadow
+        material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
+      />
+      <mesh
+        geometry={LEG_GEOM}
+        position={[0.07, 0.14, 0]}
+        castShadow
+        material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
+      />
+
+      {/* Rounded Cartoon Torso (shimmering gold suit for VIP / VIP Inspector) */}
+      {isVip ? (
+        <mesh geometry={TORSO_GEOM} position={[0, 0.48, 0]} castShadow>
+          <meshStandardMaterial
+            ref={vipSuitMatRef}
+            color="#fde047"
+            emissive="#f59e0b"
+            emissiveIntensity={0.55}
+            metalness={0.55}
+            roughness={0.22}
+          />
+        </mesh>
+      ) : (
+        <mesh
+          geometry={TORSO_GEOM}
+          position={[0, 0.48, 0]}
+          castShadow
+          material={getToonMaterial(person.shirtColor)}
+        />
+      )}
 
       {/* Head */}
-      <mesh geometry={HEAD_GEOM} position={[0, 0.84, 0]} castShadow>
-        <meshToonMaterial color={person.skinColor} gradientMap={gradMap} />
-      </mesh>
+      <mesh
+        geometry={HEAD_GEOM}
+        position={[0, 0.84, 0]}
+        castShadow
+        material={getToonMaterial(person.skinColor)}
+      />
 
       {/* Role accessories */}
-      {person.role === "worker" && (
-        <mesh geometry={BRIEFCASE_GEOM} position={[0.21, 0.34, 0.04]} castShadow>
-          <meshToonMaterial color="#78350f" gradientMap={gradMap} />
-        </mesh>
+      {person.role === "worker" && !isVip && (
+        <mesh
+          geometry={BRIEFCASE_GEOM}
+          position={[0.21, 0.34, 0.04]}
+          castShadow
+          material={getToonMaterial("#78350f")}
+        />
       )}
-      {person.role === "shopper" && (
-        <mesh geometry={BAG_GEOM} position={[0.21, 0.34, 0.04]} castShadow>
-          <meshToonMaterial color="#f472b6" gradientMap={gradMap} />
-        </mesh>
+      {person.role === "shopper" && !isVip && (
+        <mesh
+          geometry={BAG_GEOM}
+          position={[0.21, 0.34, 0.04]}
+          castShadow
+          material={getToonMaterial("#f472b6")}
+        />
       )}
-      {person.role === "vip" && (
-        <mesh geometry={CROWN_GEOM} position={[0, 1.05, 0]}>
-          <meshToonMaterial color="#facc15" gradientMap={gradMap} />
-        </mesh>
+
+      {/* VIP / VIP Inspector Floating Spinning Crown + Shimmering Floor Halo */}
+      {isVip && (
+        <>
+          <group ref={vipCrownRef} position={[0, 1.16, 0]}>
+            <mesh geometry={CROWN_GEOM} position={[0, 0.06, 0]}>
+              <meshStandardMaterial
+                color="#fef08a"
+                emissive="#f59e0b"
+                emissiveIntensity={0.85}
+                metalness={0.6}
+                roughness={0.2}
+              />
+            </mesh>
+            <mesh
+              geometry={CROWN_BAND_GEOM}
+              position={[0, -0.02, 0]}
+              rotation={[Math.PI / 2, 0, 0]}
+            >
+              <meshStandardMaterial
+                color="#fde047"
+                emissive="#f59e0b"
+                emissiveIntensity={0.9}
+              />
+            </mesh>
+          </group>
+          <mesh
+            geometry={VIP_AURA_GEOM}
+            position={[0, 0.02, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+          >
+            <meshBasicMaterial color="#fde047" transparent opacity={0.75} side={THREE.DoubleSide} />
+          </mesh>
+        </>
+      )}
+
+      {/* Golden Spinning Selection Ring under inspected commuter */}
+      {isSelected && (
+        <group ref={selectRingRef} position={[0, 0.03, 0]}>
+          <mesh geometry={SELECT_RING_GEOM} rotation={[Math.PI / 2, 0, 0]}>
+            <meshStandardMaterial
+              color="#fef08a"
+              emissive="#f59e0b"
+              emissiveIntensity={1.25}
+            />
+          </mesh>
+          {[0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2].map((ang, idx) => (
+            <mesh
+              key={idx}
+              geometry={SELECT_PIP_GEOM}
+              position={[Math.cos(ang) * 0.48, 0.03, Math.sin(ang) * 0.48]}
+              rotation={[0, -ang, 0]}
+            >
+              <meshStandardMaterial
+                color="#fde047"
+                emissive="#fbbf24"
+                emissiveIntensity={1.4}
+              />
+            </mesh>
+          ))}
+        </group>
       )}
 
       {/* Queue Mood / FULL! Cartoon Speech Bubble */}
       {bubbleTex && (
         <sprite
-          position={[0, 1.48, 0]}
+          position={[0, isVip ? 1.62 : 1.48, 0]}
           scale={showFullBubble ? [1.22, 0.72, 1] : [0.88, 0.52, 1]}
         >
           <spriteMaterial map={bubbleTex} transparent depthTest={false} />
@@ -179,7 +324,6 @@ const CarMesh = React.memo(function CarMesh({
   car: CarAgent;
   nightGlow: number;
 }) {
-  const gradMap = useMemo(() => getToonGradientMap(), []);
   const carRef = useRef<THREE.Group | null>(null);
 
   const dims = useMemo(() => {
@@ -208,15 +352,22 @@ const CarMesh = React.memo(function CarMesh({
   return (
     <group ref={carRef} position={[car.x, car.y + 0.24, car.z]} rotation={[0, car.rotationY, 0]}>
       {/* Main lower chassis (local +X is forward) */}
-      <mesh position={[0, dims.h * 0.5, 0]} castShadow receiveShadow>
+      <mesh
+        position={[0, dims.h * 0.5, 0]}
+        castShadow
+        receiveShadow
+        material={getToonMaterial(car.color)}
+      >
         <boxGeometry args={[dims.len, dims.h, dims.w]} />
-        <meshToonMaterial color={car.color} gradientMap={gradMap} />
       </mesh>
 
       {/* Upper cabin roof */}
-      <mesh position={[-0.08, dims.h + dims.roofH * 0.45, 0]} castShadow>
+      <mesh
+        position={[-0.08, dims.h + dims.roofH * 0.45, 0]}
+        castShadow
+        material={getToonMaterial("#e0f2fe")}
+      >
         <boxGeometry args={[dims.roofLen, dims.roofH, dims.w - 0.12]} />
-        <meshToonMaterial color="#e0f2fe" gradientMap={gradMap} />
       </mesh>
 
       {/* Taxi roof sign */}
@@ -240,9 +391,8 @@ const CarMesh = React.memo(function CarMesh({
           position={[wx, 0.02, wz]}
           rotation={[Math.PI / 2, 0, 0]}
           castShadow
-        >
-          <meshToonMaterial color="#1e293b" gradientMap={gradMap} />
-        </mesh>
+          material={getToonMaterial("#1e293b")}
+        />
       ))}
 
       {/* Headlights (+X front) */}
@@ -278,11 +428,18 @@ export function AgentsRenderer() {
   const people = useGameStore((s) => s.people);
   const cars = useGameStore((s) => s.cars);
   const lifts = useGameStore((s) => s.lifts);
+  const selected = useGameStore((s) => s.selected);
   const activeFloor = useGameStore((s) => s.activeFloor);
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
   const timeMinutes = useGameStore((s) => s.timeMinutes);
+  const setSelected = useGameStore((s) => s.setSelected);
 
   const nightGlow = Math.round(getSkyPalette(timeMinutes).nightGlow * 10) / 10;
+
+  const handleSelectPerson = useCallback(
+    (id: string) => setSelected({ kind: "person", id }),
+    [setSelected],
+  );
 
   const shaftFacingMap = useMemo(() => {
     const map: Record<string, LiftShaft["doorFacing"]> = {};
@@ -297,10 +454,12 @@ export function AgentsRenderer() {
     for (const shaft of lifts) {
       const columns = shaft.car.capacity > 6 ? 4 : 3;
       const rows = Math.ceil(shaft.car.capacity / columns);
-      shaft.car.passengerIds.forEach((id, index) => map.set(id, {
-        col: ((index % columns) - (columns - 1) / 2) * 0.17,
-        row: (Math.floor(index / columns) - (rows - 1) / 2) * 0.2,
-      }));
+      shaft.car.passengerIds.forEach((id, index) =>
+        map.set(id, {
+          col: ((index % columns) - (columns - 1) / 2) * 0.17,
+          row: (Math.floor(index / columns) - (rows - 1) / 2) * 0.2,
+        }),
+      );
     }
     return map;
   }, [lifts]);
@@ -321,7 +480,14 @@ export function AgentsRenderer() {
   return (
     <group>
       {visiblePeople.map((person) => (
-        <PersonMesh key={person.id} person={person} shaftFacingMap={shaftFacingMap} seatOffset={passengerSeats.get(person.id)} />
+        <PersonMesh
+          key={person.id}
+          person={person}
+          isSelected={selected?.kind === "person" && selected.id === person.id}
+          shaftFacingMap={shaftFacingMap}
+          seatOffset={passengerSeats.get(person.id)}
+          onSelect={handleSelectPerson}
+        />
       ))}
       {visibleCars.map((car) => (
         <CarMesh key={car.id} car={car} nightGlow={nightGlow} />

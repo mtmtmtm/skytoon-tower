@@ -1,18 +1,20 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef } from "react";
-import { playSound, unlockAudio } from "@/game/audio";
-import type { BuildTool, OverlayMode } from "@/game/types";
+import { Component, type ErrorInfo, type ReactNode, useEffect, useRef } from "react";
+import { playSound, setAmbientAudio, unlockAudio } from "@/game/audio";
+import type { BuildTool, Language, OverlayMode } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 import { BuildDock } from "@/components/ui/BuildDock";
 import { HelpModal } from "@/components/ui/HelpModal";
 import { InspectorPanel } from "@/components/ui/InspectorPanel";
+import { SaveLoadModal } from "@/components/ui/SaveLoadModal";
 import { ToastFeed } from "@/components/ui/ToastFeed";
 import { TopBar } from "@/components/ui/TopBar";
 import { TrafficDashboard } from "@/components/ui/TrafficDashboard";
 
 const OVERLAY_CYCLE: OverlayMode[] = ["none", "traffic", "satisfaction", "zones"];
+const AUTOSAVE_INTERVAL_MS = 60_000;
 
 const KEY_TOOL_MAP: Record<string, BuildTool> = {
   "1": "select",
@@ -57,8 +59,120 @@ const TowerScene = dynamic(
   {
     ssr: false,
     loading: () => <TowerLoadingCard />,
-  }
+  },
 );
+
+interface SceneErrorBoundaryProps {
+  language: Language;
+  children: (resetNonce: number) => ReactNode;
+}
+
+interface SceneErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
+  resetNonce: number;
+}
+
+class SceneErrorBoundary extends Component<
+  SceneErrorBoundaryProps,
+  SceneErrorBoundaryState
+> {
+  constructor(props: SceneErrorBoundaryProps) {
+    super(props);
+    this.state = {
+      hasError: false,
+      errorMessage: "",
+      resetNonce: 0,
+    };
+  }
+
+  static getDerivedStateFromError(error: Error): Partial<SceneErrorBoundaryState> {
+    return {
+      hasError: true,
+      errorMessage: error?.message || "WebGL scene interrupted",
+    };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    if (typeof console !== "undefined") {
+      console.error("[SkyToon Tower] 3D Scene Error:", error, info.componentStack);
+    }
+  }
+
+  private handleReloadView = (): void => {
+    this.setState((prev) => ({
+      hasError: false,
+      errorMessage: "",
+      resetNonce: prev.resetNonce + 1,
+    }));
+  };
+
+  private handleEmergencyDownload = (): void => {
+    try {
+      const json = useGameStore.getState().exportTowerJson();
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `skytoon-tower-emergency-save-${Date.now()}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore browser download restrictions
+    }
+  };
+
+  render(): ReactNode {
+    if (!this.state.hasError) {
+      return this.props.children(this.state.resetNonce);
+    }
+
+    const isZh = this.props.language === "zh";
+
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-[#7cc9fd] via-[#b4e3ff] to-[#e4f6ff] p-6">
+        <div className="toon-panel flex max-w-md flex-col items-center gap-4 rounded-3xl border-[3px] border-slate-900 bg-white/95 px-7 py-6 text-center text-slate-800 shadow-[0_6px_0_#0f172a]">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-slate-900 bg-amber-300 text-2xl font-black text-slate-900 shadow-[0_3px_0_#0f172a]">
+            !
+          </div>
+          <div>
+            <h2 className="text-xl font-black tracking-tight text-slate-900">
+              {isZh ? "3D 場景暫時中斷" : "3D Tower View Hit a Snag"}
+            </h2>
+            <p className="mt-1 text-xs font-semibold text-slate-600">
+              {isZh
+                ? "別擔心！你的大樓進度仍完整保留，可以立即重新載入 3D 畫面或下載緊急存檔。"
+                : "Don't worry! Your tower simulation is still intact. Reload the 3D canvas or download an emergency backup save."}
+            </p>
+            {this.state.errorMessage && (
+              <p className="mt-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] text-slate-500 break-words">
+                {this.state.errorMessage}
+              </p>
+            )}
+          </div>
+          <div className="flex w-full flex-col gap-2 sm:flex-row">
+            <button
+              type="button"
+              onClick={this.handleReloadView}
+              className="flex-1 cursor-pointer rounded-2xl border-2 border-slate-900 bg-sky-400 px-4 py-2.5 text-sm font-extrabold text-slate-950 shadow-[0_3px_0_#0f172a] transition-transform hover:bg-sky-300 active:translate-y-0.5"
+            >
+              {isZh ? "重新載入 3D 畫面" : "Reload 3D View"}
+            </button>
+            <button
+              type="button"
+              onClick={this.handleEmergencyDownload}
+              className="flex-1 cursor-pointer rounded-2xl border-2 border-slate-900 bg-amber-300 px-4 py-2.5 text-sm font-extrabold text-slate-950 shadow-[0_3px_0_#0f172a] transition-transform hover:bg-amber-200 active:translate-y-0.5"
+            >
+              {isZh ? "下載緊急存檔" : "Emergency Download Save"}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -72,6 +186,8 @@ export function GameRoot() {
   const lastSoundEvent = useGameStore((s) => s.lastSoundEvent);
   const muted = useGameStore((s) => s.muted);
   const masterVolume = useGameStore((s) => s.masterVolume);
+  const ambientEnabled = useGameStore((s) => s.ambientEnabled);
+  const speed = useGameStore((s) => s.speed);
   const language = useGameStore((s) => s.language);
   const lastPlayedSoundIdRef = useRef<number | null>(null);
 
@@ -100,16 +216,47 @@ export function GameRoot() {
     playSound(lastSoundEvent.type, muted, masterVolume);
   }, [lastSoundEvent, muted, masterVolume]);
 
-  // Main simulation requestAnimationFrame loop (clamped dt <= 0.1s)
+  // Sync gentle procedural tower breeze ambient hum with audio & simulation state
+  useEffect(() => {
+    setAmbientAudio(ambientEnabled && speed > 0, muted, masterVolume);
+  }, [ambientEnabled, speed, muted, masterVolume]);
+
+  useEffect(() => {
+    return () => {
+      setAmbientAudio(false, true, 0);
+    };
+  }, []);
+
+  // Periodic 60-second auto-save while simulation is running
+  const isRunning = speed > 0;
+  useEffect(() => {
+    if (!isRunning) return;
+    const intervalId = window.setInterval(() => {
+      const store = useGameStore.getState();
+      if (store.speed > 0) {
+        store.saveToLocalStorage("autosave", "Auto-Save");
+      }
+    }, AUTOSAVE_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [isRunning]);
+
+  // Main simulation requestAnimationFrame loop (clamped dt <= 0.1s + visibilitychange reset)
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
+
+    const handleVisibilityChange = () => {
+      lastTime = performance.now();
+    };
 
     const frame = (now: number) => {
       const rawDt = (now - lastTime) / 1000;
       lastTime = now;
 
-      if (rawDt > 0) {
+      if (rawDt > 0 && document.visibilityState !== "hidden") {
         const clampedDt = Math.min(rawDt, 0.1);
         useGameStore.getState().tick(clampedDt);
       }
@@ -117,8 +264,10 @@ export function GameRoot() {
       rafId = window.requestAnimationFrame(frame);
     };
 
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     rafId = window.requestAnimationFrame(frame);
     return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.cancelAnimationFrame(rafId);
     };
   }, []);
@@ -135,9 +284,19 @@ export function GameRoot() {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.repeat) return;
       // Let focused controls keep their normal keyboard activation.
-      if (e.code === "Space" && e.target instanceof Element && e.target.closest("button, a, [role='button']")) return;
+      if (
+        e.code === "Space" &&
+        e.target instanceof Element &&
+        e.target.closest("button, a, [role='button']")
+      )
+        return;
 
       const store = useGameStore.getState();
+
+      if (store.showSaveModal) {
+        if (e.key === "Escape") store.setShowSaveModal(false);
+        return;
+      }
 
       if (store.showHelp) {
         if (e.key === "Escape") store.setShowHelp(false);
@@ -251,7 +410,9 @@ export function GameRoot() {
     <div className="relative h-dvh w-screen overflow-hidden select-none bg-[#8fd3fe]">
       {/* 3D Isometric Cartoon Tower Canvas */}
       <div className="absolute inset-0 z-0">
-        <TowerScene />
+        <SceneErrorBoundary language={language}>
+          {(resetNonce) => <TowerScene key={resetNonce} />}
+        </SceneErrorBoundary>
       </div>
 
       {/* HUD Overlays */}
@@ -261,6 +422,7 @@ export function GameRoot() {
       <ToastFeed />
       <BuildDock />
       <HelpModal />
+      <SaveLoadModal />
     </div>
   );
 }

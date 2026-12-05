@@ -1,15 +1,16 @@
 import { create } from "zustand";
 import {
   createInitialContracts,
+  createInitialVipInspection,
+  formatFloorLabel,
   getMaxUnlockedFloor,
   getRotatedDimensions,
   GRID_COLS,
   GRID_ROWS,
   LIFT_DEFS,
-  MAX_FLOOR_CAP,
   MIN_FLOOR,
   ROOM_DEFS,
-  SAVE_STORAGE_KEY,
+  STAR_REQUIREMENTS,
 } from "@/game/constants";
 import {
   assignLiftBanks,
@@ -17,6 +18,7 @@ import {
   computeRoute,
   doesLiftServeFloor,
   getLiftDoorCell,
+  getSkyLobbyFloors,
   getWalkableCells,
   roomContains,
   updateRoomConnectivity,
@@ -31,8 +33,16 @@ import {
   computeMetrics,
   createNotification,
   createSoundEvent,
+  createVisualEffect,
+  makePerson,
   stepSimulation,
 } from "@/game/simulation";
+import {
+  loadTowerSlot,
+  parseAndMigrateTowerJson,
+  saveTowerSlot,
+  serializeTowerToJson,
+} from "@/game/storage";
 import type {
   BuildTool,
   CardinalDir,
@@ -42,6 +52,7 @@ import type {
   RoomInstance,
   RoomType,
   SerializedTowerState,
+  VisualEffectEvent,
 } from "@/game/types";
 
 interface UndoSnapshot {
@@ -139,7 +150,8 @@ function reconcile(
     })),
   );
   const rooms = updateRoomConnectivity(rawRooms, lifts),
-    walkable = getWalkableCells(rooms);
+    walkable = getWalkableCells(rooms),
+    skyLobbyFloors = getSkyLobbyFloors(rooms);
   const additionsOnly =
     state.rooms.every((r) => rawRooms.some((n) => n.id === r.id)) &&
     state.lifts.every((l) =>
@@ -167,7 +179,7 @@ function reconcile(
       if (
         shaft &&
         first?.kind === "lift" &&
-        doesLiftServeFloor(shaft, first.toFloor)
+        doesLiftServeFloor(shaft, first.toFloor, skyLobbyFloors)
       ) {
         const landing = getLiftDoorCell(shaft, first.toFloor);
         const tail = computeRoute(
@@ -257,120 +269,78 @@ function reconcile(
   };
 }
 
-function validSave(data: unknown): data is SerializedTowerState {
-  if (!data || typeof data !== "object") return false;
-  const d = data as SerializedTowerState;
-  if (
-    (d.version !== 2 && d.version !== 3) ||
-    !Number.isFinite(d.funds) ||
-    !Number.isInteger(d.day) ||
-    d.day < 1 ||
-    !Number.isFinite(d.timeMinutes) ||
-    d.timeMinutes < 0 ||
-    d.timeMinutes >= 1440 ||
-    !Number.isInteger(d.stars) ||
-    d.stars < 1 ||
-    d.stars > 5 ||
-    typeof d.sandboxMode !== "boolean" ||
-    !Array.isArray(d.rooms) ||
-    !Array.isArray(d.lifts) ||
-    d.rooms.length > 2000 ||
-    d.lifts.length > 100
-  )
-    return false;
-  const ids = new Set<string>(),
-    cells = new Set<string>(),
-    dirs = ["n", "s", "e", "w"];
-  const take = (floor: number, col: number, row: number) => {
-    const key = cellKey(floor, col, row);
-    if (cells.has(key)) return false;
-    cells.add(key);
-    return true;
+function appendVisualEffect(
+  list: VisualEffectEvent[],
+  ev: VisualEffectEvent,
+): VisualEffectEvent[] {
+  return [...list, ev].slice(-12);
+}
+
+function buildSavePayload(
+  s: GameStoreState,
+  name?: string,
+): SerializedTowerState {
+  return {
+    version: 4,
+    ...(name ? { name } : {}),
+    savedAt: Date.now(),
+    funds: s.funds,
+    day: s.day,
+    timeMinutes: s.timeMinutes,
+    stars: s.stars,
+    sandboxMode: s.sandboxMode,
+    rooms: s.rooms,
+    lifts: s.lifts,
+    contracts: s.contracts,
   };
-  for (const r of d.rooms) {
-    if (
-      !r ||
-      typeof r.id !== "string" ||
-      ids.has(r.id) ||
-      !Object.hasOwn(ROOM_DEFS, r.type)
-    )
-      return false;
-    ids.add(r.id);
-    const def = ROOM_DEFS[r.type];
-    const dimsMatch =
-      (r.width === def.width && r.depth === def.depth) ||
-      (r.width === def.depth && r.depth === def.width);
-    if (
-      ![r.floor, r.col, r.row].every(Number.isInteger) ||
-      r.floor < def.minFloor ||
-      r.floor > def.maxFloor ||
-      r.col < 0 ||
-      r.row < 0 ||
-      !dimsMatch ||
-      r.col + r.width > GRID_COLS ||
-      r.row + r.depth > GRID_ROWS ||
-      !dirs.includes(r.facing) ||
-      r.capacity !== def.capacity ||
-      ![r.satisfaction, r.dailyRevenue, r.variant].every(Number.isFinite) ||
-      r.satisfaction < 0 ||
-      r.satisfaction > 100
-    )
-      return false;
-    for (let c = r.col; c < r.col + r.width; c++)
-      for (let row = r.row; row < r.row + r.depth; row++)
-        if (!take(r.floor, c, row)) return false;
-  }
-  for (const l of d.lifts) {
-    if (
-      !l ||
-      typeof l.id !== "string" ||
-      ids.has(l.id) ||
-      !Object.hasOwn(LIFT_DEFS, l.type) ||
-      "cars" in l
-    )
-      return false;
-    ids.add(l.id);
-    if (
-      ![l.col, l.row, l.minFloor, l.maxFloor].every(Number.isInteger) ||
-      l.col < 0 ||
-      l.row < 0 ||
-      l.col >= GRID_COLS ||
-      l.row >= GRID_ROWS ||
-      l.minFloor < MIN_FLOOR ||
-      l.maxFloor > MAX_FLOOR_CAP ||
-      l.minFloor >= l.maxFloor ||
-      !dirs.includes(l.doorFacing) ||
-      !["balanced", "up_peak", "down_peak", "express_mall"].includes(
-        l.policy,
-      ) ||
-      !l.car
-    )
-      return false;
-    const c = l.car;
-    if (
-      typeof c.id !== "string" ||
-      c.shaftId !== l.id ||
-      !Number.isFinite(c.currentFloor) ||
-      c.currentFloor < l.minFloor ||
-      c.currentFloor > l.maxFloor ||
-      !Number.isInteger(c.capacity) ||
-      c.capacity < 1 ||
-      c.capacity > 20 ||
-      !Array.isArray(c.passengerIds) ||
-      !c.passengerIds.every((p) => typeof p === "string") ||
-      ![
-        l.tripsToday,
-        l.fullRejectionsToday,
-        l.totalWaitSamples,
-        l.totalWaitTimeSec,
-        l.avgWaitSec,
-      ].every((v) => Number.isFinite(v) && v >= 0)
-    )
-      return false;
-    for (let f = l.minFloor; f <= l.maxFloor; f++)
-      if (!take(f, l.col, l.row)) return false;
-  }
-  return true;
+}
+
+function hydrateTowerState(data: SerializedTowerState) {
+  const lifts = assignLiftBanks(
+    data.lifts.map((l) => ({
+      ...l,
+      speedFloorsPerSec: LIFT_DEFS[l.type].speedFloorsPerSec,
+      zoneMode: l.zoneMode ?? "all",
+      autoSchedule: l.autoSchedule ?? false,
+      utilizationPct: 0,
+      car: {
+        ...l.car,
+        capacity: LIFT_DEFS[l.type].carCapacity,
+        currentFloor: Math.round(l.car.currentFloor),
+        targetFloor: null,
+        direction: 0 as const,
+        doorTimer: 0,
+        passengerIds: [],
+        state: "idle" as const,
+        isFull: false,
+      },
+    })),
+  );
+  const rooms = updateRoomConnectivity(
+    data.rooms.map((r) => ({ ...r, occupants: 0 })),
+    lifts,
+  );
+  return {
+    funds: data.funds,
+    day: data.day,
+    timeMinutes: data.timeMinutes,
+    stars: data.stars,
+    sandboxMode: data.sandboxMode,
+    rooms,
+    lifts,
+    people: [],
+    cars: [],
+    contracts: data.contracts ?? createInitialContracts(),
+    telemetryHistory: [],
+    vipInspection: createInitialVipInspection(),
+    visualEffects: [],
+    metrics: computeMetrics(rooms, lifts, [], [], undefined, data.timeMinutes),
+    activeFloor: 0,
+    canUndo: false,
+    selected: null,
+    hoveredCell: null,
+    lastSoundEvent: createSoundEvent("click"),
+  };
 }
 
 const initial = createDemoTowerState();
@@ -390,8 +360,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   language: "en",
   muted: false,
   masterVolume: 0.85,
+  ambientEnabled: false,
   showDashboard: false,
   showHelp: false,
+  showSaveModal: false,
   canUndo: false,
   lastSoundEvent: null,
 
@@ -447,9 +419,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       masterVolume: Math.max(0, Math.min(1, masterVolume)),
       muted: masterVolume <= 0.01,
     }),
+  toggleAmbient: () => set((s) => ({ ambientEnabled: !s.ambientEnabled })),
   toggleSandbox: () => set((s) => ({ sandboxMode: !s.sandboxMode })),
   toggleDashboard: () => set((s) => ({ showDashboard: !s.showDashboard })),
   setShowHelp: (showHelp) => set({ showHelp }),
+  setShowSaveModal: (showSaveModal) => set({ showSaveModal }),
 
   canPlaceAt: (tool, floor, col, row) => {
     const s = get(),
@@ -472,6 +446,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     let cost: number;
     if (isRoomTool(tool)) {
       const d = ROOM_DEFS[tool];
+      if (!s.sandboxMode && s.stars < d.minStars)
+        return fail(
+          `Requires ${d.minStars}★ Tower (or Sandbox mode).`,
+          `需要 ${d.minStars}★ 大樓（或開啟沙盒模式）。`,
+        );
       const { width, depth } = getRotatedDimensions(d, s.buildRotation);
       cost = d.cost;
       if (floor < d.minFloor || floor > d.maxFloor)
@@ -493,6 +472,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (tool !== "lift_standard" && tool !== "lift_express")
         return fail("Unknown build tool.", "未知建造工具。");
       const d = LIFT_DEFS[tool === "lift_standard" ? "standard" : "express"];
+      if (!s.sandboxMode && s.stars < d.minStars)
+        return fail(
+          `Requires ${d.minStars}★ Tower (or Sandbox mode).`,
+          `需要 ${d.minStars}★ 大樓（或開啟沙盒模式）。`,
+        );
       cost = d.baseCost;
       const extent = span(
         floor,
@@ -546,12 +530,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     pushUndoSnapshot(s);
     let rooms = s.rooms,
       lifts = s.lifts;
-    if (isRoomTool(s.activeTool))
-      rooms = [
-        ...rooms,
-        makeRoom(s.activeTool, floor, col, row, s.buildRotation),
-      ];
-    else {
+    let fxCol = col;
+    let fxRow = row;
+    if (isRoomTool(s.activeTool)) {
+      const created = makeRoom(s.activeTool, floor, col, row, s.buildRotation);
+      rooms = [...rooms, created];
+      fxCol = created.col + (created.width - 1) / 2;
+      fxRow = created.row + (created.depth - 1) / 2;
+    } else {
       const type = s.activeTool === "lift_standard" ? "standard" : "express",
         extent = span(
           floor,
@@ -562,10 +548,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       lift.doorFacing = chooseLiftFacing(lift, rooms);
       lifts = [...lifts, lift];
     }
+    const spent = check.cost ?? 0;
     set({
       ...reconcile(s, rooms, lifts),
-      funds: s.funds - (check.cost ?? 0),
+      funds: s.funds - spent,
       canUndo: undoStack.length > 0,
+      visualEffects: appendVisualEffect(
+        s.visualEffects,
+        createVisualEffect(
+          "build",
+          floor,
+          fxCol,
+          fxRow,
+          spent > 0 ? `-$${spent.toLocaleString()}` : undefined,
+        ),
+      ),
       lastSoundEvent: createSoundEvent("build"),
     });
     return true;
@@ -590,6 +587,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           (room ? ROOM_DEFS[room.type].cost : LIFT_DEFS[lift!.type].baseCost) *
             0.5,
         );
+    const fxCol = room ? room.col + (room.width - 1) / 2 : col;
+    const fxRow = room ? room.row + (room.depth - 1) / 2 : row;
     set({
       ...reconcile(
         s,
@@ -599,6 +598,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       funds: s.funds + refund,
       selected: null,
       canUndo: undoStack.length > 0,
+      visualEffects: appendVisualEffect(
+        s.visualEffects,
+        createVisualEffect(
+          "demolish",
+          floor,
+          fxCol,
+          fxRow,
+          refund > 0 ? `+$${refund.toLocaleString()}` : undefined,
+        ),
+      ),
       lastSoundEvent: createSoundEvent("demolish"),
     });
     return true;
@@ -633,6 +642,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     for (const r of sourceRooms) {
       const def = ROOM_DEFS[r.type];
+      if (!s.sandboxMode && s.stars < def.minStars) continue;
       if (targetFloor < def.minFloor || targetFloor > def.maxFloor) continue;
       if (
         occupied(
@@ -693,6 +703,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeFloor: targetFloor,
       cutawayEnabled: true,
       canUndo: undoStack.length > 0,
+      visualEffects: appendVisualEffect(
+        s.visualEffects,
+        createVisualEffect("build", targetFloor, 4.5, 4.5, `+${toBuild.length}`),
+      ),
       lastSoundEvent: createSoundEvent("build"),
       notifications: [
         createNotification(
@@ -747,6 +761,128 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         });
       }
     }
+  },
+
+  triggerVipInspection: () => {
+    const s = get();
+    if (
+      s.vipInspection.active &&
+      s.vipInspection.inspectorId &&
+      s.people.some((p) => p.id === s.vipInspection.inspectorId)
+    ) {
+      set({
+        notifications: [
+          createNotification(
+            "info",
+            "A VIP Inspector is already touring your tower!",
+            "VIP 評鑑員已在巡視您的高塔中！",
+          ),
+          ...s.notifications,
+        ].slice(0, 12),
+        lastSoundEvent: createSoundEvent("click"),
+      });
+      return false;
+    }
+
+    const lobby = s.rooms.find(
+      (r) => r.type === "lobby" && r.floor === 0 && r.connected,
+    );
+    const destCandidates = s.rooms
+      .filter(
+        (r) =>
+          r.connected &&
+          (r.type === "commercial" ||
+            r.type === "residential" ||
+            r.type === "hotel" ||
+            r.type === "cinema" ||
+            r.type === "mall" ||
+            r.type === "foodcourt"),
+      )
+      .sort((a, b) => b.floor - a.floor);
+
+    const upperTargets = destCandidates.filter((r) => r.floor > 0);
+    const pool = upperTargets.length > 0 ? upperTargets : destCandidates;
+
+    if (!lobby || pool.length === 0) {
+      set({
+        lastSoundEvent: createSoundEvent("error"),
+        notifications: [
+          createNotification(
+            "warning",
+            "Connect a Ground Lobby and tenant rooms via lifts before inviting the VIP Inspector.",
+            "邀請 VIP 評鑑員前，請先以電梯連通一樓大廳與租戶房間。",
+          ),
+          ...s.notifications,
+        ].slice(0, 12),
+      });
+      return false;
+    }
+
+    let inspector = null;
+    let chosenDest: RoomInstance | null = null;
+    for (const candidate of pool) {
+      const p = makePerson("vip", lobby, candidate, s.rooms, s.lifts);
+      if (p) {
+        p.isVipInspector = true;
+        inspector = p;
+        chosenDest = candidate;
+        break;
+      }
+    }
+
+    if (!inspector || !chosenDest) {
+      set({
+        lastSoundEvent: createSoundEvent("error"),
+        notifications: [
+          createNotification(
+            "warning",
+            "No valid lift/corridor route found for the VIP Inspector.",
+            "找不到可供 VIP 評鑑員通行的電梯與走廊動線。",
+          ),
+          ...s.notifications,
+        ].slice(0, 12),
+      });
+      return false;
+    }
+
+    const targetStar = Math.min(5, s.stars + 1);
+    const req = STAR_REQUIREMENTS.find((r) => r.star === targetStar);
+    const maxWaitAllowed = req ? Math.min(30, req.maxAvgWait) : 15;
+    const people = [...s.people, inspector];
+
+    set({
+      people,
+      metrics: computeMetrics(
+        s.rooms,
+        s.lifts,
+        people,
+        s.cars,
+        s.metrics,
+        s.timeMinutes,
+      ),
+      vipInspection: {
+        active: true,
+        targetStar,
+        inspectorId: inspector.id,
+        maxWaitAllowed,
+        observedWaitSec: 0,
+        status: "inspecting",
+      },
+      visualEffects: appendVisualEffect(
+        s.visualEffects,
+        createVisualEffect("vip", lobby.floor, lobby.col, lobby.row, "VIP"),
+      ),
+      lastSoundEvent: createSoundEvent("vip"),
+      notifications: [
+        createNotification(
+          "star",
+          `VIP Inspector arrived! Deliver them to ${formatFloorLabel(chosenDest.floor)} with ≤${maxWaitAllowed}s wait for ${targetStar}★!`,
+          `VIP 評鑑員已抵達大廳！請在候梯 ≤${maxWaitAllowed} 秒內送達 ${formatFloorLabel(chosenDest.floor)} 爭取 ${targetStar}★！`,
+        ),
+        ...s.notifications,
+      ].slice(0, 12),
+    });
+    return true;
   },
 
   setLiftPolicy: (shaftId, policy) => {
@@ -839,6 +975,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       ...reconcile(s, s.rooms, lifts),
       funds: s.funds - cost,
       canUndo: undoStack.length > 0,
+      visualEffects: appendVisualEffect(
+        s.visualEffects,
+        createVisualEffect("build", floor, lift.col, lift.row),
+      ),
       lastSoundEvent: createSoundEvent("build"),
     });
     return true;
@@ -880,24 +1020,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }));
   },
 
-  saveToLocalStorage: () => {
+  saveToLocalStorage: (slotId = "slot-1", name?: string) => {
     try {
       const s = get();
-      const save: SerializedTowerState = {
-        version: 3,
-        funds: s.funds,
-        day: s.day,
-        timeMinutes: s.timeMinutes,
-        stars: s.stars,
-        sandboxMode: s.sandboxMode,
-        rooms: s.rooms,
-        lifts: s.lifts,
-        contracts: s.contracts,
-      };
-      localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(save));
+      const save = buildSavePayload(s, name);
+      if (!saveTowerSlot(slotId, save)) return false;
       set({
         notifications: [
-          createNotification("success", "Tower saved.", "大樓已儲存。"),
+          createNotification(
+            "success",
+            name ? `Saved "${name}".` : "Tower saved.",
+            name ? `已儲存「${name}」。` : "大樓已儲存。",
+          ),
           ...s.notifications,
         ].slice(0, 12),
         lastSoundEvent: createSoundEvent("click"),
@@ -908,55 +1042,64 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
   },
 
-  loadFromLocalStorage: () => {
+  loadFromLocalStorage: (slotId = "slot-1") => {
     try {
-      const raw = localStorage.getItem(SAVE_STORAGE_KEY);
-      if (!raw) return false;
-      const data: unknown = JSON.parse(raw);
-      if (!validSave(data)) return false;
+      const data = loadTowerSlot(slotId);
+      if (!data) return false;
       undoStack = [];
-      const lifts = assignLiftBanks(
-        data.lifts.map((l) => ({
-          ...l,
-          speedFloorsPerSec: LIFT_DEFS[l.type].speedFloorsPerSec,
-          zoneMode: l.zoneMode ?? "all",
-          autoSchedule: l.autoSchedule ?? false,
-          utilizationPct: 0,
-          car: {
-            ...l.car,
-            capacity: LIFT_DEFS[l.type].carCapacity,
-            currentFloor: Math.round(l.car.currentFloor),
-            targetFloor: null,
-            direction: 0 as const,
-            doorTimer: 0,
-            passengerIds: [],
-            state: "idle" as const,
-            isFull: false,
-          },
-        })),
-      );
-      const rooms = updateRoomConnectivity(
-        data.rooms.map((r) => ({ ...r, occupants: 0 })),
-        lifts,
-      );
       set({
-        funds: data.funds,
-        day: data.day,
-        timeMinutes: data.timeMinutes,
-        stars: data.stars,
-        sandboxMode: data.sandboxMode,
-        rooms,
-        lifts,
-        people: [],
-        cars: [],
-        contracts: data.contracts ?? createInitialContracts(),
-        telemetryHistory: [],
-        metrics: computeMetrics(rooms, lifts, [], [], undefined, data.timeMinutes),
-        activeFloor: 0,
-        canUndo: false,
-        selected: null,
-        hoveredCell: null,
-        lastSoundEvent: createSoundEvent("click"),
+        ...hydrateTowerState(data),
+        notifications: [
+          createNotification(
+            "success",
+            data.name ? `Loaded "${data.name}".` : "Tower loaded.",
+            data.name ? `已載入「${data.name}」。` : "已載入大樓存檔。",
+          ),
+          ...get().notifications,
+        ].slice(0, 12),
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  exportTowerJson: () => {
+    return serializeTowerToJson(buildSavePayload(get()));
+  },
+
+  importTowerJson: (raw: string) => {
+    try {
+      const data = parseAndMigrateTowerJson(raw);
+      if (!data) {
+        set((s) => ({
+          lastSoundEvent: createSoundEvent("error"),
+          notifications: [
+            createNotification(
+              "warning",
+              "Invalid tower share JSON.",
+              "無效的大樓分享代碼。",
+            ),
+            ...s.notifications,
+          ].slice(0, 12),
+        }));
+        return false;
+      }
+      undoStack = [];
+      set({
+        ...hydrateTowerState(data),
+        notifications: [
+          createNotification(
+            "success",
+            data.name
+              ? `Imported "${data.name}"!`
+              : "Tower blueprint imported!",
+            data.name
+              ? `已匯入「${data.name}」！`
+              : "已成功匯入大樓藍圖！",
+          ),
+          ...get().notifications,
+        ].slice(0, 12),
       });
       return true;
     } catch {

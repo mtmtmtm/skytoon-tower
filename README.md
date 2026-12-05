@@ -1,43 +1,46 @@
 # SkyToon Tower
 
-A bird's-eye isometric **3D cartoon SimTower** web game with full **10×10 2D floorplates**, walkable corridors, floor-slice cutaway inspection, single-car lift banks, and physical FIFO lift queues — built with **Next.js**, **React Three Fiber (Three.js)**, **Zustand**, **Tailwind CSS**, and **Vitest**.
+A bird's-eye isometric **3D cartoon SimTower** web game with full **10×10 2D floorplates**, walkable corridors, floor-slice cutaway inspection, single-car lift banks, physical FIFO lift queues, Star-gated landmarks, and VIP inspections — built with **Next.js**, **React Three Fiber (Three.js)**, **Zustand**, **Tailwind CSS**, and **Vitest**.
 
-Design, expand, and optimize a bustling miniature skyscraper from underground basement car parks (`B2`–`B1`) all the way up to 16-story commercial and residential sky-lobbies — while laying out 2D hallways, managing rush-hour elevator queues, and keeping every tenant smiling.
+Design, expand, and optimize a bustling miniature skyscraper from underground basement car parks (`B2`–`B1`) all the way up to 16-story sky lobbies, cinemas, boutique hotels, and rooftop helipads — while laying out 2D hallways, tuning rush-hour elevator banks, and keeping every tenant smiling.
 
 ---
 
-## Features
+## What's New in v3.0
+
+- **Star-Gated Landmark Rooms (`2★`–`4★`, or Free in Sandbox)**
+  - **Security Hub (`2★`, `2×2`)**: Calms lift queues within 1 floor (`-45%` stress) and grants `+6%` `security_calm` room synergy.
+  - **Hotel Suite (`2★`, `2×2`)**: Lucrative evening check-ins and morning check-outs that thrive on quiet outer-wall views.
+  - **Sky Cinema (`3★`, `3×2`)**: Scheduled `13:00` / `17:30` / `20:30` showtimes generating dramatic rush bursts and `$320` tickets.
+  - **Rooftop Helipad (`4★`, `3×3`)**: Lands cartoon helicopters carrying wealthy VIPs straight to upper floors (`$650` per landing).
+- **VIP Star Inspections**: Summon a VIP Inspector to ride your lift network, measure wait times against star thresholds, and earn star upgrades and cash awards.
+- **Comic Ink Outlines & Full-Tower Glass Facade**: Stylized toon outlines and a reflective full-tower glass curtain wall when viewing the whole skyscraper, paired with crisp interior cutaway slicing (`C`).
+- **Clickable Commuter Inspector**: Click any 3D commuter or VIP directly in the scene to inspect their role, destination, stress, wait time, and active route.
+- **Multi-Slot Saves, Auto-Save & Share Codes**: Manage 3 manual slots (`slot-1`–`slot-3`) plus 60-second automatic `autosave`, export/import JSON tower share codes, migrate legacy v2/v3 saves automatically, and recover safely from WebGL errors via the built-in 3D Scene Error Boundary.
+- **Audio Mixer & Ambient Tower Hum**: Procedural Web Audio SFX (including a regal VIP fanfare) plus a toggleable low-pass filtered tower breeze ambient hum and master volume control.
+
+---
+
+## Core Features
 
 - **Full 10×10 2D Floorplates & Walkable Corridors**
-  - Every floor is a real `10×10` 2D grid (`col × row`) where multi-tile rooms (`2×2` Car Parks, Mall Shops, & Cafes; `3×2` Commercial Offices & Residential Condos) connect to walkable **Corridors**, **Lobbies**, **Escalators/Stairs**, and **Lift Wells**.
+  - Every floor is a real `10×10` 2D grid (`col × row`) where multi-tile rooms connect to walkable **Corridors**, **Lobbies / Sky Lobbies**, **Escalators/Stairs**, and **Lift Wells**.
   - Commuters navigate 2D corridors around corners, enter rooms from their door-facing side, and transfer between vertical cores across floors.
 - **Interactive Floor-Slice Cutaway (`Q` / `E` / `C`)**
-  - Slice straight into any floor (`B2` to `16F`) to inspect interior furniture, corridor layouts, and live elevator queues — or toggle Full Tower cutaway view at any time.
-  - Stylized bird's-eye 3D cartoon dollhouse with animated miniature commuters, rolling basement vehicles, dynamic day/night sky lighting, and instant camera presets (`Iso Right`, `Iso Left`, `Front`, `Bird's-Eye`).
-- **Strictly Single-Car 10-Pax Lift Wells, Coordinated Lift Banks & Programmable Schedules**
-  - Each `1×1` lift well houses **strictly one 10-person lift car** — **Standard Lift Well** (10 pax, all-floor stops) or **Express Lift Well** (10 pax, high-speed service to Basement, Ground Lobby, every 5F Sky Lobby, and top floor).
-  - Adjacent wells of the same type automatically coordinate as a **Lift Bank** (`Bank A`, `Bank B`…), sharing hall calls and supporting **True SCAN intermediate pickups**, **Auto Rush-Hour Scheduling**, **Served Floor Zone Filters** (`All` / `Low` / `High` / `Odd` / `Even`), and one-click **Sync to Bank**.
+  - Slice straight into any floor (`B2` to `16F`) to inspect interior furniture, corridor layouts, and live elevator queues — or toggle Full Tower glass-facade view at any time.
+  - Dynamic day/night sky lighting, rolling basement vehicles, and instant camera presets (`Iso Right`, `Iso Left`, `Front`, `Bird's-Eye`).
+- **Single-Car 10-Pax Lift Wells, Coordinated Lift Banks & Sky Lobby Express Stops**
+  - Each `1×1` lift well houses **strictly one 10-person lift car** — **Standard Lift Well** (10 pax, all-floor stops) or **Express Lift Well** (10 pax, high-speed trunk stopping at Basement, Ground Lobby, every 5F, top floor, and any player-built **Sky Lobby**).
+  - Adjacent wells of the same type automatically coordinate as a **Lift Bank** (`Bank A`, `Bank B`…), sharing hall calls with **True SCAN intermediate pickups**, **Auto Rush-Hour Scheduling**, **Served Floor Zone Filters** (`All` / `Low` / `High` / `Odd` / `Even`), and one-click **Sync to Bank**.
 - **Factorio-Style Tower Efficiency, Power Grid, 2D Synergies & Blueprints**
   - **Power & HVAC Grid (`utility`, `2×2`, `+60 kW`)**: Keep Power Satisfaction at `100%` to prevent brownouts that slow lifts and reduce rent efficiency.
-  - **2D Spatial Synergies**: Place Offices & Condos along outer walls for `+12%` Window View Bonus, connect Food Courts/Malls within 2 floors of Offices for `+10%` Amenity Synergy, and buffer Residential Condos from noisy retail/power plants.
-  - **Blueprints & Fast Authoring**: Rotate rooms (`R`), Clone an entire 10×10 floor up one story (`Clone ↑`), Undo (`Ctrl+Z`), and jump straight to jammed lifts (`B` or click the bottleneck alert).
-  - **Live Telemetry & Management Contracts**: Track **Tower Efficiency Grade (`S`–`D`)**, live `pax/h` throughput, 24h Wait & Throughput sparkline charts, and bonus-paying Engineering Management Contracts.
+  - **2D Spatial Synergies**: Outer-wall Window View (`+12%`), Food/Mall Amenity Boost (`+10%`), Security Calm (`+6%`), and Residential/Hotel noise isolation.
+  - **Blueprints & Fast Authoring**: Rotate rooms (`R`), Clone an entire 10×10 floor up one story (`Clone ↑`), Undo (`Ctrl+Z`), and jump straight to jammed lifts (`B`).
+  - **Live Telemetry & Management Contracts**: Track **Tower Efficiency Grade (`S`–`D`)**, live `pax/h` throughput, 24h Wait & Throughput sparklines, and bonus-paying Engineering Management Contracts.
 - **Physical FIFO Lift Queues & Full-Car Capacity**
-  - When crowds gather at a lift well, commuters form a visible, spaced **FIFO lineup** along the corridor/lobby outside the lift doors.
-  - When a lift car hits capacity (`FULL`), it boards strictly up to `car.capacity` in first-in-first-out order, leaves overflow commuters visibly frustrated in line, shuffles remaining waiters forward, and returns on the next trip to pick them up.
-- **Complete Vertical Ecosystem**
-  - **Basement Car Park (`B1`–`B2`, `2×2`)**: Underground 4-car parking bays with animated arriving/leaving cars that drive down the ramp and bring commuters/shoppers into your tower.
-  - **Mall Boutiques & Cafe / Food Court (`2×2`)**: Vibrant retail and lunchtime magnets that earn per-visitor revenue and boost tower satisfaction.
-  - **Commercial Offices (`3×2`)**: High-rent workplaces driving intense morning & evening rush waves.
-  - **Residential Condos (`3×2`)**: Cozy upper-floor apartments with steady daily rent and evening traffic.
-  - **Corridors, Lobby / Sky Lobby & Escalators / Stairs (`1×1`)**: Walkable hallways, queue zones, and zero-wait adjacent-floor links.
-- **Traffic & Satisfaction Heatmaps + Analytics Dashboard**
-  - Toggle live overlays (`Traffic`, `Satisfaction`, `Zones`) directly on the 3D tower and monitor per-floor queue lengths, wait times, full-lift rejections, congestion, cashflow, and `1★`–`5★` star progression in the Traffic Dashboard.
-- **Bilingual UI (`EN` / `繁體中文`) & Procedural Cartoon SFX**
-  - One-click language switching across the HUD, tooltips, inspector, and notifications.
-  - Zero-dependency Web Audio API cartoon sound synthesizer (marimba build pops, throttled elevator chimes & crowd boops, coin sparkles, star-up fanfare, and mute toggle).
-- **Save / Load & Sandbox Mode**
-  - Instant `localStorage` persistence for 2D floorplates and single-car lift banks, pre-built Demo Tower & Fresh Tower presets, and a free-build Sandbox toggle.
+  - Crowds form spaced **FIFO lineups** outside lift doors; when a car hits `10/10` (`FULL`), overflow riders wait visibly in line and board first on the next trip.
+- **Bilingual UI (`EN` / `繁體中文`) & Zero-Dependency Web Audio**
+  - One-click language switching across the HUD, modals, tooltips, inspector, and notifications.
 
 ---
 
@@ -47,10 +50,10 @@ Design, expand, and optimize a bustling miniature skyscraper from underground ba
 | --- | --- |
 | `E` / `PageUp` / `↑` | Step active floor **Up** 1 floor |
 | `Q` / `PageDown` / `↓` | Step active floor **Down** 1 floor |
-| `C` | Toggle **Floor Slice Cutaway** vs Full Tower view |
+| `C` | Toggle **Floor Slice Cutaway** vs Full Tower Glass Facade |
 | `Space` | Pause / Resume (`1x`) |
-| `Esc` | Switch to Select tool & clear selection / close Help |
-| `1` | Select tool |
+| `Esc` | Switch to Select tool & clear selection / close active modal |
+| `1` | Select tool (click rooms, lifts, or commuters) |
 | `2` – `9` | Build: Corridor (`2`), Lobby (`3`), Car Park (`4`), Mall (`5`), Food Court (`6`), Commercial (`7`), Residential (`8`), Stairs (`9`) |
 | `0` / `-` / `U` | Build: Standard Lift Well (`0`), Express Lift Well (`-`), Power & HVAC Plant (`U`) |
 | `X` or `Delete` | Demolish tool |
@@ -79,7 +82,7 @@ npm run dev
 # Run TypeScript type check
 npm run typecheck
 
-# Run Vitest simulation test suite
+# Run Vitest simulation & audio test suite
 npm test
 
 # Create production build
@@ -93,7 +96,7 @@ npm start
 
 ## 1-Click Vercel Deployment
 
-SkyToon Tower is a standard client-rendered Next.js App Router project with zero required environment variables or backend databases (save data is stored locally in the browser).
+SkyToon Tower is a standard client-rendered Next.js App Router project with zero required environment variables or backend databases (save slots live locally in browser `localStorage`).
 
 1. Push this repository to GitHub, GitLab, or Bitbucket.
 2. Import the repository in [Vercel](https://vercel.com/new) (Framework Preset: **Next.js**).
@@ -104,10 +107,10 @@ SkyToon Tower is a standard client-rendered Next.js App Router project with zero
 npx vercel --prod
 ```
 
-## Save compatibility
+## Save Compatibility & Share Codes
 
-The 10 × 10 floorplate uses save format v2 (`skytoon_tower_save_v2`). Older one-dimensional saves remain in browser storage but are not loaded into this layout. Save and load preserve tower construction, funds, day, stars, and dispatch policies; commuters and parked vehicles are regenerated rather than restored mid-trip.
+SkyToon Tower v3.0 uses save format **v4** across multi-slot storage (`slot-1`, `slot-2`, `slot-3`, and 60-second `autosave`). `slot-1` remains mapped to `skytoon_tower_save_v2` for backwards compatibility, and v2/v3 saves are automatically validated and migrated on load (including upgrading legacy lift capacities to 10-pax single-car wells). You can also export or import any tower as a portable JSON share code from the Save/Load modal or the 3D Error Boundary emergency backup button.
 
 ## Verification
 
-`npm test` covers placement and overlap, corridor connectivity and routing, lift-door landings, express stops, single-car capacity, FIFO boarding and return trips, pause behavior, and save integrity. Run `npm run typecheck` and `npm run build` before deploying.
+`npm test` covers placement and overlap, star-gating, security synergy, express Sky Lobby stops, VIP inspections, corridor connectivity and routing, lift-door landings, single-car capacity, FIFO boarding, pause behavior, multi-slot persistence & migration, and procedural Web Audio synthesis. Run `npm run typecheck` and `npm run build` before deploying.

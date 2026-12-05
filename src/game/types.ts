@@ -11,7 +11,11 @@ export type RoomType =
   | "commercial"
   | "residential"
   | "stairs"
-  | "utility";
+  | "utility"
+  | "security"
+  | "hotel"
+  | "cinema"
+  | "helipad";
 
 export type LiftType = "standard" | "express";
 
@@ -22,6 +26,7 @@ export type LiftZoneMode = "all" | "low" | "high" | "odd" | "even";
 export type SynergyTag =
   | "window_view"
   | "amenity_boost"
+  | "security_calm"
   | "noise_penalty"
   | "no_corridor";
 
@@ -94,7 +99,7 @@ export interface RoomInstance {
   satisfaction: number; // 0..100
   dailyRevenue: number;
   variant: number; // 0..3 visual variety seed
-  synergyBonus?: number; // percentage modifier e.g. -12..+22
+  synergyBonus?: number; // percentage modifier e.g. -12..+28
   synergyTags?: SynergyTag[];
 }
 
@@ -170,6 +175,7 @@ export interface PersonAgent {
   queueIndex: number; // 0 = front of line, 1 = 2nd in line, -1 = not queuing
   queueTimestamp: number; // FIFO join order
   rejectedByFullTimer: number; // >0 shows "FULL!" frustration reaction
+  isVipInspector?: boolean;
   route: RouteStep[];
 }
 
@@ -220,6 +226,24 @@ export interface ManagementContract {
   completed: boolean;
 }
 
+export interface VisualEffectEvent {
+  id: number;
+  kind: "build" | "demolish" | "cash" | "vip" | "full";
+  floor: number;
+  col: number;
+  row: number;
+  label?: string;
+}
+
+export interface VipInspectionState {
+  active: boolean;
+  targetStar: number;
+  inspectorId: string | null;
+  maxWaitAllowed: number;
+  observedWaitSec: number;
+  status: "idle" | "inspecting" | "passed" | "failed";
+}
+
 export interface GameNotification {
   id: string;
   kind: "info" | "success" | "warning" | "star";
@@ -229,7 +253,7 @@ export interface GameNotification {
 }
 
 export interface SelectedEntity {
-  kind: "room" | "lift";
+  kind: "room" | "lift" | "person";
   id: string;
 }
 
@@ -273,13 +297,27 @@ export interface SoundEvent {
     | "cash"
     | "star_up"
     | "contract"
+    | "vip"
     | "angry"
     | "click"
     | "error";
 }
 
+export interface SaveSlotMeta {
+  slotId: string;
+  name: string;
+  savedAt: number;
+  day: number;
+  stars: number;
+  funds: number;
+  roomCount: number;
+  liftCount: number;
+}
+
 export interface SerializedTowerState {
   version: number;
+  name?: string;
+  savedAt?: number;
   funds: number;
   day: number;
   timeMinutes: number;
@@ -320,13 +358,17 @@ export interface GameStoreState {
   language: Language;
   muted: boolean;
   masterVolume: number;
+  ambientEnabled: boolean;
   showDashboard: boolean;
   showHelp: boolean;
+  showSaveModal: boolean;
 
-  // Derived, Telemetry & Feedback
+  // Derived, Telemetry, Events & Feedback
   metrics: GameMetrics;
   telemetryHistory: TelemetrySample[];
   contracts: ManagementContract[];
+  vipInspection: VipInspectionState;
+  visualEffects: VisualEffectEvent[];
   canUndo: boolean;
   notifications: GameNotification[];
   lastSoundEvent: SoundEvent | null;
@@ -347,9 +389,11 @@ export interface GameStoreState {
   setLanguage: (lang: Language) => void;
   toggleMute: () => void;
   setMasterVolume: (volume: number) => void;
+  toggleAmbient: () => void;
   toggleSandbox: () => void;
   toggleDashboard: () => void;
   setShowHelp: (show: boolean) => void;
+  setShowSaveModal: (show: boolean) => void;
 
   // Build & Management actions (2D floorplate: floor, col, row)
   canPlaceAt: (
@@ -363,16 +407,19 @@ export interface GameStoreState {
   cloneFloorUp: () => boolean;
   undo: () => boolean;
   jumpToBottleneck: () => void;
+  triggerVipInspection: () => boolean;
   setLiftPolicy: (shaftId: string, policy: LiftPolicy) => void;
   setLiftZoneMode: (shaftId: string, zoneMode: LiftZoneMode) => void;
   toggleLiftAutoSchedule: (shaftId: string) => void;
   applyLiftSettingsToBank: (shaftId: string) => void;
   extendLiftShaft: (shaftId: string, direction: "up" | "down") => boolean;
 
-  // Persistence & Presets
+  // Persistence, Multi-Slot & Share Code
   loadDemoTower: () => void;
   startFreshTower: () => void;
-  saveToLocalStorage: () => boolean;
-  loadFromLocalStorage: () => boolean;
+  saveToLocalStorage: (slotId?: string, name?: string) => boolean;
+  loadFromLocalStorage: (slotId?: string) => boolean;
+  exportTowerJson: () => string;
+  importTowerJson: (raw: string) => boolean;
   dismissNotification: (id: string) => void;
 }

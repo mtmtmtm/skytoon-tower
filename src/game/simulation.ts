@@ -1,6 +1,7 @@
 import {
   BASE_GRID_POWER_KW,
   colToWorldX,
+  createInitialVipInspection,
   floorToWorldY,
   getEfficiencyGrade,
   getRushPhase,
@@ -19,6 +20,7 @@ import {
   getLiftDoorCell,
   getLiftServedFloors,
   getQueuePositions,
+  getSkyLobbyFloors,
 } from "./pathfinding";
 import type {
   CarAgent,
@@ -33,6 +35,8 @@ import type {
   RoomInstance,
   SoundEvent,
   TelemetrySample,
+  VipInspectionState,
+  VisualEffectEvent,
 } from "./types";
 
 export type SimulationInputState = Pick<
@@ -50,6 +54,8 @@ export type SimulationInputState = Pick<
   | "metrics"
   | "telemetryHistory"
   | "contracts"
+  | "vipInspection"
+  | "visualEffects"
   | "notifications"
   | "lastSoundEvent"
 >;
@@ -79,6 +85,23 @@ export function nextEntityId(prefix: string): string {
 
 export function createSoundEvent(type: SoundEvent["type"]): SoundEvent {
   return { id: ++sequence, type };
+}
+
+export function createVisualEffect(
+  kind: VisualEffectEvent["kind"],
+  floor: number,
+  col: number,
+  row: number,
+  label?: string,
+): VisualEffectEvent {
+  return {
+    id: ++sequence,
+    kind,
+    floor,
+    col,
+    row,
+    ...(label !== undefined ? { label } : {}),
+  };
 }
 
 export function createNotification(
@@ -254,7 +277,9 @@ export function computeMetrics(
   const tenants = rooms.filter(
     (r) => !ROOM_DEFS[r.type].walkable && r.type !== "utility",
   );
-  const synergyTenants = tenants.filter((r) => r.type !== "carpark");
+  const synergyTenants = tenants.filter(
+    (r) => r.type !== "carpark" && r.type !== "security" && r.type !== "helipad",
+  );
   const avgSynergyBonus = synergyTenants.length
     ? Math.round(
         synergyTenants.reduce((s, r) => s + (r.synergyBonus ?? 0), 0) /
@@ -276,7 +301,10 @@ export function computeMetrics(
   );
 
   const dailyIncome = rooms.reduce((s, r) => {
-    if (r.connected && (r.type === "commercial" || r.type === "residential")) {
+    if (
+      r.connected &&
+      (r.type === "commercial" || r.type === "residential" || r.type === "hotel")
+    ) {
       const synergyMult = 1 + (r.synergyBonus ?? 0) / 100;
       return (
         s +
@@ -412,6 +440,30 @@ export function stepSimulation(
     ...c,
   }));
   let telemetryHistory: TelemetrySample[] = state.telemetryHistory ?? [];
+  let vipInspection: VipInspectionState = {
+    ...(state.vipInspection ?? createInitialVipInspection()),
+  };
+  let visualEffects: VisualEffectEvent[] = [
+    ...(state.visualEffects ?? []),
+  ].slice(-10);
+
+  const pushVisualEffect = (
+    kind: VisualEffectEvent["kind"],
+    floor: number,
+    col: number,
+    row: number,
+    label?: string,
+  ) => {
+    visualEffects = [
+      ...visualEffects,
+      createVisualEffect(kind, floor, col, row, label),
+    ].slice(-10);
+  };
+
+  const skyLobbyFloors = getSkyLobbyFloors(rooms);
+  const securityFloors = rooms
+    .filter((r) => r.type === "security" && r.connected)
+    .map((r) => r.floor);
 
   let funds = state.funds,
     day = state.day,
@@ -440,7 +492,10 @@ export function stepSimulation(
     funds +=
       rooms.reduce((sum, r) => {
         const rent =
-          r.connected && (r.type === "commercial" || r.type === "residential")
+          r.connected &&
+          (r.type === "commercial" ||
+            r.type === "residential" ||
+            r.type === "hotel")
             ? Math.round(
                 ((ROOM_DEFS[r.type].baseRentOrFee * r.satisfaction) / 100) *
                   (1 + (r.synergyBonus ?? 0) / 100) *
@@ -560,7 +615,13 @@ export function stepSimulation(
   for (const p of people) {
     p.rejectedByFullTimer = Math.max(0, p.rejectedByFullTimer - dt);
     if (p.state === "inside_room") {
-      p.staySeconds -= dt;
+      const currentRoom = p.destinationRoomId
+        ? roomMap.get(p.destinationRoomId)
+        : undefined;
+      // Hotel guests check out promptly during morning rush
+      const stayDrain =
+        phase === "morning_rush" && currentRoom?.type === "hotel" ? dt * 4 : dt;
+      p.staySeconds -= stayDrain;
       if (p.staySeconds <= 0) {
         const shopping = rooms.filter(
           (r) => r.connected && (r.type === "mall" || r.type === "foodcourt"),
@@ -576,11 +637,41 @@ export function stepSimulation(
     if (p.state === "riding_lift") continue;
     if (p.state === "waiting_lift") {
       p.waitSeconds += dt;
-      // Lobby tiles reduce stress buildup slightly compared to cramped corridors
+      const pf = Math.round(p.floor);
+      // Lobby tiles reduce stress buildup; connected Security Hub within 1 floor cuts stress buildup by 45%
       const inLobby = lobbyCells.has(
-        cellKey(Math.round(p.floor), Math.round(p.col), Math.round(p.row)),
+        cellKey(pf, Math.round(p.col), Math.round(p.row)),
       );
-      p.stress = Math.min(100, p.stress + dt * (inLobby ? 0.55 : 0.75));
+      const nearSecurity = securityFloors.some((sf) => Math.abs(sf - pf) <= 1);
+      const baseStressRate = inLobby ? 0.55 : 0.75;
+      p.stress = Math.min(
+        100,
+        p.stress + dt * (nearSecurity ? baseStressRate * 0.55 : baseStressRate),
+      );
+      if (
+        p.isVipInspector &&
+        vipInspection.active &&
+        vipInspection.inspectorId === p.id
+      ) {
+        vipInspection.observedWaitSec += dt;
+        if (vipInspection.observedWaitSec > vipInspection.maxWaitAllowed) {
+          const waited = vipInspection.observedWaitSec.toFixed(1);
+          vipInspection = {
+            ...vipInspection,
+            active: false,
+            status: "failed",
+          };
+          notifications = [
+            createNotification(
+              "warning",
+              `VIP Inspector waited ${waited}s — optimize lift queues & try again!`,
+              `VIP 評鑑員候梯 ${waited} 秒 — 請優化電梯排隊後再試！`,
+            ),
+            ...notifications,
+          ].slice(0, 12);
+          lastSoundEvent = createSoundEvent("angry");
+        }
+      }
       if (p.waitSeconds > 100 && assignTrip(p, null)) {
         angryLeaversToday++;
         lastSoundEvent = createSoundEvent("angry");
@@ -599,7 +690,11 @@ export function stepSimulation(
             ? 70
             : room.type === "residential"
               ? 90
-              : 18;
+              : room.type === "hotel"
+                ? 85
+                : room.type === "cinema"
+                  ? 35
+                  : 18;
         p.stress = Math.max(0, p.stress - 15);
         servedToday++;
         if (room.type === "mall" || room.type === "foodcourt") {
@@ -608,6 +703,92 @@ export function stepSimulation(
           );
           room.dailyRevenue += fee;
           funds += fee;
+        } else if (room.type === "cinema") {
+          const fee = Math.round(
+            ROOM_DEFS.cinema.baseRentOrFee * (0.65 + 0.35 * powerRatio),
+          );
+          room.dailyRevenue += fee;
+          funds += fee;
+          pushVisualEffect(
+            "cash",
+            room.floor,
+            getRoomCenterCol(room),
+            getRoomCenterRow(room),
+            `+$${fee}`,
+          );
+        }
+
+        // Resolve VIP Star-Inspection upon reaching destination room
+        if (
+          p.isVipInspector &&
+          vipInspection.active &&
+          vipInspection.inspectorId === p.id
+        ) {
+          if (vipInspection.observedWaitSec <= vipInspection.maxWaitAllowed) {
+            vipInspection = {
+              ...vipInspection,
+              active: false,
+              status: "passed",
+            };
+            const req = STAR_REQUIREMENTS.find(
+              (r) => r.star === vipInspection.targetStar,
+            );
+            if (vipInspection.targetStar > stars && vipInspection.targetStar <= 5) {
+              stars = vipInspection.targetStar;
+              const bonus = req?.bonusCash ?? 15000;
+              funds += bonus;
+              notifications = [
+                createNotification(
+                  "star",
+                  `VIP Inspection PASSED! Tower promoted to ${stars}★ (+$${bonus.toLocaleString()})!`,
+                  `VIP 星級評鑑通過！大樓榮升 ${stars}★（獎金 +$${bonus.toLocaleString()}）！`,
+                ),
+                ...notifications,
+              ].slice(0, 12);
+              pushVisualEffect(
+                "vip",
+                room.floor,
+                getRoomCenterCol(room),
+                getRoomCenterRow(room),
+                `${stars}★ PASS!`,
+              );
+            } else {
+              const bonus = 10000;
+              funds += bonus;
+              notifications = [
+                createNotification(
+                  "star",
+                  `VIP Inspection PASSED (waited ${vipInspection.observedWaitSec.toFixed(1)}s)! +$${bonus.toLocaleString()} bonus!`,
+                  `VIP 評鑑通過（候梯 ${vipInspection.observedWaitSec.toFixed(1)} 秒）！獲得 +$${bonus.toLocaleString()} 獎金！`,
+                ),
+                ...notifications,
+              ].slice(0, 12);
+              pushVisualEffect(
+                "vip",
+                room.floor,
+                getRoomCenterCol(room),
+                getRoomCenterRow(room),
+                `VIP PASS!`,
+              );
+            }
+            lastSoundEvent = createSoundEvent("star_up");
+          } else {
+            const waited = vipInspection.observedWaitSec.toFixed(1);
+            vipInspection = {
+              ...vipInspection,
+              active: false,
+              status: "failed",
+            };
+            notifications = [
+              createNotification(
+                "warning",
+                `VIP Inspector waited ${waited}s — optimize lift queues & try again!`,
+                `VIP 評鑑員候梯 ${waited} 秒 — 請優化電梯排隊後再試！`,
+              ),
+              ...notifications,
+            ].slice(0, 12);
+            lastSoundEvent = createSoundEvent("angry");
+          }
         }
       } else {
         remove.add(p.id);
@@ -694,7 +875,9 @@ export function stepSimulation(
     function nextStop(): number | null {
       const destinations = deliveries();
       const ownReqs = ownWaiters()
-        .filter((p) => doesLiftServeFloor(shaft, Math.round(p.floor)))
+        .filter((p) =>
+          doesLiftServeFloor(shaft, Math.round(p.floor), skyLobbyFloors),
+        )
         .map((p) => Math.round(p.floor));
 
       // Also assist bank neighbors with waiting queues when our car is empty & idle
@@ -707,9 +890,17 @@ export function stepSimulation(
                   p.state === "waiting_lift" &&
                   p.waitingShaftId !== null &&
                   bankMembers.has(p.waitingShaftId) &&
-                  doesLiftServeFloor(shaft, Math.round(p.floor)) &&
+                  doesLiftServeFloor(
+                    shaft,
+                    Math.round(p.floor),
+                    skyLobbyFloors,
+                  ) &&
                   p.route[0]?.toFloor !== undefined &&
-                  doesLiftServeFloor(shaft, p.route[0].toFloor),
+                  doesLiftServeFloor(
+                    shaft,
+                    p.route[0].toFloor,
+                    skyLobbyFloors,
+                  ),
               )
               .map((p) => Math.round(p.floor))
           : [];
@@ -727,7 +918,11 @@ export function stepSimulation(
           .filter((p) => {
             const pf = Math.round(p.floor);
             const to = p.route[0]?.toFloor;
-            if (to === undefined || !doesLiftServeFloor(shaft, pf)) return false;
+            if (
+              to === undefined ||
+              !doesLiftServeFloor(shaft, pf, skyLobbyFloors)
+            )
+              return false;
             return (
               Math.sign(pf - car.currentFloor) === travelDir &&
               Math.sign(to - pf) === travelDir
@@ -742,7 +937,7 @@ export function stepSimulation(
       if (!choices.length) {
         if (shaft.policy === "balanced") return null;
         const desired = shaft.policy === "down_peak" ? shaft.maxFloor : 0;
-        const stops = getLiftServedFloors(shaft);
+        const stops = getLiftServedFloors(shaft, skyLobbyFloors);
         const stage = stops.sort(
           (a, b) => Math.abs(a - desired) - Math.abs(b - desired),
         )[0];
@@ -814,7 +1009,11 @@ export function stepSimulation(
       let hadFullRejection = false;
       for (const p of combinedQueue) {
         const to = p.route[0]?.toFloor;
-        if (to === undefined || !doesLiftServeFloor(shaft, to)) continue;
+        if (
+          to === undefined ||
+          !doesLiftServeFloor(shaft, to, skyLobbyFloors)
+        )
+          continue;
         if (car.passengerIds.length >= car.capacity) {
           if (p.waitingShaftId === shaft.id) {
             p.rejectedByFullTimer = 2.5;
@@ -841,9 +1040,11 @@ export function stepSimulation(
       car.direction = direction as -1 | 0 | 1;
       if (hadFullRejection) {
         lastSoundEvent = createSoundEvent("lift_full");
+        pushVisualEffect("full", floor, door.col, door.row, "FULL!");
       } else if (
         lastSoundEvent?.type !== "star_up" &&
-        lastSoundEvent?.type !== "contract"
+        lastSoundEvent?.type !== "contract" &&
+        lastSoundEvent?.type !== "vip"
       ) {
         lastSoundEvent = createSoundEvent("lift_ding");
       }
@@ -1085,6 +1286,182 @@ export function stepSimulation(
     }
   }
 
+  // Boutique Hotel evening check-ins (evening_rush / nightlife) & morning check-outs (morning_rush)
+  const connectedHotels = rooms.filter(
+    (r) => r.type === "hotel" && r.connected,
+  );
+  if (connectedHotels.length > 0 && people.length < 140) {
+    const lobby = rooms.find(
+      (r) => r.type === "lobby" && r.floor === 0 && r.connected,
+    );
+    if (
+      lobby &&
+      (phase === "evening_rush" || phase === "nightlife") &&
+      Math.random() < 1.15 * dt
+    ) {
+      const openHotels = connectedHotels.filter(
+        (h) =>
+          people.filter((p) => p.destinationRoomId === h.id).length <
+          h.capacity,
+      );
+      if (openHotels.length > 0) {
+        const dest = openHotels[Math.floor(Math.random() * openHotels.length)];
+        const guest = makePerson(
+          "resident",
+          lobby,
+          dest,
+          rooms,
+          lifts,
+          null,
+          queuePressure,
+        );
+        if (guest) people.push(guest);
+      }
+    } else if (
+      lobby &&
+      phase === "morning_rush" &&
+      Math.random() < 0.55 * dt
+    ) {
+      const hotel =
+        connectedHotels[Math.floor(Math.random() * connectedHotels.length)];
+      const routeOut = computeRoute(
+        hotel.floor,
+        getRoomCenterCol(hotel),
+        getRoomCenterRow(hotel),
+        lobby.floor,
+        getRoomCenterCol(lobby),
+        getRoomCenterRow(lobby),
+        rooms,
+        lifts,
+        queuePressure,
+      );
+      if (routeOut) {
+        people.push({
+          id: nextEntityId("person"),
+          role: "resident",
+          floor: hotel.floor,
+          col: getRoomCenterCol(hotel),
+          row: getRoomCenterRow(hotel),
+          targetFloor: lobby.floor,
+          targetCol: getRoomCenterCol(lobby),
+          targetRow: getRoomCenterRow(lobby),
+          homeRoomId: hotel.id,
+          destinationRoomId: null,
+          carId: null,
+          state: "walking",
+          stress: 0,
+          waitSeconds: 0,
+          staySeconds: 0,
+          ...makePersonAppearance("resident"),
+          ridingCarId: null,
+          waitingShaftId: null,
+          queueIndex: -1,
+          queueTimestamp: 0,
+          rejectedByFullTimer: 0,
+          route: routeOut,
+        });
+      }
+    }
+  }
+
+  // Sky Cinema scheduled showtimes: 13:00 (780), 17:30 (1050), 20:30 (1230) ±20 in-game minutes
+  const CINEMA_SHOWTIMES = [780, 1050, 1230];
+  const inCinemaShowtime = CINEMA_SHOWTIMES.some(
+    (showtime) => Math.abs(timeMinutes - showtime) <= 20,
+  );
+  if (inCinemaShowtime && people.length < 140 && Math.random() < 3.6 * dt) {
+    const cinemaCandidates = rooms.filter(
+      (r) =>
+        r.connected &&
+        r.type === "cinema" &&
+        people.filter((p) => p.destinationRoomId === r.id).length < r.capacity,
+    );
+    const lobby = rooms.find(
+      (r) => r.type === "lobby" && r.floor === 0 && r.connected,
+    );
+    if (cinemaCandidates.length && lobby) {
+      const dest =
+        cinemaCandidates[Math.floor(Math.random() * cinemaCandidates.length)];
+      const moviegoer = makePerson(
+        "shopper",
+        lobby,
+        dest,
+        rooms,
+        lifts,
+        null,
+        queuePressure,
+      );
+      if (moviegoer) people.push(moviegoer);
+    }
+  }
+
+  // Rooftop Helipad: periodically lands wealthy VIPs ($650 fee) who ride lifts downward to visit tower venues
+  const connectedHelipads = rooms.filter(
+    (r) => r.type === "helipad" && r.connected,
+  );
+  const activeHelipadVips = people.filter(
+    (p) => p.role === "vip" && !p.isVipInspector,
+  ).length;
+  if (
+    connectedHelipads.length > 0 &&
+    phase !== "late_night" &&
+    people.length < 140 &&
+    activeHelipadVips < connectedHelipads.length * 3 &&
+    Math.random() < 0.28 * dt
+  ) {
+    const pad =
+      connectedHelipads[Math.floor(Math.random() * connectedHelipads.length)];
+    const downwardTargets = rooms.filter(
+      (r) =>
+        r.connected &&
+        (r.type === "commercial" ||
+          r.type === "hotel" ||
+          r.type === "mall" ||
+          r.type === "cinema") &&
+        r.floor < pad.floor,
+    );
+    const vipTargets = downwardTargets.length
+      ? downwardTargets
+      : rooms.filter(
+          (r) =>
+            r.connected &&
+            (r.type === "commercial" ||
+              r.type === "hotel" ||
+              r.type === "mall" ||
+              r.type === "cinema"),
+        );
+    if (vipTargets.length > 0) {
+      const dest = vipTargets[Math.floor(Math.random() * vipTargets.length)];
+      const vip = makePerson(
+        "vip",
+        {
+          floor: pad.floor,
+          col: getRoomCenterCol(pad),
+          row: getRoomCenterRow(pad),
+        },
+        dest,
+        rooms,
+        lifts,
+        null,
+        queuePressure,
+      );
+      if (vip) {
+        people.push(vip);
+        const fee = ROOM_DEFS.helipad.baseRentOrFee;
+        funds += fee;
+        pad.dailyRevenue += fee;
+        pushVisualEffect(
+          "vip",
+          pad.floor,
+          getRoomCenterCol(pad),
+          getRoomCenterRow(pad),
+          `VIP +$${fee}`,
+        );
+        lastSoundEvent = createSoundEvent("vip");
+      }
+    }
+  }
+
   const carSpawnRate = phase === "late_night" ? 0.02 : phase === "morning_rush" ? 0.28 : 0.18;
   if (people.length < 135 && cars.length < 20 && Math.random() < carSpawnRate * dt) {
     const parking = rooms.filter((r) => r.type === "carpark" && r.connected);
@@ -1126,6 +1503,29 @@ export function stepSimulation(
     remainingCars = cars.filter(
       (c) => !(c.state === "leaving" && c.progress >= 1),
     );
+
+  // If an active VIP Inspector vanished or left the tower before reaching their destination, mark failed
+  if (
+    vipInspection.active &&
+    vipInspection.inspectorId &&
+    !remaining.some((p) => p.id === vipInspection.inspectorId)
+  ) {
+    const waited = vipInspection.observedWaitSec.toFixed(1);
+    vipInspection = {
+      ...vipInspection,
+      active: false,
+      status: "failed",
+    };
+    notifications = [
+      createNotification(
+        "warning",
+        `VIP Inspector waited ${waited}s — optimize lift queues & try again!`,
+        `VIP 評鑑員候梯 ${waited} 秒 — 請優化電梯排隊後再試！`,
+      ),
+      ...notifications,
+    ].slice(0, 12);
+    lastSoundEvent = createSoundEvent("angry");
+  }
 
   // Room occupancy & satisfaction incorporating spatial synergy + power ratio
   for (const room of rooms) {
@@ -1233,10 +1633,11 @@ export function stepSimulation(
     return { ...c, progress: Math.min(c.target, Math.round(progress)) };
   });
 
-  // Star progression check
+  // Star progression check (automatic Star-Up remains active when requirements are met)
   const next = STAR_REQUIREMENTS.find((r) => r.star === stars + 1);
   if (
     next &&
+    !(vipInspection.active && vipInspection.targetStar === next.star) &&
     metrics.population >= next.minPopulation &&
     metrics.avgSatisfaction >= next.minSatisfaction &&
     metrics.avgLiftWaitSec <= next.maxAvgWait &&
@@ -1274,6 +1675,8 @@ export function stepSimulation(
     metrics,
     telemetryHistory,
     contracts,
+    vipInspection,
+    visualEffects,
     notifications,
     lastSoundEvent,
   };

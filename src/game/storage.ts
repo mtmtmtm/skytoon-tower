@@ -1,0 +1,436 @@
+import {
+  GRID_COLS,
+  GRID_ROWS,
+  LIFT_DEFS,
+  MAX_FLOOR_CAP,
+  MIN_FLOOR,
+  ROOM_DEFS,
+  SAVE_STORAGE_KEY,
+} from "./constants";
+import { cellKey } from "./pathfinding";
+import type {
+  LiftPolicy,
+  LiftShaft,
+  LiftZoneMode,
+  ManagementContract,
+  RoomInstance,
+  SaveSlotMeta,
+  SerializedTowerState,
+} from "./types";
+
+export const SAVE_SLOTS = ["slot-1", "slot-2", "slot-3", "autosave"] as const;
+export type SaveSlotId = (typeof SAVE_SLOTS)[number];
+
+const VALID_DIRS = new Set(["n", "s", "e", "w"]);
+const VALID_POLICIES = new Set<LiftPolicy>([
+  "balanced",
+  "up_peak",
+  "down_peak",
+  "express_mall",
+]);
+const VALID_ZONES = new Set<LiftZoneMode>(["all", "low", "high", "odd", "even"]);
+
+function getSlotStorageKey(slotId: string): string {
+  const normalized = slotId.trim() || "slot-1";
+  if (normalized === "slot-1") return SAVE_STORAGE_KEY;
+  return `${SAVE_STORAGE_KEY}__${normalized}`;
+}
+
+function getDefaultSlotName(slotId: string): string {
+  switch (slotId) {
+    case "slot-1":
+      return "Slot 1";
+    case "slot-2":
+      return "Slot 2";
+    case "slot-3":
+      return "Slot 3";
+    case "autosave":
+      return "Auto-Save";
+    default:
+      return slotId;
+  }
+}
+
+function getStorage(): Storage | null {
+  try {
+    if (typeof globalThis === "undefined") return null;
+    const storage = (globalThis as { localStorage?: Storage }).localStorage;
+    if (
+      !storage ||
+      typeof storage.getItem !== "function" ||
+      typeof storage.setItem !== "function"
+    ) {
+      return null;
+    }
+    return storage;
+  } catch {
+    return null;
+  }
+}
+
+function isValidContract(value: unknown): value is ManagementContract {
+  if (!value || typeof value !== "object") return false;
+  const c = value as ManagementContract;
+  return (
+    typeof c.id === "string" &&
+    c.id.length > 0 &&
+    typeof c.titleEn === "string" &&
+    typeof c.titleZh === "string" &&
+    typeof c.descEn === "string" &&
+    typeof c.descZh === "string" &&
+    Number.isFinite(c.reward) &&
+    Number.isFinite(c.progress) &&
+    Number.isFinite(c.target) &&
+    typeof c.completed === "boolean"
+  );
+}
+
+/**
+ * Serializes a tower state payload to a v4 JSON string.
+ */
+export function serializeTowerToJson(payload: SerializedTowerState): string {
+  const normalized: SerializedTowerState = {
+    version: 4,
+    name: payload.name,
+    savedAt: Number.isFinite(payload.savedAt) ? payload.savedAt : Date.now(),
+    funds: payload.funds,
+    day: payload.day,
+    timeMinutes: payload.timeMinutes,
+    stars: payload.stars,
+    sandboxMode: payload.sandboxMode,
+    rooms: payload.rooms,
+    lifts: payload.lifts,
+    ...(payload.contracts ? { contracts: payload.contracts } : {}),
+  };
+  return JSON.stringify(normalized);
+}
+
+/**
+ * Parses, strictly validates, and migrates a v2 / v3 / v4 tower save JSON string.
+ * Enforces room bounds, rotated dimensions, single-car lifts, non-overlapping cells,
+ * and upgrades legacy lift capacities to LIFT_DEFS[l.type].carCapacity.
+ */
+export function parseAndMigrateTowerJson(
+  raw: string,
+): SerializedTowerState | null {
+  if (typeof raw !== "string" || raw.trim().length === 0) return null;
+
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+
+  if (!data || typeof data !== "object") return null;
+  const d = data as SerializedTowerState;
+
+  if (
+    (d.version !== 2 && d.version !== 3 && d.version !== 4) ||
+    !Number.isFinite(d.funds) ||
+    !Number.isInteger(d.day) ||
+    d.day < 1 ||
+    !Number.isFinite(d.timeMinutes) ||
+    d.timeMinutes < 0 ||
+    d.timeMinutes >= 1440 ||
+    !Number.isInteger(d.stars) ||
+    d.stars < 1 ||
+    d.stars > 5 ||
+    typeof d.sandboxMode !== "boolean" ||
+    !Array.isArray(d.rooms) ||
+    !Array.isArray(d.lifts) ||
+    d.rooms.length > 2000 ||
+    d.lifts.length > 100
+  ) {
+    return null;
+  }
+
+  const ids = new Set<string>();
+  const cells = new Set<string>();
+  const takeCell = (floor: number, col: number, row: number): boolean => {
+    const key = cellKey(floor, col, row);
+    if (cells.has(key)) return false;
+    cells.add(key);
+    return true;
+  };
+
+  const migratedRooms: RoomInstance[] = [];
+  for (const r of d.rooms) {
+    if (
+      !r ||
+      typeof r !== "object" ||
+      typeof r.id !== "string" ||
+      r.id.length === 0 ||
+      ids.has(r.id) ||
+      !Object.hasOwn(ROOM_DEFS, r.type)
+    ) {
+      return null;
+    }
+    ids.add(r.id);
+
+    const def = ROOM_DEFS[r.type];
+    const dimsMatch =
+      (r.width === def.width && r.depth === def.depth) ||
+      (r.width === def.depth && r.depth === def.width);
+
+    if (
+      ![r.floor, r.col, r.row].every(Number.isInteger) ||
+      r.floor < def.minFloor ||
+      r.floor > def.maxFloor ||
+      r.col < 0 ||
+      r.row < 0 ||
+      !dimsMatch ||
+      r.col + r.width > GRID_COLS ||
+      r.row + r.depth > GRID_ROWS ||
+      !VALID_DIRS.has(r.facing) ||
+      r.capacity !== def.capacity ||
+      ![r.satisfaction, r.dailyRevenue, r.variant].every(Number.isFinite) ||
+      r.satisfaction < 0 ||
+      r.satisfaction > 100
+    ) {
+      return null;
+    }
+
+    for (let col = r.col; col < r.col + r.width; col++) {
+      for (let row = r.row; row < r.row + r.depth; row++) {
+        if (!takeCell(r.floor, col, row)) return null;
+      }
+    }
+
+    migratedRooms.push({
+      id: r.id,
+      type: r.type,
+      floor: r.floor,
+      col: r.col,
+      row: r.row,
+      width: r.width,
+      depth: r.depth,
+      facing: r.facing,
+      connected: Boolean(r.connected),
+      occupants: 0,
+      capacity: def.capacity,
+      satisfaction: r.satisfaction,
+      dailyRevenue: r.dailyRevenue,
+      variant: r.variant,
+      synergyBonus: Number.isFinite(r.synergyBonus) ? r.synergyBonus : 0,
+      synergyTags: Array.isArray(r.synergyTags) ? [...r.synergyTags] : [],
+    });
+  }
+
+  const migratedLifts: LiftShaft[] = [];
+  for (const l of d.lifts) {
+    if (
+      !l ||
+      typeof l !== "object" ||
+      typeof l.id !== "string" ||
+      l.id.length === 0 ||
+      ids.has(l.id) ||
+      !Object.hasOwn(LIFT_DEFS, l.type) ||
+      "cars" in l
+    ) {
+      return null;
+    }
+    ids.add(l.id);
+
+    if (
+      ![l.col, l.row, l.minFloor, l.maxFloor].every(Number.isInteger) ||
+      l.col < 0 ||
+      l.row < 0 ||
+      l.col >= GRID_COLS ||
+      l.row >= GRID_ROWS ||
+      l.minFloor < MIN_FLOOR ||
+      l.maxFloor > MAX_FLOOR_CAP ||
+      l.minFloor >= l.maxFloor ||
+      !VALID_DIRS.has(l.doorFacing) ||
+      !VALID_POLICIES.has(l.policy) ||
+      !l.car ||
+      typeof l.car !== "object"
+    ) {
+      return null;
+    }
+
+    const c = l.car;
+    if (
+      typeof c.id !== "string" ||
+      c.id.length === 0 ||
+      c.shaftId !== l.id ||
+      !Number.isFinite(c.currentFloor) ||
+      c.currentFloor < l.minFloor ||
+      c.currentFloor > l.maxFloor ||
+      !Number.isInteger(c.capacity) ||
+      c.capacity < 1 ||
+      c.capacity > 20 ||
+      !Array.isArray(c.passengerIds) ||
+      !c.passengerIds.every((p) => typeof p === "string") ||
+      ![
+        l.tripsToday,
+        l.fullRejectionsToday,
+        l.totalWaitSamples,
+        l.totalWaitTimeSec,
+        l.avgWaitSec,
+      ].every((v) => Number.isFinite(v) && v >= 0)
+    ) {
+      return null;
+    }
+
+    for (let floor = l.minFloor; floor <= l.maxFloor; floor++) {
+      if (!takeCell(floor, l.col, l.row)) return null;
+    }
+
+    const def = LIFT_DEFS[l.type];
+    const zoneMode: LiftZoneMode =
+      l.zoneMode && VALID_ZONES.has(l.zoneMode) ? l.zoneMode : "all";
+    const clampedFloor = Math.max(
+      l.minFloor,
+      Math.min(l.maxFloor, Math.round(c.currentFloor)),
+    );
+
+    migratedLifts.push({
+      id: l.id,
+      type: l.type,
+      col: l.col,
+      row: l.row,
+      doorFacing: l.doorFacing,
+      minFloor: l.minFloor,
+      maxFloor: l.maxFloor,
+      policy: l.policy,
+      zoneMode,
+      autoSchedule: Boolean(l.autoSchedule),
+      bankId: typeof l.bankId === "string" ? l.bankId : undefined,
+      utilizationPct: 0,
+      speedFloorsPerSec: def.speedFloorsPerSec,
+      tripsToday: l.tripsToday,
+      fullRejectionsToday: l.fullRejectionsToday,
+      totalWaitSamples: l.totalWaitSamples,
+      totalWaitTimeSec: l.totalWaitTimeSec,
+      avgWaitSec: l.avgWaitSec,
+      car: {
+        id: c.id,
+        shaftId: l.id,
+        currentFloor: clampedFloor,
+        targetFloor: null,
+        direction: 0,
+        doorTimer: 0,
+        passengerIds: [],
+        capacity: def.carCapacity,
+        state: "idle",
+        isFull: false,
+      },
+    });
+  }
+
+  let contracts: ManagementContract[] | undefined;
+  if (Array.isArray(d.contracts) && d.contracts.every(isValidContract)) {
+    contracts = d.contracts.map((c) => ({ ...c }));
+  }
+
+  return {
+    version: 4,
+    ...(typeof d.name === "string" && d.name.trim().length > 0
+      ? { name: d.name.trim() }
+      : {}),
+    ...(typeof d.savedAt === "number" && Number.isFinite(d.savedAt)
+      ? { savedAt: d.savedAt }
+      : {}),
+    funds: d.funds,
+    day: d.day,
+    timeMinutes: d.timeMinutes,
+    stars: d.stars,
+    sandboxMode: d.sandboxMode,
+    rooms: migratedRooms,
+    lifts: migratedLifts,
+    ...(contracts ? { contracts } : {}),
+  };
+}
+
+/**
+ * Lists metadata for all valid populated save slots.
+ */
+export function listSaveSlots(): SaveSlotMeta[] {
+  const storage = getStorage();
+  if (!storage) return [];
+
+  const metas: SaveSlotMeta[] = [];
+  for (const slotId of SAVE_SLOTS) {
+    try {
+      const raw = storage.getItem(getSlotStorageKey(slotId));
+      if (!raw) continue;
+      const parsed = parseAndMigrateTowerJson(raw);
+      if (!parsed) continue;
+      metas.push({
+        slotId,
+        name: parsed.name || getDefaultSlotName(slotId),
+        savedAt: parsed.savedAt ?? 0,
+        day: parsed.day,
+        stars: parsed.stars,
+        funds: parsed.funds,
+        roomCount: parsed.rooms.length,
+        liftCount: parsed.lifts.length,
+      });
+    } catch {
+      // Ignore unreadable storage entries
+    }
+  }
+  return metas;
+}
+
+/**
+ * Saves a tower snapshot into a named slot.
+ * Slot "slot-1" writes directly to SAVE_STORAGE_KEY for backwards compatibility.
+ */
+export function saveTowerSlot(
+  slotId: string,
+  payload: SerializedTowerState,
+): boolean {
+  const storage = getStorage();
+  if (!storage) return false;
+
+  const normalizedSlot = slotId.trim() || "slot-1";
+  try {
+    const json = serializeTowerToJson({
+      ...payload,
+      version: 4,
+      name: payload.name?.trim() || getDefaultSlotName(normalizedSlot),
+      savedAt: Number.isFinite(payload.savedAt) ? payload.savedAt : Date.now(),
+    });
+    storage.setItem(getSlotStorageKey(normalizedSlot), json);
+    return true;
+  } catch {
+    // Gracefully handle QuotaExceededError or restricted storage access
+    return false;
+  }
+}
+
+/**
+ * Loads and migrates a tower snapshot from a named slot.
+ */
+export function loadTowerSlot(slotId: string): SerializedTowerState | null {
+  const storage = getStorage();
+  if (!storage) return null;
+
+  const normalizedSlot = slotId.trim() || "slot-1";
+  try {
+    const raw = storage.getItem(getSlotStorageKey(normalizedSlot));
+    if (!raw) return null;
+    return parseAndMigrateTowerJson(raw);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Deletes a saved tower slot from localStorage.
+ */
+export function deleteTowerSlot(slotId: string): void {
+  const storage = getStorage();
+  if (!storage) return;
+
+  const normalizedSlot = slotId.trim() || "slot-1";
+  try {
+    if (typeof storage.removeItem === "function") {
+      storage.removeItem(getSlotStorageKey(normalizedSlot));
+    }
+  } catch {
+    // Ignore storage removal failures
+  }
+}

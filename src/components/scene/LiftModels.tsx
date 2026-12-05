@@ -6,361 +6,275 @@ import * as THREE from "three";
 import {
   FLOOR_HEIGHT,
   LIFT_DEFS,
-  TILE_WIDTH,
-  TOWER_DEPTH,
+  TILE_SIZE,
   colToWorldX,
   floorToWorldY,
   isExpressStopFloor,
+  rowToWorldZ,
 } from "@/game/constants";
-import type { BuildTool, LiftCar, LiftShaft } from "@/game/types";
+import type { LiftShaft } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
-import { getCongestionColor, getToonGradientMap } from "./CartoonMaterials";
+import {
+  CARTOON_PALETTE,
+  dirToRotationY,
+  getBadgeTexture,
+  getToonGradientMap,
+} from "./CartoonMaterials";
 
-const HALF_D = TOWER_DEPTH / 2;
-const CABIN_W = TILE_WIDTH * 0.78;
-const CABIN_H = FLOOR_HEIGHT * 0.82;
-const CABIN_D = TOWER_DEPTH * 0.62;
-
-function LiftSelectionFrame({
-  height,
-  bottomY,
-}: {
-  height: number;
-  bottomY: number;
-}) {
-  const matRef = useRef<THREE.MeshBasicMaterial | null>(null);
-
-  useFrame(({ clock }) => {
-    if (matRef.current) {
-      matRef.current.opacity = 0.65 + 0.35 * Math.sin(clock.getElapsedTime() * 5.2);
-    }
-  });
-
-  const bar = 0.09;
-  const hw = TILE_WIDTH / 2 + 0.05;
-  const frontZ = HALF_D + 0.09;
-  const midY = bottomY + height / 2;
-
-  return (
-    <group>
-      <mesh position={[-hw, midY, frontZ]}>
-        <boxGeometry args={[bar, height + bar, bar]} />
-        <meshBasicMaterial ref={matRef} color="#38bdf8" transparent opacity={0.95} />
-      </mesh>
-      <mesh position={[hw, midY, frontZ]}>
-        <boxGeometry args={[bar, height + bar, bar]} />
-        <meshBasicMaterial color="#38bdf8" transparent opacity={0.95} />
-      </mesh>
-      <mesh position={[0, bottomY, frontZ]}>
-        <boxGeometry args={[TILE_WIDTH + bar * 2, bar, bar]} />
-        <meshBasicMaterial color="#38bdf8" transparent opacity={0.95} />
-      </mesh>
-      <mesh position={[0, bottomY + height, frontZ]}>
-        <boxGeometry args={[TILE_WIDTH + bar * 2, bar, bar]} />
-        <meshBasicMaterial color="#38bdf8" transparent opacity={0.95} />
-      </mesh>
-    </group>
-  );
-}
-
-interface LiftCabinVisualProps {
-  shaftId: string;
-  car: LiftCar;
-  accentColor: string;
-  shaftTopY: number;
-  toonMap: THREE.DataTexture;
-}
-
-function LiftCabinVisual({
-  shaftId,
-  car,
-  accentColor,
-  shaftTopY,
-  toonMap,
-}: LiftCabinVisualProps) {
-  const cabinGroupRef = useRef<THREE.Group | null>(null);
-  const leftDoorRef = useRef<THREE.Mesh | null>(null);
-  const rightDoorRef = useRef<THREE.Mesh | null>(null);
-  const cableMeshRef = useRef<THREE.Mesh | null>(null);
-
-  const smoothYRef = useRef(floorToWorldY(car.currentFloor));
-  const doorOpenRef = useRef(car.doorTimer > 0 ? 1 : 0);
-
-  useFrame((_, delta) => {
-    const dt = Math.min(delta, 0.1);
-    const liveShaft = useGameStore
-      .getState()
-      .lifts.find((l) => l.id === shaftId);
-    const liveCar = liveShaft?.cars.find((c) => c.id === car.id) ?? car;
-
-    const targetY = floorToWorldY(liveCar.currentFloor);
-    // Smooth responsive glide between store ticks
-    smoothYRef.current += (targetY - smoothYRef.current) * Math.min(1, dt * 22);
-
-    if (cabinGroupRef.current) {
-      cabinGroupRef.current.position.y = smoothYRef.current + 0.12;
-    }
-
-    // Smooth sliding doors
-    const targetOpen = liveCar.doorTimer > 0 ? 1 : 0;
-    doorOpenRef.current += (targetOpen - doorOpenRef.current) * Math.min(1, dt * 12);
-    const slideOffset = doorOpenRef.current * (CABIN_W * 0.28);
-    if (leftDoorRef.current) {
-      leftDoorRef.current.position.x = -CABIN_W * 0.22 - slideOffset;
-    }
-    if (rightDoorRef.current) {
-      rightDoorRef.current.position.x = CABIN_W * 0.22 + slideOffset;
-    }
-
-    // Stretch tension cable dynamically from shaft top motor down to cabin roof
-    if (cableMeshRef.current) {
-      const cabinTopY = smoothYRef.current + 0.12 + CABIN_H;
-      const cableLen = Math.max(0.1, shaftTopY - cabinTopY);
-      cableMeshRef.current.position.y = cabinTopY + cableLen / 2;
-      cableMeshRef.current.scale.set(1, cableLen, 1);
-    }
-  });
-
-  const fillRatio = car.capacity > 0 ? car.passengerIds.length / car.capacity : 0;
-  const pipCount = 4;
-  const litPips = Math.min(pipCount, Math.ceil(fillRatio * pipCount));
-  const pipColor =
-    fillRatio >= 0.85 ? "#ef4444" : fillRatio >= 0.5 ? "#f59e0b" : "#22c55e";
-
-  return (
-    <group>
-      {/* Dynamic tension cable */}
-      <mesh ref={cableMeshRef} position={[0, shaftTopY - 1, -0.15]}>
-        <cylinderGeometry args={[0.032, 0.032, 1, 6]} />
-        <meshToonMaterial color="#334155" gradientMap={toonMap} />
-      </mesh>
-
-      {/* Cabin Assembly */}
-      <group
-        ref={cabinGroupRef}
-        position={[0, floorToWorldY(car.currentFloor) + 0.12, 0.05]}
-      >
-        {/* Cabin floor */}
-        <mesh position={[0, 0.06, 0]} castShadow receiveShadow>
-          <boxGeometry args={[CABIN_W, 0.12, CABIN_D]} />
-          <meshToonMaterial color="#475569" gradientMap={toonMap} />
-        </mesh>
-        {/* Cabin roof */}
-        <mesh position={[0, CABIN_H - 0.08, 0]} castShadow>
-          <boxGeometry args={[CABIN_W + 0.06, 0.16, CABIN_D + 0.06]} />
-          <meshToonMaterial color={accentColor} gradientMap={toonMap} />
-        </mesh>
-        {/* Cozy illuminated cabin back panel */}
-        <mesh position={[0, CABIN_H / 2, -CABIN_D / 2 + 0.05]}>
-          <boxGeometry args={[CABIN_W, CABIN_H - 0.14, 0.1]} />
-          <meshToonMaterial color="#fef9c3" gradientMap={toonMap} />
-        </mesh>
-        {/* Side cabin walls */}
-        <mesh position={[-CABIN_W / 2 + 0.05, CABIN_H / 2, 0]}>
-          <boxGeometry args={[0.09, CABIN_H - 0.14, CABIN_D]} />
-          <meshToonMaterial color="#f8fafc" gradientMap={toonMap} />
-        </mesh>
-        <mesh position={[CABIN_W / 2 - 0.05, CABIN_H / 2, 0]}>
-          <boxGeometry args={[0.09, CABIN_H - 0.14, CABIN_D]} />
-          <meshToonMaterial color="#f8fafc" gradientMap={toonMap} />
-        </mesh>
-
-        {/* Warm interior ceiling light strip */}
-        <mesh position={[0, CABIN_H - 0.18, 0]}>
-          <boxGeometry args={[CABIN_W * 0.72, 0.05, CABIN_D * 0.55]} />
-          <meshStandardMaterial
-            color="#fffbeb"
-            emissive="#fde047"
-            emissiveIntensity={1.6}
-          />
-        </mesh>
-
-        {/* Animated sliding left & right front glass doors */}
-        <mesh
-          ref={leftDoorRef}
-          position={[-CABIN_W * 0.22, CABIN_H * 0.48, CABIN_D / 2 - 0.04]}
-        >
-          <boxGeometry args={[CABIN_W * 0.42, CABIN_H * 0.74, 0.06]} />
-          <meshStandardMaterial
-            color="#bae6fd"
-            transparent
-            opacity={0.55}
-            roughness={0.15}
-          />
-        </mesh>
-        <mesh
-          ref={rightDoorRef}
-          position={[CABIN_W * 0.22, CABIN_H * 0.48, CABIN_D / 2 - 0.04]}
-        >
-          <boxGeometry args={[CABIN_W * 0.42, CABIN_H * 0.74, 0.06]} />
-          <meshStandardMaterial
-            color="#bae6fd"
-            transparent
-            opacity={0.55}
-            roughness={0.15}
-          />
-        </mesh>
-
-        {/* Capacity indicator pips on front header */}
-        {Array.from({ length: pipCount }).map((_, idx) => {
-          const isLit = idx < litPips;
-          const px = -0.36 + idx * 0.24;
-          return (
-            <mesh key={`pip-${idx}`} position={[px, CABIN_H - 0.08, CABIN_D / 2 + 0.05]}>
-              <sphereGeometry args={[0.06, 8, 8]} />
-              <meshStandardMaterial
-                color={isLit ? pipColor : "#334155"}
-                emissive={isLit ? pipColor : "#000000"}
-                emissiveIntensity={isLit ? 1.5 : 0}
-              />
-            </mesh>
-          );
-        })}
-      </group>
-    </group>
-  );
-}
-
-interface SingleShaftProps {
+interface LiftShaftMeshProps {
   shaft: LiftShaft;
   isSelected: boolean;
-  activeTool: BuildTool;
-  queueByFloor: Record<number, number>;
-  toonMap: THREE.DataTexture;
-  onSelect: (shaftId: string) => void;
-  onDemolish: (floor: number, col: number) => void;
+  waitingByFloor: Record<number, number>;
+  activeFloor: number;
+  cutawayEnabled: boolean;
+  onSelect: (id: string) => void;
+  onDemolish: (floor: number, col: number, row: number) => void;
 }
 
-const SingleShaft = React.memo(function SingleShaft({
+const LiftShaftMesh = React.memo(function LiftShaftMesh({
   shaft,
   isSelected,
-  activeTool,
-  queueByFloor,
-  toonMap,
+  waitingByFloor,
+  activeFloor,
+  cutawayEnabled,
   onSelect,
   onDemolish,
-}: SingleShaftProps) {
+}: LiftShaftMeshProps) {
+  const gradMap = useMemo(() => getToonGradientMap(), []);
+  const fullBadgeTex = useMemo(() => getBadgeTexture("FULL", "#ef4444", "#ffffff", "#fef2f2"), []);
+  const downPosRef = useRef<{ x: number; y: number } | null>(null);
   const pulleyRef = useRef<THREE.Mesh | null>(null);
-  const def = LIFT_DEFS[shaft.type];
-  const x = colToWorldX(shaft.col);
-  const bottomY = floorToWorldY(shaft.minFloor);
-  const floorCount = shaft.maxFloor - shaft.minFloor + 1;
-  const totalH = floorCount * FLOOR_HEIGHT;
-  const topY = bottomY + totalH;
-  const isExpress = shaft.type === "express";
+  const selectRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const fullGlowRef = useRef<THREE.MeshBasicMaterial | null>(null);
 
-  // Gently spin the penthouse pulley when any car in this shaft is moving
-  useFrame((_, delta) => {
-    if (!pulleyRef.current) return;
-    const liveShaft = useGameStore
-      .getState()
-      .lifts.find((l) => l.id === shaft.id);
-    const moving = liveShaft?.cars.some((c) => c.state === "moving");
-    if (moving) {
-      pulleyRef.current.rotation.z -= delta * (isExpress ? 7.5 : 4.2);
+  const carGroupRef = useRef<THREE.Group | null>(null);
+  const leftDoorRef = useRef<THREE.Mesh | null>(null);
+  const rightDoorRef = useRef<THREE.Mesh | null>(null);
+  const cableRef = useRef<THREE.Mesh | null>(null);
+
+  const isExpress = shaft.type === "express";
+  const accentColor = isExpress ? LIFT_DEFS.express.color : LIFT_DEFS.standard.color;
+  const shaftX = colToWorldX(shaft.col);
+  const shaftZ = rowToWorldZ(shaft.row);
+  const doorRotY = dirToRotationY(shaft.doorFacing);
+
+  // If cutaway is enabled and shaft starts strictly above activeFloor, hide it
+  const hiddenByCutaway = cutawayEnabled && shaft.minFloor > activeFloor;
+  const visibleMaxFloor = cutawayEnabled
+    ? Math.min(shaft.maxFloor, activeFloor)
+    : shaft.maxFloor;
+  const isSlicedTop = cutawayEnabled && shaft.maxFloor > activeFloor;
+
+  const spanFloors = Math.max(1, visibleMaxFloor - shaft.minFloor + 1);
+  const shaftHeight = spanFloors * FLOOR_HEIGHT;
+  const baseY = floorToWorldY(shaft.minFloor);
+  const topY = baseY + shaftHeight;
+  const wellSize = TILE_SIZE - 0.16;
+  const halfWell = wellSize / 2;
+  const carW = wellSize - 0.34;
+  const carH = FLOOR_HEIGHT - 0.38;
+  const carD = wellSize - 0.34;
+
+  useFrame(({ clock }, delta) => {
+    const t = clock.getElapsedTime();
+    if (pulleyRef.current) {
+      if (shaft.car.state === "moving") {
+        pulleyRef.current.rotation.z -= Math.min(delta, 0.1) * 8.4 * (shaft.car.direction || 1);
+      }
+    }
+    if (selectRef.current && isSelected) {
+      selectRef.current.opacity = 0.55 + Math.sin(t * 5.5) * 0.25;
+    }
+    if (fullGlowRef.current && shaft.car.isFull) {
+      fullGlowRef.current.opacity = 0.72 + Math.sin(t * 8) * 0.25;
+    }
+
+    // Smoothly track single LiftCar position, doors & tension cable
+    const car = shaft.car;
+    const carY = floorToWorldY(car.currentFloor) + 0.14;
+    if (carGroupRef.current) {
+      carGroupRef.current.position.y = carY;
+    }
+    const openProgress = car.doorTimer > 0 ? Math.min(1, car.doorTimer / 0.35) : 0;
+    const slideOffset = openProgress * (carW * 0.26);
+    if (leftDoorRef.current) {
+      leftDoorRef.current.position.x = -carW * 0.23 - slideOffset;
+    }
+    if (rightDoorRef.current) {
+      rightDoorRef.current.position.x = carW * 0.23 + slideOffset;
+    }
+    if (cableRef.current) {
+      const cableBottom = carY + carH;
+      const cableLen = Math.max(0.2, topY - cableBottom);
+      cableRef.current.scale.y = cableLen;
+      cableRef.current.position.y = cableBottom + cableLen / 2;
     }
   });
 
-  const handleClick = (e: ThreeEvent<MouseEvent>) => {
-    if (e.delta > 6) return;
-    if (activeTool === "select") {
+  if (hiddenByCutaway) return null;
+
+  const car = shaft.car;
+  const carAboveSlice = cutawayEnabled && car.currentFloor > activeFloor + 0.45;
+  const capPips = Math.min(car.capacity, 8);
+  const filledPips = Math.round((car.passengerIds.length / Math.max(1, car.capacity)) * capPips);
+
+  const servedFloors: number[] = [];
+  for (let f = shaft.minFloor; f <= visibleMaxFloor; f++) {
+    if (!isExpress || isExpressStopFloor(shaft, f)) {
+      servedFloors.push(f);
+    }
+  }
+
+  const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
+    downPosRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handlePointerUp = (e: ThreeEvent<PointerEvent>) => {
+    const start = downPosRef.current;
+    downPosRef.current = null;
+    if (!start) return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6) return;
+
+    const tool = useGameStore.getState().activeTool;
+    if (tool === "select") {
       e.stopPropagation();
       onSelect(shaft.id);
-    } else if (activeTool === "demolish") {
+    } else if (tool === "demolish") {
       e.stopPropagation();
-      const clickedFloor = Math.max(
-        shaft.minFloor,
-        Math.min(shaft.maxFloor, Math.floor(e.point.y / FLOOR_HEIGHT)),
-      );
-      onDemolish(clickedFloor, shaft.col);
+      onDemolish(activeFloor, shaft.col, shaft.row);
     }
   };
 
-  const floors = useMemo(() => {
-    const arr: number[] = [];
-    for (let f = shaft.minFloor; f <= shaft.maxFloor; f++) arr.push(f);
-    return arr;
-  }, [shaft.minFloor, shaft.maxFloor]);
-
   return (
-    <group position={[x, 0, 0]} onClick={handleClick}>
-      {/* === OPEN FRONT CUTAWAY SHAFT FRAME === */}
-      {/* Back structural shaft wall */}
-      <mesh position={[0, bottomY + totalH / 2, -HALF_D + 0.14]} receiveShadow>
-        <boxGeometry args={[TILE_WIDTH - 0.08, totalH, 0.14]} />
+    <group
+      position={[shaftX, 0, shaftZ]}
+      rotation={[0, doorRotY, 0]}
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
+    >
+      {/* 4 vertical corner guide posts */}
+      {[
+        [-halfWell + 0.08, -halfWell + 0.08],
+        [halfWell - 0.08, -halfWell + 0.08],
+        [-halfWell + 0.08, halfWell - 0.08],
+        [halfWell - 0.08, halfWell - 0.08],
+      ].map(([px, pz], idx) => (
+        <mesh
+          key={idx}
+          position={[px, baseY + shaftHeight / 2, pz]}
+          castShadow
+        >
+          <boxGeometry args={[0.13, shaftHeight, 0.13]} />
+          <meshToonMaterial color="#334155" gradientMap={gradMap} />
+        </mesh>
+      ))}
+
+      {/* Back solid shaft wall (-Z in local space, opposite doorway +Z) */}
+      <mesh position={[0, baseY + shaftHeight / 2, -halfWell + 0.05]} receiveShadow>
+        <boxGeometry args={[wellSize, shaftHeight, 0.1]} />
         <meshToonMaterial
-          color={isExpress ? "#1e3a5f" : "#334155"}
-          gradientMap={toonMap}
+          color={isExpress ? "#1e3a5f" : "#475569"}
+          gradientMap={gradMap}
         />
       </mesh>
 
-      {/* Twin vertical metallic guide rails */}
-      {[-0.45, 0.45].map((rx, idx) => (
-        <mesh key={`rail-${idx}`} position={[rx, bottomY + totalH / 2, -HALF_D + 0.28]}>
-          <boxGeometry args={[0.08, totalH, 0.08]} />
-          <meshToonMaterial color="#cbd5e1" gradientMap={toonMap} />
+      {/* Side frosted glass panels so lift car is clearly visible from bird's-eye angle */}
+      {[-halfWell + 0.04, halfWell - 0.04].map((sx, idx) => (
+        <mesh key={idx} position={[sx, baseY + shaftHeight / 2, 0]}>
+          <boxGeometry args={[0.06, shaftHeight, wellSize - 0.16]} />
+          <meshStandardMaterial
+            color={isExpress ? "#7dd3fc" : "#fde68a"}
+            transparent
+            opacity={0.18}
+            depthWrite={false}
+          />
         </mesh>
       ))}
 
-      {/* 4 vertical corner framing pillars */}
-      {[
-        [-TILE_WIDTH / 2 + 0.06, -HALF_D + 0.12],
-        [TILE_WIDTH / 2 - 0.06, -HALF_D + 0.12],
-        [-TILE_WIDTH / 2 + 0.06, HALF_D - 0.08],
-        [TILE_WIDTH / 2 - 0.06, HALF_D - 0.08],
-      ].map(([px, pz], idx) => (
-        <mesh key={`pillar-${idx}`} position={[px, bottomY + totalH / 2, pz]} castShadow>
-          <boxGeometry args={[0.12, totalH, 0.12]} />
-          <meshToonMaterial color={def.color} gradientMap={toonMap} />
-        </mesh>
-      ))}
-
-      {/* Subtle translucent side glass strips (front stays wide open for dollhouse visibility) */}
-      <mesh position={[-TILE_WIDTH / 2 + 0.04, bottomY + totalH / 2, 0]}>
-        <boxGeometry args={[0.04, totalH, TOWER_DEPTH - 0.3]} />
-        <meshStandardMaterial color="#bae6fd" transparent opacity={0.18} />
-      </mesh>
-      <mesh position={[TILE_WIDTH / 2 - 0.04, bottomY + totalH / 2, 0]}>
-        <boxGeometry args={[0.04, totalH, TOWER_DEPTH - 0.3]} />
-        <meshStandardMaterial color="#bae6fd" transparent opacity={0.18} />
+      {/* Pit floor pad */}
+      <mesh position={[0, baseY + 0.06, 0]} receiveShadow>
+        <boxGeometry args={[wellSize, 0.12, wellSize]} />
+        <meshToonMaterial color="#334155" gradientMap={gradMap} />
       </mesh>
 
-      {/* Floor crossbars, express stop highlights & waiting queue indicator pills */}
-      {floors.map((f) => {
-        const fy = floorToWorldY(f);
-        const isStop = !isExpress || isExpressStopFloor(shaft, f);
-        const waiting = queueByFloor[f] ?? 0;
-        const queueColor = getCongestionColor(Math.min(1, waiting / 7));
-
-        return (
-          <group key={`sfloor-${f}`} position={[0, fy, 0]}>
-            {/* Floor landing threshold bar */}
-            <mesh position={[0, 0.06, HALF_D - 0.05]}>
-              <boxGeometry args={[TILE_WIDTH - 0.16, 0.1, 0.12]} />
-              <meshToonMaterial
-                color={isStop ? def.color : "#475569"}
-                gradientMap={toonMap}
-              />
+      {/* Top motor penthouse (hidden if cutaway sliced mid-shaft; show crisp cutaway rim instead) */}
+      {!isSlicedTop ? (
+        <group position={[0, topY, 0]}>
+          <mesh position={[0, 0.34, 0]} castShadow>
+            <boxGeometry args={[wellSize + 0.12, 0.68, wellSize + 0.12]} />
+            <meshToonMaterial color={accentColor} gradientMap={gradMap} />
+          </mesh>
+          <mesh position={[0, 0.72, 0]}>
+            <boxGeometry args={[wellSize - 0.25, 0.12, wellSize - 0.25]} />
+            <meshToonMaterial color="#1e293b" gradientMap={gradMap} />
+          </mesh>
+          {/* Spinning hoist pulley */}
+          <mesh ref={pulleyRef} position={[0, 0.34, halfWell - 0.04]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.24, 0.24, 0.12, 12]} />
+            <meshToonMaterial color="#f8fafc" gradientMap={gradMap} />
+          </mesh>
+        </group>
+      ) : (
+        /* Cutaway rim ring showing shaft continues upward */
+        <group position={[0, topY + 0.03, 0]}>
+          <mesh>
+            <boxGeometry args={[wellSize + 0.1, 0.1, wellSize + 0.1]} />
+            <meshStandardMaterial
+              color={accentColor}
+              emissive={accentColor}
+              emissiveIntensity={0.4}
+              transparent
+              opacity={0.75}
+            />
+          </mesh>
+          {carAboveSlice && (
+            <mesh position={[0, 0.22, 0]}>
+              <coneGeometry args={[0.24, 0.36, 4]} />
+              <meshBasicMaterial color={accentColor} />
             </mesh>
-            {/* Glowing stop indicator light for Express stops */}
-            {isExpress && isStop && (
-              <mesh position={[0, FLOOR_HEIGHT - 0.14, HALF_D + 0.02]}>
-                <boxGeometry args={[0.72, 0.1, 0.06]} />
-                <meshStandardMaterial
-                  color="#38bdf8"
-                  emissive="#38bdf8"
-                  emissiveIntensity={1.25}
-                />
-              </mesh>
+          )}
+        </group>
+      )}
+
+      {/* Per-floor doorway thresholds, queue floor mats & waiting queue counters */}
+      {servedFloors.map((f) => {
+        const fy = floorToWorldY(f);
+        const waiting = waitingByFloor[f] ?? 0;
+        const showMat = !cutawayEnabled || f === activeFloor;
+        return (
+          <group key={f} position={[0, fy, 0]}>
+            {/* Doorway threshold sill facing +Z */}
+            <mesh position={[0, 0.08, halfWell - 0.04]}>
+              <boxGeometry args={[wellSize - 0.12, 0.1, 0.18]} />
+              <meshToonMaterial color={accentColor} gradientMap={gradMap} />
+            </mesh>
+
+            {/* Queue runway carpet extending out in front of the lift doors (+Z) */}
+            {showMat && (
+              <group position={[0, 0.17, halfWell + 0.92]}>
+                <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+                  <planeGeometry args={[TILE_SIZE * 0.62, 1.55]} />
+                  <meshToonMaterial
+                    color={waiting >= car.capacity ? "#fecaca" : isExpress ? "#e0f2fe" : "#fef3c7"}
+                    gradientMap={gradMap}
+                  />
+                </mesh>
+                {/* Stanchion lane rails flanking the queue line */}
+                {[-TILE_SIZE * 0.31, TILE_SIZE * 0.31].map((rx, idx) => (
+                  <mesh key={idx} position={[rx, 0.14, 0]}>
+                    <boxGeometry args={[0.05, 0.22, 1.4]} />
+                    <meshToonMaterial color={accentColor} gradientMap={gradMap} />
+                  </mesh>
+                ))}
+              </group>
             )}
-            {/* Waiting queue indicator pill when commuters are waiting at this floor */}
+
+            {/* Waiting crowd pressure dot on doorway top */}
             {waiting > 0 && (
-              <mesh position={[0, FLOOR_HEIGHT - 0.24, HALF_D + 0.12]}>
-                <boxGeometry args={[Math.min(1.5, 0.36 + waiting * 0.16), 0.18, 0.1]} />
-                <meshStandardMaterial
-                  color={queueColor}
-                  emissive={queueColor}
-                  emissiveIntensity={1.1}
+              <mesh position={[0, FLOOR_HEIGHT - 0.32, halfWell + 0.08]}>
+                <boxGeometry args={[Math.min(wellSize - 0.3, 0.35 + waiting * 0.14), 0.18, 0.12]} />
+                <meshBasicMaterial
+                  color={waiting >= car.capacity ? "#ef4444" : waiting >= 3 ? "#f59e0b" : "#22c55e"}
                 />
               </mesh>
             )}
@@ -368,52 +282,121 @@ const SingleShaft = React.memo(function SingleShaft({
         );
       })}
 
-      {/* Shaft bottom pit bumper */}
-      <mesh position={[0, bottomY + 0.08, 0]}>
-        <boxGeometry args={[TILE_WIDTH - 0.1, 0.16, TOWER_DEPTH - 0.1]} />
-        <meshToonMaterial color="#475569" gradientMap={toonMap} />
-      </mesh>
+      {/* Tension cable from shaft top to single car */}
+      {!carAboveSlice && (
+        <mesh ref={cableRef} position={[0, baseY + 1, 0]}>
+          <cylinderGeometry args={[0.035, 0.035, 1, 6]} />
+          <meshBasicMaterial color="#94a3b8" />
+        </mesh>
+      )}
 
-      {/* === TOP MOTOR PENTHOUSE CAP === */}
-      <group position={[0, topY, 0]}>
-        <mesh position={[0, 0.42, 0]} castShadow receiveShadow>
-          <boxGeometry args={[TILE_WIDTH + 0.14, 0.84, TOWER_DEPTH * 0.78]} />
-          <meshToonMaterial color={def.color} gradientMap={toonMap} />
-        </mesh>
-        {/* Penthouse roof trim */}
-        <mesh position={[0, 0.88, 0]} castShadow>
-          <boxGeometry args={[TILE_WIDTH + 0.28, 0.14, TOWER_DEPTH * 0.84]} />
-          <meshToonMaterial color="#f8fafc" gradientMap={toonMap} />
-        </mesh>
-        {/* Cute rotating mechanical pulley wheel visible in front window */}
-        <mesh position={[0, 0.42, TOWER_DEPTH * 0.39 + 0.02]}>
-          <boxGeometry args={[0.92, 0.52, 0.06]} />
-          <meshToonMaterial color="#1e293b" gradientMap={toonMap} />
-        </mesh>
-        <mesh
-          ref={pulleyRef}
-          position={[0, 0.42, TOWER_DEPTH * 0.39 + 0.06]}
-          rotation={[Math.PI / 2, 0, 0]}
-        >
-          <cylinderGeometry args={[0.2, 0.2, 0.06, 8]} />
-          <meshToonMaterial color="#e2e8f0" gradientMap={toonMap} />
-        </mesh>
-      </group>
+      {/* Strictly ONE Lift Car per Lift Well */}
+      {!carAboveSlice && (
+        <group ref={carGroupRef} position={[0, floorToWorldY(car.currentFloor) + 0.14, 0]}>
+          {/* Cabin floor */}
+          <mesh position={[0, 0.06, 0]} castShadow>
+            <boxGeometry args={[carW, 0.12, carD]} />
+            <meshToonMaterial color="#334155" gradientMap={gradMap} />
+          </mesh>
 
-      {/* === ELEVATOR CABINS === */}
-      {shaft.cars.map((car) => (
-        <LiftCabinVisual
-          key={car.id}
-          shaftId={shaft.id}
-          car={car}
-          accentColor={def.color}
-          shaftTopY={topY}
-          toonMap={toonMap}
-        />
-      ))}
+          {/* Cabin back & side walls */}
+          <mesh position={[0, carH / 2, -carD / 2 + 0.06]} castShadow>
+            <boxGeometry args={[carW, carH, 0.1]} />
+            <meshToonMaterial color={accentColor} gradientMap={gradMap} />
+          </mesh>
+          {[-carW / 2 + 0.05, carW / 2 - 0.05].map((sx, idx) => (
+            <mesh key={idx} position={[sx, carH / 2, 0]} castShadow>
+              <boxGeometry args={[0.09, carH, carD - 0.12]} />
+              <meshToonMaterial color={accentColor} gradientMap={gradMap} />
+            </mesh>
+          ))}
 
-      {/* === SELECTED HIGHLIGHT FRAME === */}
-      {isSelected && <LiftSelectionFrame height={totalH} bottomY={bottomY} />}
+          {/* Illuminated cabin ceiling */}
+          <mesh position={[0, carH - 0.07, 0]} castShadow>
+            <boxGeometry args={[carW + 0.06, 0.14, carD + 0.06]} />
+            <meshToonMaterial color="#1e293b" gradientMap={gradMap} />
+          </mesh>
+          <mesh position={[0, carH - 0.16, 0]}>
+            <boxGeometry args={[carW - 0.35, 0.06, carD - 0.35]} />
+            <meshStandardMaterial
+              color="#fef9c3"
+              emissive="#fde047"
+              emissiveIntensity={0.85}
+            />
+          </mesh>
+
+          {/* Sliding glass front doors (+Z) */}
+          <mesh ref={leftDoorRef} position={[-carW * 0.23, carH / 2, carD / 2 - 0.04]}>
+            <boxGeometry args={[carW * 0.45, carH - 0.22, 0.07]} />
+            <meshStandardMaterial
+              color={CARTOON_PALETTE.glassTint}
+              transparent
+              opacity={0.62}
+              metalness={0.1}
+              roughness={0.2}
+            />
+          </mesh>
+          <mesh ref={rightDoorRef} position={[carW * 0.23, carH / 2, carD / 2 - 0.04]}>
+            <boxGeometry args={[carW * 0.45, carH - 0.22, 0.07]} />
+            <meshStandardMaterial
+              color={CARTOON_PALETTE.glassTint}
+              transparent
+              opacity={0.62}
+              metalness={0.1}
+              roughness={0.2}
+            />
+          </mesh>
+
+          {/* Capacity pips along cabin roof front */}
+          {Array.from({ length: capPips }).map((_, i) => {
+            const px = ((i - (capPips - 1) / 2) / Math.max(1, capPips)) * (carW - 0.28);
+            const lit = i < filledPips;
+            return (
+              <mesh key={i} position={[px, carH + 0.08, carD / 2 - 0.04]}>
+                <boxGeometry args={[0.13, 0.13, 0.13]} />
+                <meshBasicMaterial
+                  color={
+                    car.isFull
+                      ? "#ef4444"
+                      : lit
+                        ? "#22c55e"
+                        : "#475569"
+                  }
+                />
+              </mesh>
+            );
+          })}
+
+          {/* Bright coral-red FULL beacon & billboard when cabin is at capacity */}
+          {car.isFull && (
+            <group position={[0, carH + 0.36, 0]}>
+              <mesh>
+                <boxGeometry args={[carW * 0.85, 0.14, carD * 0.85]} />
+                <meshBasicMaterial ref={fullGlowRef} color="#ef4444" transparent opacity={0.85} />
+              </mesh>
+              {fullBadgeTex && (
+                <sprite position={[0, 0.38, 0]} scale={[1.25, 0.56, 1]}>
+                  <spriteMaterial map={fullBadgeTex} transparent depthTest={false} />
+                </sprite>
+              )}
+            </group>
+          )}
+        </group>
+      )}
+
+      {/* Pulsing selection highlight */}
+      {isSelected && (
+        <mesh position={[0, baseY + shaftHeight / 2, 0]}>
+          <boxGeometry args={[wellSize + 0.26, shaftHeight + 0.22, wellSize + 0.26]} />
+          <meshBasicMaterial
+            ref={selectRef}
+            color="#38bdf8"
+            wireframe
+            transparent
+            opacity={0.75}
+          />
+        </mesh>
+      )}
     </group>
   );
 });
@@ -422,51 +405,36 @@ export function LiftModels() {
   const lifts = useGameStore((s) => s.lifts);
   const people = useGameStore((s) => s.people);
   const selected = useGameStore((s) => s.selected);
-  const activeTool = useGameStore((s) => s.activeTool);
+  const activeFloor = useGameStore((s) => s.activeFloor);
+  const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
   const setSelected = useGameStore((s) => s.setSelected);
   const demolishAt = useGameStore((s) => s.demolishAt);
 
-  const toonMap = useMemo(() => getToonGradientMap(), []);
-
-  // Tally waiting commuters per shaft & floor for crisp queue pills
-  const queuesByShaft = useMemo(() => {
+  // Count waiting queues per (shaftId, floor)
+  const waitingMap = useMemo(() => {
     const map: Record<string, Record<number, number>> = {};
     for (const p of people) {
       if (p.state === "waiting_lift" && p.waitingShaftId) {
-        const fl = Math.round(p.floor);
+        const f = Math.round(p.floor);
         if (!map[p.waitingShaftId]) map[p.waitingShaftId] = {};
-        map[p.waitingShaftId][fl] = (map[p.waitingShaftId][fl] ?? 0) + 1;
+        map[p.waitingShaftId][f] = (map[p.waitingShaftId][f] ?? 0) + 1;
       }
     }
     return map;
   }, [people]);
 
-  const handleSelect = React.useCallback(
-    (shaftId: string) => {
-      setSelected({ kind: "lift", id: shaftId });
-    },
-    [setSelected],
-  );
-
-  const handleDemolish = React.useCallback(
-    (floor: number, col: number) => {
-      demolishAt(floor, col);
-    },
-    [demolishAt],
-  );
-
   return (
-    <group name="tower-lifts">
+    <group>
       {lifts.map((shaft) => (
-        <SingleShaft
+        <LiftShaftMesh
           key={shaft.id}
           shaft={shaft}
           isSelected={selected?.kind === "lift" && selected.id === shaft.id}
-          activeTool={activeTool}
-          queueByFloor={queuesByShaft[shaft.id] ?? {}}
-          toonMap={toonMap}
-          onSelect={handleSelect}
-          onDemolish={handleDemolish}
+          waitingByFloor={waitingMap[shaft.id] ?? {}}
+          activeFloor={activeFloor}
+          cutawayEnabled={cutawayEnabled}
+          onSelect={(id) => setSelected({ kind: "lift", id })}
+          onDemolish={(floor, col, row) => demolishAt(floor, col, row)}
         />
       ))}
     </group>

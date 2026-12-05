@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { ROOM_DEFS } from "@/game/constants";
-import type { FloorTrafficStats, OverlayMode, RoomInstance } from "@/game/types";
+import type { CardinalDir, FloorTrafficStats, OverlayMode, RoomInstance } from "@/game/types";
 
 let cachedToonGradient: THREE.DataTexture | null = null;
 
@@ -12,7 +12,7 @@ export function getToonGradientMap(): THREE.DataTexture {
   if (cachedToonGradient) return cachedToonGradient;
 
   // 4 vibrant cartoon luminance bands (bright shadows keep the toy diorama joyful)
-  const bands = [122, 174, 224, 255];
+  const bands = [126, 178, 226, 255];
   const data = new Uint8Array(bands.length * 4);
   for (let i = 0; i < bands.length; i++) {
     const v = bands[i];
@@ -33,6 +33,39 @@ export function getToonGradientMap(): THREE.DataTexture {
   return tex;
 }
 
+/**
+ * Maps a 2D cardinal direction ("n" | "s" | "e" | "w") to a Y rotation angle
+ * where local +Z is forward/front (South).
+ */
+export function dirToRotationY(dir: CardinalDir): number {
+  switch (dir) {
+    case "s":
+      return 0;
+    case "e":
+      return Math.PI / 2;
+    case "n":
+      return Math.PI;
+    case "w":
+      return -Math.PI / 2;
+  }
+}
+
+/**
+ * Opposite cardinal direction (used so waiting commuters face toward lift doors).
+ */
+export function oppositeDir(dir: CardinalDir): CardinalDir {
+  switch (dir) {
+    case "n":
+      return "s";
+    case "s":
+      return "n";
+    case "e":
+      return "w";
+    case "w":
+      return "e";
+  }
+}
+
 export const CARTOON_PALETTE = {
   grassLight: "#7cd96f",
   grassMid: "#5ec455",
@@ -48,6 +81,8 @@ export const CARTOON_PALETTE = {
   concreteLight: "#e2e8f0",
   concreteMid: "#cbd5e1",
   concreteDark: "#94a3b8",
+  terrazzoBase: "#f1ede4",
+  terrazzoBorder: "#cbd5e1",
   trimCream: "#fff7e6",
   trimSlate: "#475569",
   woodWarm: "#d99b66",
@@ -73,9 +108,9 @@ export const MALL_VARIANTS = [
 ] as const;
 
 export const COMMERCIAL_VARIANTS = [
-  { wall: "#e0f2fe", trim: "#0284c7", chair: "#38bdf8", desk: "#f1f5f9" },
+  { wall: "#e0f2fe", trim: "#0284c7", chair: "#38bdf8", desk: "#f8fafc" },
   { wall: "#e0e7ff", trim: "#4f46e5", chair: "#818cf8", desk: "#f8fafc" },
-  { wall: "#ccfbf1", trim: "#0d9488", chair: "#2dd4bf", desk: "#f1f5f9" },
+  { wall: "#ccfbf1", trim: "#0d9488", chair: "#2dd4bf", desk: "#f8fafc" },
   { wall: "#f0f9ff", trim: "#0369a1", chair: "#0ea5e9", desk: "#fef3c7" },
 ] as const;
 
@@ -265,29 +300,25 @@ export function getSkyPalette(timeMinutes: number): SkyPalette {
 
   const span = Math.max(1, k1.minute - k0.minute);
   const rawT = Math.min(1, Math.max(0, (m - k0.minute) / span));
-  // Smoothstep for gentle color transitions
   const t = rawT * rawT * (3 - 2 * rawT);
 
   const nightGlow = lerpNum(k0.nightGlow, k1.nightGlow, t);
   const isNight = m < 360 || m >= 1140;
 
-  // Compute graceful sun (day) or moon (night) directional light position
   let sunPosition: [number, number, number];
   if (!isNight) {
-    // 6:00 (360) -> 19:00 (1140)
     const dayProgress = (m - 360) / (1140 - 360);
     const angle = dayProgress * Math.PI;
     const x = -Math.cos(angle) * 42;
-    const y = Math.max(14, Math.sin(angle) * 48 + 10);
+    const y = Math.max(18, Math.sin(angle) * 46 + 14);
     const z = 24 + Math.sin(angle) * 10;
     sunPosition = [x, y, z];
   } else {
-    // Moonlight gently arcs high from front-right for crisp night shadows
     const nightMinute = m >= 1140 ? m - 1140 : m + 300;
     const nightProgress = nightMinute / 660;
     const angle = nightProgress * Math.PI;
     const x = Math.cos(angle) * 34;
-    const y = Math.max(18, Math.sin(angle) * 38 + 16);
+    const y = Math.max(20, Math.sin(angle) * 38 + 16);
     const z = 26;
     sunPosition = [x, y, z];
   }
@@ -342,7 +373,7 @@ export function getOverlayColor(
   return null;
 }
 
-// Cached procedural canvas textures for crisp offline 3D badges (floor markers, "P" signs)
+// Cached procedural canvas textures for crisp offline 3D badges (floor markers, "P", "FULL")
 const badgeTextureCache = new Map<string, THREE.CanvasTexture>();
 
 export function getBadgeTexture(
@@ -352,41 +383,106 @@ export function getBadgeTexture(
   borderColor = "#ffffff",
 ): THREE.CanvasTexture | null {
   if (typeof document === "undefined") return null;
-  const key = `${text}|${bgColor}|${textColor}|${borderColor}`;
+  const key = `badge|${text}|${bgColor}|${textColor}|${borderColor}`;
   const existing = badgeTextureCache.get(key);
   if (existing) return existing;
 
   const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 64;
+  canvas.width = 160;
+  canvas.height = 72;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
 
-  // Rounded pill background
-  ctx.clearRect(0, 0, 128, 64);
+  ctx.clearRect(0, 0, 160, 72);
   ctx.fillStyle = bgColor;
   ctx.strokeStyle = borderColor;
   ctx.lineWidth = 6;
-  const r = 14;
+  const r = 16;
   ctx.beginPath();
   ctx.moveTo(r + 4, 4);
-  ctx.lineTo(124 - r, 4);
-  ctx.quadraticCurveTo(124, 4, 124, 4 + r);
-  ctx.lineTo(124, 60 - r);
-  ctx.quadraticCurveTo(124, 60, 124 - r, 60);
-  ctx.lineTo(4 + r, 60);
-  ctx.quadraticCurveTo(4, 60, 4, 60 - r);
+  ctx.lineTo(156 - r, 4);
+  ctx.quadraticCurveTo(156, 4, 156, 4 + r);
+  ctx.lineTo(156, 68 - r);
+  ctx.quadraticCurveTo(156, 68, 156 - r, 68);
+  ctx.lineTo(4 + r, 68);
+  ctx.quadraticCurveTo(4, 68, 4, 68 - r);
   ctx.lineTo(4, 4 + r);
   ctx.quadraticCurveTo(4, 4, 4 + r, 4);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
+  const fontSize = text.length >= 4 ? 30 : 36;
   ctx.fillStyle = textColor;
-  ctx.font = "900 32px system-ui, -apple-system, sans-serif";
+  ctx.font = `900 ${fontSize}px system-ui, -apple-system, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, 64, 34);
+  ctx.fillText(text, 80, 38);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  badgeTextureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Cached procedural cartoon speech bubble texture for waiting commuters
+ * ("FULL!", "!", "...", disconnected warnings, etc.).
+ */
+export function getSpeechBubbleTexture(
+  text: string,
+  bgColor: string,
+  textColor: string,
+  borderColor = "#ffffff",
+): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") return null;
+  const key = `bubble|${text}|${bgColor}|${textColor}|${borderColor}`;
+  const existing = badgeTextureCache.get(key);
+  if (existing) return existing;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 192;
+  canvas.height = 112;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, 192, 112);
+
+  // Rounded speech bubble body + bottom tail
+  const x = 10;
+  const y = 8;
+  const w = 172;
+  const h = 76;
+  const r = 24;
+
+  ctx.fillStyle = bgColor;
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 7;
+
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(114, y + h);
+  ctx.lineTo(96, 104);
+  ctx.lineTo(78, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  const fontSize = text.length >= 4 ? 42 : text.length >= 2 ? 46 : 52;
+  ctx.fillStyle = textColor;
+  ctx.font = `900 ${fontSize}px system-ui, -apple-system, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, 96, y + h / 2 + 2);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

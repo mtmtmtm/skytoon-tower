@@ -4,8 +4,10 @@ type AudioContextCtor = typeof AudioContext;
 
 let audioCtx: AudioContext | null = null;
 let lastLiftDingMs = 0;
+let lastAngryMs = 0;
 
 const LIFT_DING_COOLDOWN_MS = 1200;
+const ANGRY_COOLDOWN_MS = 1400;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -276,6 +278,11 @@ function playStarUp(ctx: AudioContext, now: number): void {
 }
 
 function playAngry(ctx: AudioContext, now: number): void {
+  // Throttle frustration boops so full-lift crowd rejections stay playful
+  const perfNow = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (perfNow - lastAngryMs < ANGRY_COOLDOWN_MS) return;
+  lastAngryMs = perfNow;
+
   // Tiny comical low trombone/boop
   playTone(ctx, {
     type: "sawtooth",

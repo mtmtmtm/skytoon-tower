@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   BarChart3,
   Building2,
   Car,
@@ -15,6 +16,7 @@ import {
   HelpCircle,
   Infinity as InfinityIcon,
   Languages,
+  Layers,
   Meh,
   Pause,
   Play,
@@ -55,11 +57,14 @@ export function TopBar() {
   const sandboxMode = useGameStore((s) => s.sandboxMode);
   const rooms = useGameStore((s) => s.rooms);
   const metrics = useGameStore((s) => s.metrics);
+  const activeFloor = useGameStore((s) => s.activeFloor);
+  const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
   const language = useGameStore((s) => s.language);
   const muted = useGameStore((s) => s.muted);
   const showDashboard = useGameStore((s) => s.showDashboard);
 
   const setSpeed = useGameStore((s) => s.setSpeed);
+  const toggleCutaway = useGameStore((s) => s.toggleCutaway);
   const toggleDashboard = useGameStore((s) => s.toggleDashboard);
   const toggleSandbox = useGameStore((s) => s.toggleSandbox);
   const saveToLocalStorage = useGameStore((s) => s.saveToLocalStorage);
@@ -106,6 +111,12 @@ export function TopBar() {
       : metrics.avgLiftWaitSec <= 20
         ? "bg-amber-100 text-amber-800 border-amber-700/30"
         : "bg-rose-100 text-rose-800 border-rose-700/30";
+
+  const hasQueuePressure = metrics.maxQueueLength >= 3 || metrics.fullRejectionsToday > 0;
+  const totalWaitingNow = Object.values(metrics.floorStats).reduce(
+    (sum, st) => sum + (st?.waitingCount ?? 0),
+    0
+  );
 
   const netPrefix = metrics.netCashflow >= 0 ? "+" : "";
   const dayLabel =
@@ -254,8 +265,30 @@ export function TopBar() {
         </div>
       </div>
 
-      {/* Center Cluster: Vitals + Day/Clock/Rush + Speed */}
+      {/* Center Cluster: Active Floor, Vitals + Queue Tooltip, Day/Clock/Rush + Speed */}
       <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-2">
+        {/* Active Floor & Cutaway Quick Badge */}
+        <button
+          type="button"
+          onClick={toggleCutaway}
+          title={t(language, "cutawayToggleHint")}
+          className={`toon-btn rounded-xl px-2 py-1 text-xs font-extrabold flex items-center gap-1 tabular-nums ${
+            cutawayEnabled
+              ? "bg-sky-200 text-slate-950 hover:bg-sky-300"
+              : "bg-indigo-100 text-indigo-950 hover:bg-indigo-200"
+          }`}
+        >
+          {cutawayEnabled ? (
+            <Layers className="w-3.5 h-3.5 text-sky-700" />
+          ) : (
+            <Building2 className="w-3.5 h-3.5 text-indigo-700" />
+          )}
+          <span>{formatFloorLabel(activeFloor)}</span>
+          <span className="text-[10px] font-extrabold px-1 py-0 rounded bg-white/80 text-slate-700 hidden md:inline">
+            {cutawayEnabled ? t(language, "floorViewShort") : t(language, "fullTowerShort")}
+          </span>
+        </button>
+
         {/* Population & Car Park */}
         <div
           className="flex items-center gap-2 bg-sky-50 border border-slate-800/20 rounded-xl px-2 py-1 text-xs font-bold text-slate-800"
@@ -287,13 +320,71 @@ export function TopBar() {
           <span>{satRounded}%</span>
         </div>
 
-        {/* Avg Lift Wait Badge */}
-        <div
-          className={`flex items-center gap-1 border rounded-xl px-2 py-1 text-xs font-extrabold tabular-nums ${waitTone}`}
-          title={t(language, "avgWait")}
-        >
-          <Clock className="w-3.5 h-3.5" />
-          <span>{metrics.avgLiftWaitSec.toFixed(1)}s</span>
+        {/* Avg Lift Wait + Live Queue / Full-Rejection Hover Tooltip */}
+        <div className="relative group">
+          <button
+            type="button"
+            onClick={toggleDashboard}
+            className={`flex items-center gap-1 border rounded-xl px-2 py-1 text-xs font-extrabold tabular-nums cursor-pointer transition hover:brightness-95 ${
+              hasQueuePressure
+                ? "bg-rose-100 text-rose-900 border-rose-700/40"
+                : waitTone
+            }`}
+          >
+            <Clock className="w-3.5 h-3.5" />
+            <span>{metrics.avgLiftWaitSec.toFixed(1)}s</span>
+            {hasQueuePressure && (
+              <span className="ml-0.5 inline-flex items-center gap-0.5 px-1 py-0 rounded-md bg-rose-500 text-white text-[10px] leading-tight">
+                <AlertTriangle className="w-2.5 h-2.5" />
+                {metrics.maxQueueLength}
+              </span>
+            )}
+          </button>
+
+          {/* Live Queue & Full-Lift Rejections Tooltip */}
+          <div className="invisible opacity-0 group-hover:visible group-hover:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 top-full mt-2 w-60 toon-panel bg-[#fffdf7] rounded-2xl p-2.5 z-50 text-xs text-slate-800 pointer-events-none">
+            <div className="font-extrabold text-slate-900 mb-1.5 flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-amber-600" />
+              <span>{t(language, "liveQueuesTitle")}</span>
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-600 font-bold">{t(language, "avgWait")}</span>
+                <span className="font-extrabold tabular-nums">
+                  {metrics.avgLiftWaitSec.toFixed(1)}s
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-600 font-bold">{t(language, "maxQueue")}</span>
+                <span
+                  className={`font-extrabold tabular-nums ${
+                    metrics.maxQueueLength >= 5
+                      ? "text-rose-600"
+                      : metrics.maxQueueLength >= 3
+                        ? "text-amber-600"
+                        : "text-emerald-700"
+                  }`}
+                >
+                  {metrics.maxQueueLength} ({totalWaitingNow} {t(language, "queueWaitingShort")})
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-600 font-bold">{t(language, "fullRejections")}</span>
+                <span
+                  className={`font-extrabold tabular-nums ${
+                    metrics.fullRejectionsToday > 0 ? "text-rose-600" : "text-slate-700"
+                  }`}
+                >
+                  {metrics.fullRejectionsToday}
+                </span>
+              </div>
+              {totalWaitingNow === 0 && metrics.fullRejectionsToday === 0 && (
+                <div className="pt-1 border-t border-slate-200 text-[10px] font-bold text-emerald-700">
+                  {t(language, "noActiveQueues")}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* Day, Clock & Rush Phase */}
@@ -359,9 +450,11 @@ export function TopBar() {
         >
           <BarChart3 className="w-3.5 h-3.5" />
           <span className="hidden md:inline">{t(language, "analytics")}</span>
-          {metrics.angryLeaversToday > 0 && (
-            <span className="ml-0.5 px-1 rounded-full bg-rose-500 text-white text-[10px] leading-tight">
-              {metrics.angryLeaversToday}
+          {(metrics.angryLeaversToday > 0 || metrics.fullRejectionsToday > 0) && (
+            <span className="ml-0.5 px-1 rounded-full bg-rose-500 text-white text-[10px] leading-tight tabular-nums">
+              {metrics.angryLeaversToday > 0
+                ? metrics.angryLeaversToday
+                : metrics.fullRejectionsToday}
             </span>
           )}
         </button>

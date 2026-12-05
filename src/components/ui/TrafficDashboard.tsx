@@ -19,7 +19,6 @@ import {
   formatClock,
   formatFloorLabel,
   getRushPhase,
-  LIFT_DEFS,
   LIFT_POLICY_INFO,
   MIN_FLOOR,
 } from "@/game/constants";
@@ -50,11 +49,15 @@ export function TrafficDashboard() {
   const metrics = useGameStore((s) => s.metrics);
   const lifts = useGameStore((s) => s.lifts);
   const rooms = useGameStore((s) => s.rooms);
+  const people = useGameStore((s) => s.people);
+  const activeFloor = useGameStore((s) => s.activeFloor);
   const selected = useGameStore((s) => s.selected);
   const language = useGameStore((s) => s.language);
 
   const toggleDashboard = useGameStore((s) => s.toggleDashboard);
   const setSelected = useGameStore((s) => s.setSelected);
+  const setActiveFloor = useGameStore((s) => s.setActiveFloor);
+  const setCutawayEnabled = useGameStore((s) => s.setCutawayEnabled);
 
   if (!showDashboard) return null;
 
@@ -67,7 +70,7 @@ export function TrafficDashboard() {
       ? Math.min(100, Math.round((metrics.parkedCars / metrics.parkingCapacity) * 100))
       : 0;
 
-  // Compute active floor span from highest built floor down to B3
+  // Compute active floor span from highest built floor down to the lowest basement.
   let topFloor = 3;
   for (const r of rooms) {
     if (r.floor > topFloor) topFloor = r.floor;
@@ -93,6 +96,7 @@ export function TrafficDashboard() {
         <button
           type="button"
           onClick={toggleDashboard}
+          aria-label={t(language, "close")}
           className="toon-btn rounded-xl p-1 bg-white text-slate-900 hover:bg-slate-100 shrink-0"
         >
           <X className="w-4 h-4" />
@@ -266,6 +270,16 @@ export function TrafficDashboard() {
 
         {/* 3. Lift Network Health */}
         <section className="bg-white border-2 border-slate-800 rounded-xl p-2.5 space-y-2">
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-lg bg-amber-50 border border-amber-300 p-2">
+              <div className="text-[10px] font-bold">{t(language, "maxQueueLine")}</div>
+              <strong className="text-lg tabular-nums">{metrics.maxQueueLength}</strong>
+            </div>
+            <div className="rounded-lg bg-rose-50 border border-rose-300 p-2">
+              <div className="text-[10px] font-bold">{t(language, "leftBehindFull")}</div>
+              <strong className="text-lg tabular-nums">{metrics.fullRejectionsToday}</strong>
+            </div>
+          </div>
           <div className="flex items-center justify-between">
             <span className="font-extrabold text-[11px] uppercase tracking-wide text-slate-600 flex items-center gap-1">
               <ArrowUpDown className="w-3.5 h-3.5 text-amber-600" />
@@ -282,7 +296,7 @@ export function TrafficDashboard() {
             <div className="space-y-1.5">
               <div className="text-[10px] text-slate-500">{t(language, "clickToInspect")}</div>
               {lifts.map((shaft) => {
-                const def = LIFT_DEFS[shaft.type];
+                const waiting = people.filter((person) => person.state === "waiting_lift" && person.waitingShaftId === shaft.id).length;
                 const policyInfo = LIFT_POLICY_INFO[shaft.policy];
                 const isSelected = selected?.kind === "lift" && selected.id === shaft.id;
                 const waitRatio = Math.min(1, shaft.avgWaitSec / 30);
@@ -311,7 +325,7 @@ export function TrafficDashboard() {
                         ) : (
                           <ArrowUpDown className="w-3.5 h-3.5 text-amber-600" />
                         )}
-                        C{shaft.col + 1} · {formatFloorLabel(shaft.minFloor)}–
+                        ({shaft.col}, {shaft.row}) · {formatFloorLabel(shaft.minFloor)}–
                         {formatFloorLabel(shaft.maxFloor)}
                       </span>
                       <span className="px-1.5 py-0.5 rounded-md bg-white border border-slate-800/30 text-[10px] font-extrabold text-slate-700 truncate max-w-[115px]">
@@ -321,7 +335,7 @@ export function TrafficDashboard() {
 
                     <div className="flex items-center justify-between text-[10px] font-bold text-slate-600 mb-1">
                       <span>
-                        {t(language, "cabinLabel")} {shaft.cars.length}/{def.maxCars}
+                        {t(language, "cabinLoad")} {shaft.car.passengerIds.length}/{shaft.car.capacity}
                       </span>
                       <span>
                         {t(language, "tripsToday")}:{" "}
@@ -330,6 +344,12 @@ export function TrafficDashboard() {
                       <span className="tabular-nums font-extrabold text-slate-900">
                         {shaft.avgWaitSec.toFixed(1)}s
                       </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5 mb-1 text-[10px] font-bold">
+                      <span>{t(language, "singleCarPerWell")}</span>
+                      <span>· {waiting} {t(language, "waitingQueue")}</span>
+                      {shaft.car.isFull && <span className="rounded bg-rose-500 px-1 text-white">{t(language, "fullBadgeShort")}</span>}
                     </div>
 
                     <div className="h-1.5 bg-slate-200 rounded-full overflow-hidden">
@@ -350,6 +370,7 @@ export function TrafficDashboard() {
           <div className="font-extrabold text-[11px] uppercase tracking-wide text-slate-600">
             {t(language, "floorCongestion")}
           </div>
+          <p className="text-[10px] text-slate-500">{t(language, "clickFloorToJump")}</p>
 
           <div className="max-h-44 overflow-y-auto pr-1 space-y-1">
             {floors.map((f) => {
@@ -361,7 +382,7 @@ export function TrafficDashboard() {
                 cong >= 0.7 ? "bg-rose-500" : cong >= 0.35 ? "bg-amber-400" : "bg-emerald-400";
 
               return (
-                <div key={f} className="flex items-center gap-2 text-[11px]">
+                <button key={f} type="button" onClick={() => { setActiveFloor(f); setCutawayEnabled(true); }} aria-pressed={activeFloor === f} className={`w-full rounded-lg px-1 py-1 flex items-center gap-2 text-[11px] ${activeFloor === f ? "bg-amber-100" : "hover:bg-sky-50"}`}>
                   <span className="w-7 text-right font-extrabold text-slate-700 tabular-nums shrink-0">
                     {formatFloorLabel(f)}
                   </span>
@@ -380,7 +401,7 @@ export function TrafficDashboard() {
                       ? `${waiting} ${t(language, "waitingQueue")}`
                       : `${total} · 0`}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>

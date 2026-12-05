@@ -1,4 +1,4 @@
-import type { Language, RushPhase } from "./types";
+import type { CardinalDir, Language, RushPhase } from "./types";
 
 const DICT = {
   en: {
@@ -12,6 +12,13 @@ const DICT = {
     parkedCars: "Parked Cars",
     happiness: "Happiness",
     avgWait: "Lift Wait",
+    activeFloor: "Floor",
+    floorViewShort: "Slice",
+    fullTowerShort: "Full",
+    maxQueue: "Max Queue",
+    fullRejections: "Full Rejections",
+    liveQueuesTitle: "Live Lift Queues & Full Cars",
+    noActiveQueues: "No passengers are waiting for a lift.",
     pause: "Pause",
     analytics: "Traffic",
     save: "Save",
@@ -22,6 +29,9 @@ const DICT = {
     mute: "Mute Audio",
     unmute: "Unmute Audio",
     help: "Guide",
+    close: "Close",
+    enabled: "On",
+    blocked: "Cannot build here",
 
     // Star Tooltip
     starRating: "Tower Rating",
@@ -38,12 +48,22 @@ const DICT = {
     zoneOffice: "Office",
     zoneCondo: "Condo",
 
+    // Floor Control Pod
+    floorControlTitle: "Floor",
+    floorUpHint: "Up 1 Floor (E)",
+    floorDownHint: "Down 1 Floor (Q)",
+    cutawayOn: "Floor View",
+    cutawayOff: "Full Tower",
+    cutawayToggleHint: "Toggle floor cutaway slice vs full tower view",
+    queueWaitingShort: "waiting",
+
     // BuildDock Categories & Tools
     catTools: "Tools",
-    catZones: "Zones",
+    catZones: "Zones & Paths",
     catTransit: "Transit",
     toolSelect: "Select",
     toolDemolish: "Demolish",
+    toolCorridor: "Corridor",
     toolLobby: "Lobby",
     toolCarpark: "Car Park",
     toolMall: "Mall",
@@ -53,12 +73,14 @@ const DICT = {
     toolStairs: "Escalator",
     toolLiftStd: "Std Lift",
     toolLiftExp: "Express",
-    toolSelectDesc: "Click any room or lift shaft to inspect & configure.",
-    toolDemolishDesc: "Remove a room or lift shaft for a partial refund.",
+    toolSelectDesc: "Click any room or lift well to inspect layout, queues & dispatch.",
+    toolDemolishDesc: "Remove a room, corridor, or lift well for a partial refund.",
     free: "Free",
     floorRange: "Floors",
-    widthCols: "Width",
+    footprintLabel: "Size",
     upkeepLabel: "Upkeep",
+    singleCarWellShort: "1 Car / Well",
+    corridorConnectHint: "Connects to adjacent Corridor",
     readyToBuild: "Ready",
     emptyCell: "Empty tile",
     clickToDemolish: "Click to demolish",
@@ -79,9 +101,14 @@ const DICT = {
 
     // Inspector Panel
     inspectorTitleRoom: "Room Inspector",
-    inspectorTitleLift: "Lift Shaft Control",
+    inspectorTitleLift: "Lift Well Control",
     location: "Location",
+    footprint: "Footprint",
+    facing: "Facing",
+    doorFacing: "Door Facing",
     styleVariant: "Style",
+    connectedOk: "Corridor Connected",
+    disconnectedWarn: "No corridor connected — build a Corridor next to this room!",
     occupancy: "Occupancy",
     parkedSlots: "Parking Slots",
     satisfaction: "Satisfaction",
@@ -90,24 +117,32 @@ const DICT = {
     netDaily: "Net / Day",
     demolishBtn: "Demolish",
     servedSpan: "Served Span",
-    carsInShaft: "Cars in Shaft",
+    singleCarPerWell: "1 Car / Well",
+    cabinLoad: "Cabin Load",
+    cabinFullBadge: "FULL!",
+    fullRejectionsToday: "Full Rejections",
     tripsToday: "Trips Today",
     speedRate: "Speed",
     dispatchPolicy: "Dispatch Policy",
-    upgrades: "Shaft Upgrades",
-    addLiftCar: "Add Lift Car",
-    maxCarsReached: "Max Cars",
+    upgrades: "Shaft Span",
     extendUp: "Extend Up (+1F)",
     extendDown: "Extend Down (-1F)",
-    cabinStatus: "Live Cabins",
+    capacityTip: "Need more capacity? Build another Lift Well side-by-side along the corridor!",
+    cabinStatus: "Live Cabin",
     cabinLabel: "Car",
     stateIdle: "Idle",
     stateMoving: "Moving",
     stateDoorsOpen: "Boarding",
     expressStopsNote: "Express stops: Basement, G, every 5F Sky Lobby & Top.",
 
+    // Cardinal Directions
+    dirNorth: "North (N)",
+    dirSouth: "South (S)",
+    dirEast: "East (E)",
+    dirWest: "West (W)",
+
     // Traffic Dashboard
-    dashboardTitle: "Traffic & Analytics",
+    dashboardTitle: "Traffic & Queue Analytics",
     rushTimeline: "24h Rush-Hour Timeline",
     peopleAndParking: "People & Car Park",
     workers: "Workers",
@@ -116,11 +151,16 @@ const DICT = {
     parkingOccupancy: "Car Park Occupancy",
     servedToday: "Served Today",
     angryLeavers: "Angry Leavers",
+    maxQueueLine: "Max Queue Line",
+    leftBehindFull: "Left Behind (Full)",
     liftNetwork: "Lift Network Health",
-    noLiftsYet: "No lift shafts built yet. Add a lift to connect floors!",
-    clickToInspect: "Click a shaft to tune policy & cars",
+    noLiftsYet: "No lift wells built yet. Add a lift well beside a corridor!",
+    clickToInspect: "Click a lift well to tune dispatch policy & span",
     floorCongestion: "Floor Congestion Monitor",
+    clickFloorToJump: "Click a floor row to jump & slice cutaway",
     waitingQueue: "waiting",
+    queuePeakShort: "max",
+    fullBadgeShort: "FULL",
     financialSummary: "Daily Cashflow",
     income: "Income",
     expenses: "Upkeep",
@@ -137,29 +177,50 @@ const DICT = {
 
     // Help Modal
     helpTitle: "SkyToon Tower Quick Guide",
-    helpSubtitle: "Build a thriving cartoon skyscraper & master vertical traffic!",
+    helpSubtitle: "Design 10×10 2D floorplates, walkable corridors & side-by-side lift banks!",
+    helpFloorplateTitle: "10×10 Floorplates, Corridors & Cutaway",
+    helpFloorplate1:
+      "Every floor is a full 10×10 2D floorplate! Lay Corridors (1×1) and Lobbies (1×1) to link rooms, lift wells, and escalators.",
+    helpFloorplate2:
+      "Rooms automatically face adjacent corridors—if a room shows an amber warning, lay a Corridor tile right beside it.",
+    helpFloorplate3:
+      "Use the floating Floor Control Bar (or Q / E keys) to step floor-by-floor. Toggle Floor View to slice upper floors cleanly while building, or Full Tower to admire the whole skyscraper!",
     helpCameraTitle: "Bird's-Eye Camera Controls",
-    helpCameraOrbit: "Left-drag to orbit around the 3D dollhouse tower.",
-    helpCameraPan: "Right-drag (or Shift + Left-drag) to pan up/down & sideways.",
-    helpCameraZoom: "Mouse wheel to zoom in on cabins or out to view the whole skyline.",
-    helpCameraPresets: "Use the Cam pills (Iso R / Iso L / Front / Bird's-Eye) for instant angles.",
-    helpEcosystemTitle: "Building Ecosystem",
-    helpEcoCarpark: "Car Park (B1–B3): Cars drive down the ramp and bring shoppers & commuters!",
-    helpEcoMall: "Mall & Food Court (G–lower floors): Earns fees from shoppers and boosts lunchtime morale.",
-    helpEcoOffice: "Commercial Office (1F+): High rent, creates intense Morning (07:30) & Evening (17:00) rushes.",
-    helpEcoCondo: "Residential Condo (2F+): Steady rent and evening visitors who shop in your mall.",
-    helpEcoTransit: "Escalators connect adjacent floors with zero wait; Standard Lifts stop everywhere; Express Lifts rocket between Basement, Ground, Sky Lobbies (every 5F), and Top!",
-    helpTrafficTitle: "Lift Dispatch & Rush-Hour Tips",
-    helpTrafficTip1: "Click any Lift Shaft to switch Dispatch Policies: Morning Up-Peak, Evening Down-Peak, or Mall & Parking Shuttle.",
-    helpTrafficTip2: "Add a 2nd or 3rd car to busy shafts before queues turn red and guests leave angry.",
-    helpTrafficTip3: "Turn on the Traffic Heatmap overlay or open the Traffic panel to spot congested floors.",
+    helpCameraOrbit: "Left-drag to orbit around the 3D tower and inspect corridors from every angle.",
+    helpCameraPan: "Right-drag (or Shift + Left-drag) to pan smoothly across the floorplate.",
+    helpCameraZoom: "Mouse wheel to zoom in on lift queues or out to see the entire skyline.",
+    helpCameraPresets: "Use Cam pills (Iso R / Iso L / Front / Bird's-Eye) for instant angles.",
+    helpEcosystemTitle: "Building Ecosystem & Footprints",
+    helpEcoCarpark:
+      "Car Park (2×2, B2–B1): Cars drive down the ramp and park in bays—connect a Corridor to your lift bank!",
+    helpEcoMall:
+      "Mall Shop & Food Court (2×2, G–lower floors): Earns fees from shoppers and boosts lunchtime happiness.",
+    helpEcoOffice:
+      "Commercial Office (3×2, 1F+): High daily rent, triggers heavy Morning (07:30) & Evening (17:00) lift queues.",
+    helpEcoCondo:
+      "Residential Condo (3×2, 2F+): Cozy apartments with steady rent and evening shoppers.",
+    helpEcoTransit:
+      "Escalators (1×1) connect adjacent floors with zero wait; Standard Lift Wells (6 pax) stop everywhere; Express Lift Wells (10 pax) rocket between Basement, Ground, Sky Lobbies (every 5F), and Top!",
+    helpTrafficTitle: "1 Lift per Well & Full-Lift Queues",
+    helpTrafficTip1:
+      "Strictly ONE lift car per 1×1 lift well! Need more vertical capacity? Build multiple Lift Wells side-by-side along the corridor to form an elevator bank.",
+    helpTrafficTip2:
+      "Guests line up in FIFO queues outside lift doors. If a car arrives FULL, extra riders stay in line and get frustrated—watch the Left Behind (Full) counter!",
+    helpTrafficTip3:
+      "Click any Lift Well to switch Dispatch Policies (Up-Peak, Down-Peak, Mall Shuttle), or click any congested floor in the Traffic Dashboard to jump straight to its cutaway slice.",
     helpShortcutsTitle: "Keyboard Shortcuts",
+    keyQE: "Q / E",
+    keyQEDesc: "Step active floor Down / Up",
+    keyC: "C",
+    keyCDesc: "Toggle floor slice / full tower",
     keySpace: "Space",
     keySpaceDesc: "Pause / Resume simulation",
-    keyNumbers: "1 – 9",
-    keyNumbersDesc: "Quick-select build tools",
+    keyNumbers: "1 – 0 / − / X",
+    keyNumbersDesc: "Quick-select build tools & Demolish",
     keyH: "H",
-    keyHDesc: "Toggle Traffic Heatmap",
+    keyHDesc: "Cycle Traffic / Happiness / Zone overlays",
+    keyT: "T",
+    keyTDesc: "Toggle Traffic & Queue Dashboard",
     keyR: "R",
     keyRDesc: "Reset camera view",
     keyEsc: "Esc",
@@ -177,6 +238,13 @@ const DICT = {
     parkedCars: "停車數",
     happiness: "滿意度",
     avgWait: "候梯時間",
+    activeFloor: "目前樓層",
+    floorViewShort: "剖面",
+    fullTowerShort: "全棟",
+    maxQueue: "最長排隊",
+    fullRejections: "滿載拒登",
+    liveQueuesTitle: "即時電梯排隊與滿載狀態",
+    noActiveQueues: "目前沒有乘客排隊候梯。",
     pause: "暫停",
     analytics: "人流分析",
     save: "存檔",
@@ -187,6 +255,9 @@ const DICT = {
     mute: "靜音",
     unmute: "開啟音效",
     help: "教學",
+    close: "關閉",
+    enabled: "已啟用",
+    blocked: "無法在此建造",
 
     // Star Tooltip
     starRating: "大樓星級評等",
@@ -203,12 +274,22 @@ const DICT = {
     zoneOffice: "商辦",
     zoneCondo: "住宅",
 
+    // Floor Control Pod
+    floorControlTitle: "樓層",
+    floorUpHint: "上一層 (E)",
+    floorDownHint: "下一層 (Q)",
+    cutawayOn: "單層剖面",
+    cutawayOff: "全棟檢視",
+    cutawayToggleHint: "切換單層平面剖面與全棟大樓檢視",
+    queueWaitingShort: "人排隊",
+
     // BuildDock Categories & Tools
     catTools: "操作",
-    catZones: "設施分區",
+    catZones: "設施與走廊",
     catTransit: "垂直動線",
     toolSelect: "選取",
     toolDemolish: "拆除",
+    toolCorridor: "走廊通道",
     toolLobby: "大廳",
     toolCarpark: "停車場",
     toolMall: "商場",
@@ -218,12 +299,14 @@ const DICT = {
     toolStairs: "手扶梯",
     toolLiftStd: "一般電梯",
     toolLiftExp: "高速電梯",
-    toolSelectDesc: "點擊任何房間或電梯井查看營運狀態與調度設定。",
-    toolDemolishDesc: "拆除指定房間或電梯井並退還部分建置費。",
+    toolSelectDesc: "點擊任何房間或電梯井查看平面格局、排隊與調度狀態。",
+    toolDemolishDesc: "拆除指定房間、走廊或電梯井並退還部分建置費。",
     free: "免費",
     floorRange: "適用樓層",
-    widthCols: "寬度",
+    footprintLabel: "佔地",
     upkeepLabel: "日維運",
+    singleCarWellShort: "單井單梯",
+    corridorConnectHint: "需鄰接走廊通道",
     readyToBuild: "可建造",
     emptyCell: "空白格位",
     clickToDemolish: "點擊拆除",
@@ -244,9 +327,14 @@ const DICT = {
 
     // Inspector Panel
     inspectorTitleRoom: "設施詳情",
-    inspectorTitleLift: "電梯調度中心",
-    location: "位置",
+    inspectorTitleLift: "電梯井調度中心",
+    location: "座標位置",
+    footprint: "佔地格局",
+    facing: "房間朝向",
+    doorFacing: "開門方向",
     styleVariant: "裝潢樣式",
+    connectedOk: "已連通走廊",
+    disconnectedWarn: "尚未連接走廊 — 請在房間旁鋪設走廊通道！",
     occupancy: "使用人數",
     parkedSlots: "停放車位",
     satisfaction: "滿意度",
@@ -255,15 +343,17 @@ const DICT = {
     netDaily: "每日淨利",
     demolishBtn: "拆除設施",
     servedSpan: "服務樓層",
-    carsInShaft: "井道車廂數",
+    singleCarPerWell: "單井單梯",
+    cabinLoad: "車廂載客",
+    cabinFullBadge: "滿載！",
+    fullRejectionsToday: "今日滿載拒登",
     tripsToday: "今日趟次",
     speedRate: "運行速度",
     dispatchPolicy: "電梯調度策略",
-    upgrades: "井道擴充與升級",
-    addLiftCar: "增購車廂",
-    maxCarsReached: "車廂已滿",
+    upgrades: "井道樓層延伸",
     extendUp: "向上延伸 (+1F)",
     extendDown: "向下延伸 (-1F)",
+    capacityTip: "運能不足？請在走廊旁並排增建新的電梯井！",
     cabinStatus: "即時車廂狀態",
     cabinLabel: "車廂",
     stateIdle: "待命中",
@@ -271,8 +361,14 @@ const DICT = {
     stateDoorsOpen: "開門上下客",
     expressStopsNote: "高速直達：地下室、一樓大廳、每 5 層空中大廳與頂層。",
 
+    // Cardinal Directions
+    dirNorth: "北 (N)",
+    dirSouth: "南 (S)",
+    dirEast: "東 (E)",
+    dirWest: "西 (W)",
+
     // Traffic Dashboard
-    dashboardTitle: "人流與交通儀表板",
+    dashboardTitle: "人流與排隊分析",
     rushTimeline: "24 小時尖峰時段軸",
     peopleAndParking: "人流組成與停車場",
     workers: "上班族",
@@ -281,11 +377,16 @@ const DICT = {
     parkingOccupancy: "地下停車場使用率",
     servedToday: "今日服務人次",
     angryLeavers: "不滿離場",
+    maxQueueLine: "最長排隊人龍",
+    leftBehindFull: "滿載拒登人次",
     liftNetwork: "電梯路網健康度",
-    noLiftsYet: "尚未建造電梯，快蓋一座串聯樓層吧！",
-    clickToInspect: "點擊電梯井即可調整調度策略與增購車廂",
+    noLiftsYet: "尚未建造電梯井，快在走廊旁蓋一座串聯樓層吧！",
+    clickToInspect: "點擊電梯井即可調整調度策略與樓層範圍",
     floorCongestion: "各樓層壅塞監控",
-    waitingQueue: "人候梯",
+    clickFloorToJump: "點擊任一樓層立即切換剖面前往檢視",
+    waitingQueue: "人排隊",
+    queuePeakShort: "最長",
+    fullBadgeShort: "滿載",
     financialSummary: "每日收支總覽",
     income: "總收入",
     expenses: "總維運",
@@ -302,29 +403,50 @@ const DICT = {
 
     // Help Modal
     helpTitle: "天空卡通大樓 快速上手指南",
-    helpSubtitle: "打造生氣勃勃的卡通摩天大樓，征服尖峰垂直交通！",
+    helpSubtitle: "規劃 10×10 平面格局、鋪設走廊通道，並打造並排電梯群組！",
+    helpFloorplateTitle: "10×10 平面樓層、走廊與剖面檢視",
+    helpFloorplate1:
+      "每一層都是完整的 10×10 平面格局！請先鋪設「走廊通道 (1×1)」與「大廳 (1×1)」串聯各房間、電梯井與手扶梯。",
+    helpFloorplate2:
+      "房間會自動面向相鄰走廊；若設施顯示未連通警告，請立即在旁補上走廊通道！",
+    helpFloorplate3:
+      "使用畫面側邊的「樓層控制列」或按 Q / E 鍵快速上下切換樓層；開啟「單層剖面」可切開上方樓層清楚編輯，切回「全棟檢視」欣賞完整摩天大樓！",
     helpCameraTitle: "鳥瞰 3D 視角操作",
-    helpCameraOrbit: "滑鼠左鍵拖曳：環繞旋轉 3D 剖面模型大樓。",
-    helpCameraPan: "滑鼠右鍵拖曳（或 Shift + 左鍵）：上下左右平移視角。",
-    helpCameraZoom: "滾輪縮放：拉近觀察車廂與小人，或拉遠俯瞰整棟大樓。",
+    helpCameraOrbit: "滑鼠左鍵拖曳：環繞旋轉 3D 大樓，從各角度檢視 10×10 平面走廊。",
+    helpCameraPan: "滑鼠右鍵拖曳（或 Shift + 左鍵）：在樓層平面間流暢平移視角。",
+    helpCameraZoom: "滾輪縮放：拉近觀察電梯排隊人龍，或拉遠俯瞰整棟天際線。",
     helpCameraPresets: "點擊右下「視角」按鈕可一鍵切換鳥瞰右、鳥瞰左、正面剖面與高空鳥瞰。",
-    helpEcosystemTitle: "大樓設施生態系",
-    helpEcoCarpark: "地下停車場（B1–B3）：車輛會沿車道開進地下室，帶來大量通勤與購物人潮！",
-    helpEcoMall: "商場與美食街（G–低樓層）：賺取顧客消費收入，並在午間提升上班族滿意度。",
-    helpEcoOffice: "商業辦公室（1F 以上）：高租金核心，早尖峰（07:30）與晚尖峰（17:00）會爆發搭梯潮。",
-    helpEcoCondo: "景觀住宅公寓（2F 以上）：提供穩定租金，晚間返家並活絡商場買氣。",
-    helpEcoTransit: "手扶梯連接相鄰樓層零等待；一般電梯層層停靠；高速特快電梯直達地下室、大廳、每 5 層空中大廳與頂層！",
-    helpTrafficTitle: "電梯調度與尖峰疏運技巧",
-    helpTrafficTip1: "點擊電梯井切換調度策略：早尖峰上行優先、晚尖峰下行優先、或商場停車接駁。",
-    helpTrafficTip2: "熱門井道趁排隊變紅前先增購第 2、第 3 台車廂，避免賓客不滿離場。",
-    helpTrafficTip3: "切換「人流熱圖」圖層或開啟「人流分析」面板，即時掌握各樓層瓶頸。",
+    helpEcosystemTitle: "大樓設施生態系與佔地規格",
+    helpEcoCarpark:
+      "地下停車場（2×2，B2–B1）：車輛沿車道駛入停車格，記得用走廊連接電梯井！",
+    helpEcoMall:
+      "商場精品店與美食街（2×2，G–低樓層）：賺取顧客消費收入，並提升午間滿意度。",
+    helpEcoOffice:
+      "商業辦公室（3×2，1F 以上）：高租金核心，早尖峰（07:30）與晚尖峰（17:00）會形成壯觀排隊潮。",
+    helpEcoCondo:
+      "景觀住宅（3×2，2F 以上）：溫馨室內格局，提供穩定租金並活絡晚間商場買氣。",
+    helpEcoTransit:
+      "手扶梯（1×1）連接相鄰樓層零等待；一般電梯井（載重 6 人）層層停靠；高速電梯井（載重 10 人）直達地下室、大廳、每 5 層空中大廳與頂層！",
+    helpTrafficTitle: "單井單梯與滿載排隊機制",
+    helpTrafficTip1:
+      "嚴格採「單井單梯」設計（每座 1×1 電梯井僅配 1 台車廂）！運能不足時，請在走廊旁並排增建多座電梯井組成電梯群！",
+    helpTrafficTip2:
+      "乘客會在電梯門外依序排隊；當車廂到達時若已「滿載！」，沒搭上的乘客會留在隊伍裡持續等待並累積煩躁值！",
+    helpTrafficTip3:
+      "點擊電梯井切換調度策略（早尖峰上行、晚尖峰下行、商場接駁），或在「人流分析」點擊壅塞樓層直接跳轉剖面處理！",
     helpShortcutsTitle: "鍵盤快捷鍵",
+    keyQE: "Q / E",
+    keyQEDesc: "往下 / 往上切換目前樓層",
+    keyC: "C",
+    keyCDesc: "切換單層剖面 / 全棟檢視",
     keySpace: "Space",
     keySpaceDesc: "暫停 / 繼續模擬",
-    keyNumbers: "1 – 9",
-    keyNumbersDesc: "快速切換建造工具",
+    keyNumbers: "1 – 0 / − / X",
+    keyNumbersDesc: "快速切換建造工具與拆除",
     keyH: "H",
-    keyHDesc: "切換人流熱圖圖層",
+    keyHDesc: "循環切換人流熱圖 / 滿意度 / 分區圖層",
+    keyT: "T",
+    keyTDesc: "開啟 / 關閉人流與排隊儀表板",
     keyR: "R",
     keyRDesc: "重設鳥瞰視角",
     keyEsc: "Esc",
@@ -355,6 +477,19 @@ export function getRushPhaseLabel(lang: Language, phase: RushPhase): string {
       return t(lang, "rushEvening");
     case "nightlife":
       return t(lang, "rushNightlife");
+  }
+}
+
+export function formatDirectionLabel(lang: Language, dir: CardinalDir): string {
+  switch (dir) {
+    case "n":
+      return t(lang, "dirNorth");
+    case "s":
+      return t(lang, "dirSouth");
+    case "e":
+      return t(lang, "dirEast");
+    case "w":
+      return t(lang, "dirWest");
   }
 }
 

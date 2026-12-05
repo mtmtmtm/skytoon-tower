@@ -1,8 +1,9 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, Info, Star, X } from "lucide-react";
 import type { GameNotification } from "@/game/types";
+import { t } from "@/game/i18n";
 import { useGameStore } from "@/store/useGameStore";
 
 const KIND_STYLES: Record<
@@ -37,6 +38,14 @@ export function ToastFeed() {
   const selected = useGameStore((s) => s.selected);
   const dismissNotification = useGameStore((s) => s.dismissNotification);
 
+  useEffect(() => {
+    const timers = notifications.map((notice) => window.setTimeout(
+      () => dismissNotification(notice.id),
+      Math.max(0, 10000 - (Date.now() - notice.timestamp)),
+    ));
+    return () => timers.forEach(window.clearTimeout);
+  }, [notifications, dismissNotification]);
+
   if (notifications.length === 0) return null;
 
   const visible = [...notifications]
@@ -45,7 +54,7 @@ export function ToastFeed() {
 
   return (
     <div
-      className={`fixed top-20 z-40 pointer-events-none flex flex-col gap-2 w-72 sm:w-80 transition-all duration-200 ${
+      className={`fixed top-[17rem] md:top-32 xl:top-20 z-40 pointer-events-none flex flex-col gap-2 w-[calc(100vw-7rem)] sm:w-80 max-h-[30vh] overflow-y-auto transition-all duration-200 ${
         selected ? "right-3 sm:right-[22rem]" : "right-3"
       }`}
     >
@@ -68,7 +77,7 @@ export function ToastFeed() {
             <p className="text-xs font-extrabold leading-snug flex-1">{msg}</p>
             <button
               type="button"
-              aria-label="Dismiss"
+              aria-label={t(language, "close")}
               onClick={(e) => {
                 e.stopPropagation();
                 dismissNotification(item.id);

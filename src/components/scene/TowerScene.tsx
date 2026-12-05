@@ -1,17 +1,18 @@
 "use client";
 
-import React, { ComponentRef, useEffect, useMemo, useRef } from "react";
+import React, { ComponentRef, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import {
   FLOOR_HEIGHT,
   GRID_COLS,
+  GRID_ROWS,
   MIN_FLOOR,
-  TILE_WIDTH,
+  TILE_SIZE,
   TOWER_DEPTH,
+  TOWER_WIDTH,
   floorToWorldY,
-  getMaxUnlockedFloor,
 } from "@/game/constants";
 import type { CameraPreset } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
@@ -26,16 +27,12 @@ const CAMERA_PRESETS: Record<
   CameraPreset,
   { pos: [number, number, number]; target: [number, number, number] }
 > = {
-  iso_right: { pos: [25, 22, 34], target: [0, 7, 0] },
-  iso_left: { pos: [-25, 22, 34], target: [0, 7, 0] },
-  front: { pos: [0, 10, 38], target: [0, 8, 0] },
-  birds_eye: { pos: [18, 38, 28], target: [0, 6, 0] },
+  iso_right: { pos: [28, 28, 30], target: [0, 3.2, 0] },
+  iso_left: { pos: [-28, 28, 30], target: [0, 3.2, 0] },
+  front: { pos: [0, 16, 38], target: [0, 4.5, 0] },
+  birds_eye: { pos: [15, 42, 22], target: [0, 2.0, 0] },
 };
 
-/**
- * Dynamically syncs sky background, atmospheric fog, sun/moon directional shadow light,
- * and warm bounced hemisphere lighting to the game clock at 60fps without React re-renders.
- */
 function SceneAtmosphere() {
   const { scene } = useThree();
   const dirLightRef = useRef<THREE.DirectionalLight | null>(null);
@@ -46,7 +43,7 @@ function SceneAtmosphere() {
   const fogRef = useRef<THREE.Fog | null>(null);
 
   useEffect(() => {
-    const fog = new THREE.Fog("#bce8ff", 68, 175);
+    const fog = new THREE.Fog("#bce8ff", 78, 195);
     scene.fog = fog;
     scene.background = bgColorRef.current;
     fogRef.current = fog;
@@ -82,8 +79,7 @@ function SceneAtmosphere() {
     }
 
     if (fillLightRef.current) {
-      // Gentle cutaway interior fill light stays cozy even at night
-      fillLightRef.current.intensity = 0.45 + (1 - sky.nightGlow) * 0.25;
+      fillLightRef.current.intensity = 0.45 + (1 - sky.nightGlow) * 0.28;
       fillLightRef.current.color.set(sky.isNight ? "#93c5fd" : "#fff7ed");
     }
   });
@@ -102,16 +98,15 @@ function SceneAtmosphere() {
         shadow-bias={-0.0005}
         shadow-normalBias={0.04}
         shadow-camera-near={5}
-        shadow-camera-far={135}
-        shadow-camera-left={-36}
-        shadow-camera-right={36}
+        shadow-camera-far={150}
+        shadow-camera-left={-38}
+        shadow-camera-right={38}
         shadow-camera-top={54}
-        shadow-camera-bottom={-18}
+        shadow-camera-bottom={-22}
       />
-      {/* Warm front-left bounce light so dollhouse cutaway rooms stay crisp and readable */}
       <directionalLight
         ref={fillLightRef}
-        position={[-18, 16, 32]}
+        position={[-20, 22, 30]}
         intensity={0.65}
         color="#fff7ed"
       />
@@ -120,43 +115,99 @@ function SceneAtmosphere() {
 }
 
 /**
- * Smooth OrbitControls & Camera Preset Animator.
- * Automatically yields control when the player drags/zooms manually.
+ * Smooth OrbitControls with preset transitions + gentle elevation tracking when slicing floors.
  */
 function CameraRig() {
+  const { camera, size } = useThree();
+  const controlsRef = useRef<ComponentRef<typeof OrbitControls> | null>(null);
   const cameraPreset = useGameStore((s) => s.cameraPreset);
   const cameraPresetNonce = useGameStore((s) => s.cameraPresetNonce);
-  const controlsRef = useRef<ComponentRef<typeof OrbitControls> | null>(null);
-  const { camera } = useThree();
+  const activeFloor = useGameStore((s) => s.activeFloor);
+  const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
+  const activeTool = useGameStore((s) => s.activeTool);
+  const maxBuiltFloor = useGameStore((s) => Math.max(0, ...s.rooms.map(room => room.floor), ...s.lifts.map(lift => lift.maxFloor)));
+  const [shiftHeld, setShiftHeld] = useState(false);
 
-  const animatingRef = useRef(false);
-  const goalPosRef = useRef(new THREE.Vector3(25, 22, 34));
-  const goalTargetRef = useRef(new THREE.Vector3(0, 7, 0));
+  const isTransitioningRef = useRef(false);
+  const desiredPosRef = useRef(new THREE.Vector3(...CAMERA_PRESETS.iso_right.pos));
+  const desiredTargetRef = useRef(new THREE.Vector3(...CAMERA_PRESETS.iso_right.target));
+  const prevFloorYRef = useRef<number>(floorToWorldY(activeFloor));
+  const floorShiftDeltaRef = useRef<number>(0);
 
   useEffect(() => {
+    const updateShift = (event: KeyboardEvent) => setShiftHeld(event.shiftKey);
+    const resetShift = () => setShiftHeld(false);
+    window.addEventListener("keydown", updateShift);
+    window.addEventListener("keyup", updateShift);
+    window.addEventListener("blur", resetShift);
+    return () => {
+      window.removeEventListener("keydown", updateShift);
+      window.removeEventListener("keyup", updateShift);
+      window.removeEventListener("blur", resetShift);
+    };
+  }, []);
+
+  // Trigger camera preset transition
+  useEffect(() => {
     const preset = CAMERA_PRESETS[cameraPreset] ?? CAMERA_PRESETS.iso_right;
-    goalPosRef.current.set(...preset.pos);
-    goalTargetRef.current.set(...preset.target);
-    animatingRef.current = true;
-  }, [cameraPreset, cameraPresetNonce]);
+    const fullHeight = (maxBuiltFloor + 1 - MIN_FLOOR) * FLOOR_HEIGHT + 3;
+    const focusY = cutawayEnabled ? floorToWorldY(activeFloor) + 1.2 : floorToWorldY(MIN_FLOOR) + fullHeight / 2;
+    const verticalFov = camera instanceof THREE.PerspectiveCamera ? THREE.MathUtils.degToRad(camera.fov) : Math.PI / 5;
+    const halfFov = Math.min(verticalFov / 2, Math.atan(Math.tan(verticalFov / 2) * size.width / Math.max(1, size.height)));
+    const radius = Math.hypot(TOWER_WIDTH, TOWER_DEPTH, cutawayEnabled ? FLOOR_HEIGHT : fullHeight) / 2;
+    const offset = new THREE.Vector3(...preset.pos).sub(new THREE.Vector3(...preset.target));
+    offset.setLength(Math.max(offset.length(), radius / Math.sin(halfFov) * 1.04));
+    desiredPosRef.current.copy(offset).add(new THREE.Vector3(0, focusY, 0));
+    desiredTargetRef.current.set(preset.target[0], focusY, preset.target[2]);
+    prevFloorYRef.current = floorToWorldY(activeFloor);
+    floorShiftDeltaRef.current = 0;
+    isTransitioningRef.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraPreset, cameraPresetNonce, cutawayEnabled, maxBuiltFloor, size.width, size.height, camera]);
+
+  // Smoothly shift camera elevation when player steps activeFloor up/down in cutaway mode
+  useEffect(() => {
+    const nextY = floorToWorldY(activeFloor);
+    const deltaY = nextY - prevFloorYRef.current;
+    prevFloorYRef.current = nextY;
+    if (cutawayEnabled && Math.abs(deltaY) > 0.01) {
+      if (isTransitioningRef.current) {
+        desiredPosRef.current.y += deltaY;
+        desiredTargetRef.current.y += deltaY;
+      } else {
+        floorShiftDeltaRef.current += deltaY;
+      }
+    }
+  }, [activeFloor, cutawayEnabled]);
 
   useFrame((_, delta) => {
-    if (!animatingRef.current || !controlsRef.current) return;
-    const dt = Math.min(delta, 0.1);
-    const alpha = 1 - Math.exp(-6.5 * dt);
+    const controls = controlsRef.current;
+    if (!controls) return;
+    const step = 1 - Math.exp(-Math.min(delta, 0.1) * 7.5);
 
-    camera.position.lerp(goalPosRef.current, alpha);
-    controlsRef.current.target.lerp(goalTargetRef.current, alpha);
-    controlsRef.current.update();
+    if (isTransitioningRef.current) {
+      camera.position.lerp(desiredPosRef.current, step);
+      controls.target.lerp(desiredTargetRef.current, step);
+      controls.update();
 
-    if (
-      camera.position.distanceTo(goalPosRef.current) < 0.08 &&
-      controlsRef.current.target.distanceTo(goalTargetRef.current) < 0.08
-    ) {
-      camera.position.copy(goalPosRef.current);
-      controlsRef.current.target.copy(goalTargetRef.current);
-      controlsRef.current.update();
-      animatingRef.current = false;
+      if (
+        camera.position.distanceTo(desiredPosRef.current) < 0.08 &&
+        controls.target.distanceTo(desiredTargetRef.current) < 0.08
+      ) {
+        camera.position.copy(desiredPosRef.current);
+        controls.target.copy(desiredTargetRef.current);
+        controls.update();
+        isTransitioningRef.current = false;
+      }
+      return;
+    }
+
+    if (Math.abs(floorShiftDeltaRef.current) > 0.005) {
+      const move = floorShiftDeltaRef.current * step;
+      floorShiftDeltaRef.current -= move;
+      camera.position.y += move;
+      controls.target.y += move;
+      controls.update();
     }
   });
 
@@ -166,106 +217,148 @@ function CameraRig() {
       makeDefault
       enableDamping
       dampingFactor={0.08}
+      enableRotate={!(shiftHeld && (activeTool === "corridor" || activeTool === "lobby"))}
+      enablePan={!(shiftHeld && (activeTool === "corridor" || activeTool === "lobby"))}
+      target={CAMERA_PRESETS.iso_right.target}
       minDistance={12}
-      maxDistance={95}
+      maxDistance={220}
       minPolarAngle={0.22}
-      maxPolarAngle={Math.PI * 0.49}
-      target={[0, 7, 0]}
+      maxPolarAngle={Math.PI / 2 - 0.04}
       onStart={() => {
-        animatingRef.current = false;
+        isTransitioningRef.current = false;
+        floorShiftDeltaRef.current = 0;
       }}
     />
   );
 }
 
 /**
- * Subtle tactile build grid lines shown along the tower cutaway plane during build/demolish modes.
+ * Crisp 10x10 2D floorplate architectural grid & glowing perimeter frame on activeFloor.
  */
-function BuildGridOverlay() {
+function FloorplateGridGuides() {
   const activeTool = useGameStore((s) => s.activeTool);
-  const stars = useGameStore((s) => s.stars);
-  const sandboxMode = useGameStore((s) => s.sandboxMode);
-  const maxUnlockedFloor = getMaxUnlockedFloor(stars, sandboxMode);
+  const activeFloor = useGameStore((s) => s.activeFloor);
+  const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
 
-  const gridGeometry = useMemo(() => {
-    const halfW = (GRID_COLS * TILE_WIDTH) / 2;
-    const minY = floorToWorldY(MIN_FLOOR);
-    const maxY = floorToWorldY(maxUnlockedFloor + 1);
-    const z = TOWER_DEPTH / 2 + 0.04;
+  const showFullGrid = activeTool !== "select" || cutawayEnabled;
+  const isBuildMode = activeTool !== "select";
 
-    const vertices: number[] = [];
+  const gridGeom = useMemo(() => {
+    const halfW = TOWER_WIDTH / 2;
+    const halfD = TOWER_DEPTH / 2;
+    const verts: number[] = [];
 
-    // Vertical column lines
+    // Vertical (North-South) lines across columns
     for (let c = 0; c <= GRID_COLS; c++) {
-      const x = -halfW + c * TILE_WIDTH;
-      vertices.push(x, minY, z, x, maxY, z);
+      const x = -halfW + c * TILE_SIZE;
+      verts.push(x, 0, -halfD, x, 0, halfD);
+    }
+    // Horizontal (East-West) lines across rows
+    for (let r = 0; r <= GRID_ROWS; r++) {
+      const z = -halfD + r * TILE_SIZE;
+      verts.push(-halfW, 0, z, halfW, 0, z);
     }
 
-    // Horizontal floor lines
-    for (let f = MIN_FLOOR; f <= maxUnlockedFloor + 1; f++) {
-      const y = floorToWorldY(f);
-      vertices.push(-halfW, y, z, halfW, y, z);
-    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+    return geom;
+  }, []);
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
-    return geo;
-  }, [maxUnlockedFloor]);
+  const borderGeom = useMemo(() => {
+    const halfW = TOWER_WIDTH / 2 + 0.08;
+    const halfD = TOWER_DEPTH / 2 + 0.08;
+    const verts = [
+      -halfW, 0, -halfD, halfW, 0, -halfD,
+      halfW, 0, -halfD, halfW, 0, halfD,
+      halfW, 0, halfD, -halfW, 0, halfD,
+      -halfW, 0, halfD, -halfW, 0, -halfD,
+    ];
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+    return geom;
+  }, []);
 
-  useEffect(() => {
-    return () => {
-      gridGeometry.dispose();
-    };
-  }, [gridGeometry]);
+  useEffect(() => () => { gridGeom.dispose(); borderGeom.dispose(); }, [gridGeom, borderGeom]);
 
-  if (activeTool === "select") return null;
+  if (!showFullGrid) return null;
 
-  const halfW = (GRID_COLS * TILE_WIDTH) / 2;
-  const capY = floorToWorldY(maxUnlockedFloor + 1);
+  const y = floorToWorldY(activeFloor) + 0.165;
 
   return (
-    <group name="build-grid-overlay">
-      <lineSegments geometry={gridGeometry}>
-        <lineBasicMaterial color="#ffffff" transparent opacity={0.26} />
+    <group position={[0, y, 0]}>
+      {/* Subtle translucent floorplate base hint so empty tiles on activeFloor are easy to click */}
+      {isBuildMode && (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]}>
+          <planeGeometry args={[TOWER_WIDTH, TOWER_DEPTH]} />
+          <meshBasicMaterial
+            color={activeFloor < 0 ? "#93c5fd" : "#fef9c3"}
+            transparent
+            opacity={0.14}
+            depthWrite={false}
+          />
+        </mesh>
+      )}
+
+      {/* 10x10 tile grid */}
+      <lineSegments geometry={gridGeom}>
+        <lineBasicMaterial
+          color={isBuildMode ? "#0284c7" : "#475569"}
+          transparent
+          opacity={isBuildMode ? 0.55 : 0.22}
+        />
       </lineSegments>
-      {/* Subtle golden unlock height cap indicator bar */}
-      <mesh position={[0, capY, TOWER_DEPTH / 2 + 0.05]}>
-        <boxGeometry args={[halfW * 2, 0.07, 0.05]} />
-        <meshBasicMaterial color="#fbbf24" transparent opacity={0.75} />
-      </mesh>
+
+      {/* Active floor rim highlight */}
+      <lineSegments geometry={borderGeom} position={[0, 0.02, 0]}>
+        <lineBasicMaterial
+          color={activeFloor < 0 ? "#38bdf8" : "#f59e0b"}
+          transparent
+          opacity={0.85}
+        />
+      </lineSegments>
+
+      {/* Tiny front-entrance arrow marker on Ground floor */}
+      {activeFloor === 0 && (
+        <mesh position={[0, 0.02, TOWER_DEPTH / 2 + 0.55]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[0.45, 3]} />
+          <meshBasicMaterial color="#f59e0b" transparent opacity={0.75} />
+        </mesh>
+      )}
     </group>
   );
 }
 
 export function TowerScene() {
-  const handlePointerMissed = () => {
-    const { activeTool, setSelected } = useGameStore.getState();
-    if (activeTool === "select") {
-      setSelected(null);
-    }
-  };
+  const setSelected = useGameStore((s) => s.setSelected);
+  const activeTool = useGameStore((s) => s.activeTool);
 
   return (
     <div className="relative h-full w-full select-none">
       <Canvas
         shadows
         dpr={[1, 2]}
-        camera={{ position: [24, 22, 34], fov: 36, near: 0.5, far: 300 }}
-        gl={{
-          antialias: true,
-          toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.06,
+        camera={{
+          position: CAMERA_PRESETS.iso_right.pos,
+          fov: 35,
+          near: 0.5,
+          far: 340,
         }}
-        onPointerMissed={handlePointerMissed}
+        gl={{ antialias: true, powerPreference: "high-performance" }}
+        onPointerMissed={() => {
+          if (activeTool === "select") {
+            setSelected(null);
+          }
+        }}
       >
         <SceneAtmosphere />
         <CameraRig />
+
         <EnvironmentBackdrop />
         <RoomModels />
         <LiftModels />
         <AgentsRenderer />
+        <FloorplateGridGuides />
         <BuildGhost />
-        <BuildGridOverlay />
       </Canvas>
     </div>
   );

@@ -1,302 +1,334 @@
-import { isExpressStopFloor } from "./constants";
-import type { LiftShaft, RoomInstance, RouteStep } from "./types";
+import {
+  dirToDelta,
+  GRID_COLS,
+  GRID_ROWS,
+  isExpressStopFloor,
+  ROOM_DEFS,
+} from "./constants";
+import type { CardinalDir, LiftShaft, RoomInstance, RouteStep } from "./types";
 
-const WALK_COST_PER_COL = 1 / 2.4; // ~0.417 sec per column walked
-const STAIRS_COST_PER_FLOOR = 2.05; // Prefers nearby stairs for 1-2 floor hops, lifts for 3+
-const NON_LOBBY_TRANSFER_PENALTY = 0.45; // Mild preference to transfer at Lobby / Sky Lobby floors
-
-export function getLiftServedFloors(shaft: LiftShaft): number[] {
-  const floors: number[] = [];
-  for (let f = shaft.minFloor; f <= shaft.maxFloor; f += 1) {
-    if (shaft.type === "standard" || isExpressStopFloor(shaft, f)) {
-      floors.push(f);
-    }
-  }
-  return floors;
-}
-
-export function doesLiftServeFloor(shaft: LiftShaft, floor: number): boolean {
-  if (floor < shaft.minFloor || floor > shaft.maxFloor) return false;
-  if (shaft.type === "standard") return true;
-  return isExpressStopFloor(shaft, floor);
-}
-
-function estimateLiftWaitCost(shaft: LiftShaft): number {
-  const carFactor = Math.max(1, shaft.cars.length * 0.78);
-  const measuredWait = shaft.totalWaitSamples > 0 ? shaft.avgWaitSec : 4.2;
-  const clampedWait = Math.max(2.2, Math.min(22, measuredWait));
-  return clampedWait / carFactor + 1.4;
-}
-
-interface GraphEdge {
-  to: number;
-  cost: number;
-  kind: "walk" | "lift" | "stairs";
-  fromFloor: number;
-  toFloor: number;
-  col: number;
-  shaftId?: string;
-}
-
-interface GraphNode {
-  id: number;
+export interface Cell {
   floor: number;
   col: number;
+  row: number;
+}
+export const cellKey = (floor: number, col: number, row: number) =>
+  `${floor}:${col}:${row}`;
+export function roomContains(
+  room: RoomInstance,
+  floor: number,
+  col: number,
+  row: number,
+): boolean {
+  return (
+    room.floor === floor &&
+    col >= room.col - 0.49 &&
+    col < room.col + room.width - 0.49 &&
+    row >= room.row - 0.49 &&
+    row < room.row + room.depth - 0.49
+  );
+}
+export function getLiftServedFloors(shaft: LiftShaft): number[] {
+  return Array.from(
+    { length: shaft.maxFloor - shaft.minFloor + 1 },
+    (_, i) => shaft.minFloor + i,
+  ).filter((f) => doesLiftServeFloor(shaft, f));
+}
+export function doesLiftServeFloor(shaft: LiftShaft, floor: number): boolean {
+  return (
+    floor >= shaft.minFloor &&
+    floor <= shaft.maxFloor &&
+    (shaft.type === "standard" || isExpressStopFloor(shaft, floor))
+  );
+}
+export function getLiftDoorCell(shaft: LiftShaft, floor: number): Cell {
+  const d = dirToDelta(shaft.doorFacing);
+  return { floor, col: shaft.col + d.dCol, row: shaft.row + d.dRow };
+}
+export function getWalkableCells(rooms: RoomInstance[]): Map<string, Cell> {
+  const cells = new Map<string, Cell>();
+  for (const r of rooms)
+    if (ROOM_DEFS[r.type].walkable) {
+      for (let col = r.col; col < r.col + r.width; col++)
+        for (let row = r.row; row < r.row + r.depth; row++)
+          cells.set(cellKey(r.floor, col, row), { floor: r.floor, col, row });
+    }
+  return cells;
+}
+export function getRoomDoor(
+  room: RoomInstance,
+  rooms: RoomInstance[],
+  facing: CardinalDir = room.facing,
+): Cell | null {
+  const cells = getWalkableCells(rooms);
+  const candidates: Cell[] = [];
+  if (facing === "n" || facing === "s")
+    for (let c = room.col; c < room.col + room.width; c++)
+      candidates.push({
+        floor: room.floor,
+        col: c,
+        row: facing === "n" ? room.row - 1 : room.row + room.depth,
+      });
+  else
+    for (let r = room.row; r < room.row + room.depth; r++)
+      candidates.push({
+        floor: room.floor,
+        col: facing === "w" ? room.col - 1 : room.col + room.width,
+        row: r,
+      });
+  return (
+    candidates.find((c) => cells.has(cellKey(c.floor, c.col, c.row))) ?? null
+  );
+}
+export function chooseRoomFacing(
+  room: RoomInstance,
+  rooms: RoomInstance[],
+): CardinalDir {
+  return (
+    ([room.facing, "s", "n", "e", "w"] as CardinalDir[]).find((dir) =>
+      getRoomDoor(room, rooms, dir),
+    ) ?? room.facing
+  );
 }
 
-/**
- * Computes an optimal multi-hop route across floors using Dijkstra's algorithm
- * over walking segments, stairs/escalators, standard lifts, and express lifts.
- */
+interface Edge {
+  to: string;
+  step: RouteStep;
+  cost: number;
+}
+function buildGraph(rooms: RoomInstance[], lifts: LiftShaft[]) {
+  const cells = getWalkableCells(rooms);
+  const edges = new Map<string, Edge[]>();
+  for (const [key, c] of cells) {
+    const outgoing: Edge[] = [];
+    for (const [dc, dr] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      const to = cellKey(c.floor, c.col + dc, c.row + dr);
+      if (cells.has(to))
+        outgoing.push({
+          to,
+          cost: 1 / 2.4,
+          step: {
+            kind: "walk",
+            fromFloor: c.floor,
+            toFloor: c.floor,
+            col: c.col + dc,
+            row: c.row + dr,
+          },
+        });
+    }
+    edges.set(key, outgoing);
+  }
+  const add = (
+    a: Cell,
+    b: Cell,
+    kind: "lift" | "stairs",
+    cost: number,
+    shaftId?: string,
+  ) => {
+    const from = cellKey(a.floor, a.col, a.row),
+      to = cellKey(b.floor, b.col, b.row);
+    if (!cells.has(from) || !cells.has(to)) return;
+    edges
+      .get(from)!
+      .push({
+        to,
+        cost,
+        step: {
+          kind,
+          fromFloor: a.floor,
+          toFloor: b.floor,
+          col: b.col,
+          row: b.row,
+          ...(shaftId ? { shaftId } : {}),
+        },
+      });
+  };
+  for (const r of rooms)
+    if (r.type === "stairs") {
+      const a = { floor: r.floor, col: r.col, row: r.row },
+        b = { ...a, floor: r.floor + 1 };
+      add(a, b, "stairs", 2.05);
+      add(b, a, "stairs", 2.05);
+    }
+  for (const s of lifts) {
+    const stops = getLiftServedFloors(s).map((f) => getLiftDoorCell(s, f));
+    for (const a of stops)
+      for (const b of stops)
+        if (a.floor !== b.floor)
+          add(
+            a,
+            b,
+            "lift",
+            Math.max(2.2, Math.min(22, s.avgWaitSec || 4.2)) +
+              Math.abs(a.floor - b.floor) / s.speedFloorsPerSec +
+              1.2,
+            s.id,
+          );
+  }
+  return { cells, edges };
+}
+export function updateRoomConnectivity(
+  rooms: RoomInstance[],
+  lifts: LiftShaft[],
+): RoomInstance[] {
+  const oriented = rooms.map((r) => ({
+    ...r,
+    facing: chooseRoomFacing(r, rooms),
+  }));
+  const { cells, edges } = buildGraph(oriented, lifts);
+  const seeds = oriented
+    .filter((r) => r.floor === 0 && r.type === "lobby")
+    .map((r) => cellKey(0, r.col, r.row));
+  const seen = new Set(seeds),
+    pending = [...seeds];
+  for (let i = 0; i < pending.length; i++)
+    for (const e of edges.get(pending[i]) ?? [])
+      if (!seen.has(e.to)) {
+        seen.add(e.to);
+        pending.push(e.to);
+      }
+  return oriented.map((r) => {
+    const door = ROOM_DEFS[r.type].walkable ? r : getRoomDoor(r, oriented);
+    return {
+      ...r,
+      connected:
+        !!door &&
+        cells.has(cellKey(door.floor, door.col, door.row)) &&
+        seen.has(cellKey(door.floor, door.col, door.row)),
+    };
+  });
+}
+
+/** Tile-by-tile routing preserves corners and never walks through unrelated rooms. */
 export function computeRoute(
   fromFloor: number,
   fromCol: number,
+  fromRow: number,
   toFloor: number,
   toCol: number,
+  toRow: number,
   rooms: RoomInstance[],
-  lifts: LiftShaft[]
+  lifts: LiftShaft[],
 ): RouteStep[] | null {
-  const startFloor = Math.round(fromFloor);
-  const goalFloor = Math.round(toFloor);
-
-  // Fast path: same floor -> direct walk
-  if (startFloor === goalFloor) {
-    return [
-      {
-        kind: "walk",
-        fromFloor: startFloor,
-        toFloor: goalFloor,
-        col: toCol,
-      },
-    ];
+  const { cells, edges } = buildGraph(rooms, lifts);
+  function resolve(f: number, c: number, r: number): Cell | null {
+    const cell = {
+      floor: Math.round(f),
+      col: Math.round(c),
+      row: Math.round(r),
+    };
+    if (cells.has(cellKey(cell.floor, cell.col, cell.row))) return cell;
+    const room = rooms.find(
+      (room) =>
+        !ROOM_DEFS[room.type].walkable &&
+        roomContains(room, Math.round(f), c, r),
+    );
+    return room ? getRoomDoor(room, rooms) : null;
   }
-
-  // Track which floors have a lobby (mild preference for transfers)
-  const lobbyFloors = new Set<number>();
-  for (let i = 0; i < rooms.length; i += 1) {
-    if (rooms[i].type === "lobby") {
-      lobbyFloors.add(rooms[i].floor);
-    }
-  }
-
-  const nodes: GraphNode[] = [];
-  const nodeMap = new Map<string, number>();
-  const nodesByFloor = new Map<number, GraphNode[]>();
-  const adj: GraphEdge[][] = [];
-
-  const getOrCreateNode = (floor: number, col: number): number => {
-    const key = `${floor}:${col.toFixed(3)}`;
-    const existing = nodeMap.get(key);
-    if (existing !== undefined) return existing;
-
-    const id = nodes.length;
-    const node: GraphNode = { id, floor, col };
-    nodes.push(node);
-    nodeMap.set(key, id);
-    adj.push([]);
-
-    let floorList = nodesByFloor.get(floor);
-    if (!floorList) {
-      floorList = [];
-      nodesByFloor.set(floor, floorList);
-    }
-    floorList.push(node);
-    return id;
-  };
-
-  const startId = getOrCreateNode(startFloor, fromCol);
-  const goalId = getOrCreateNode(goalFloor, toCol);
-
-  // 1. Add stairs edges (connects room.floor <-> room.floor + 1 at room.col)
-  for (let i = 0; i < rooms.length; i += 1) {
-    const room = rooms[i];
-    if (room.type !== "stairs") continue;
-    const lowerId = getOrCreateNode(room.floor, room.col);
-    const upperId = getOrCreateNode(room.floor + 1, room.col);
-
-    adj[lowerId].push({
-      to: upperId,
-      cost: STAIRS_COST_PER_FLOOR,
-      kind: "stairs",
-      fromFloor: room.floor,
-      toFloor: room.floor + 1,
-      col: room.col,
-    });
-    adj[upperId].push({
-      to: lowerId,
-      cost: STAIRS_COST_PER_FLOOR,
-      kind: "stairs",
-      fromFloor: room.floor + 1,
-      toFloor: room.floor,
-      col: room.col,
-    });
-  }
-
-  // 2. Add lift edges between all served stop floors in each operational shaft
-  for (let sIdx = 0; sIdx < lifts.length; sIdx += 1) {
-    const shaft = lifts[sIdx];
-    if (shaft.cars.length === 0) continue;
-
-    const stops = getLiftServedFloors(shaft);
-    if (stops.length < 2) continue;
-
-    const waitCost = estimateLiftWaitCost(shaft);
-    const stopNodeIds = stops.map((f) => getOrCreateNode(f, shaft.col));
-
-    for (let i = 0; i < stops.length; i += 1) {
-      const f1 = stops[i];
-      const u = stopNodeIds[i];
-      for (let j = 0; j < stops.length; j += 1) {
-        if (i === j) continue;
-        const f2 = stops[j];
-        const v = stopNodeIds[j];
-        const travelCost = Math.abs(f2 - f1) / Math.max(0.5, shaft.speedFloorsPerSec);
-        const transferBias =
-          f2 !== goalFloor && !lobbyFloors.has(f2) ? NON_LOBBY_TRANSFER_PENALTY : 0;
-
-        adj[u].push({
-          to: v,
-          cost: waitCost + travelCost + transferBias,
-          kind: "lift",
-          fromFloor: f1,
-          toFloor: f2,
-          col: shaft.col,
-          shaftId: shaft.id,
-        });
+  const start = resolve(fromFloor, fromCol, fromRow),
+    goal = resolve(toFloor, toCol, toRow);
+  if (!start || !goal) return null;
+  const startKey = cellKey(start.floor, start.col, start.row),
+    goalKey = cellKey(goal.floor, goal.col, goal.row);
+  const dist = new Map<string, number>([[startKey, 0]]),
+    prev = new Map<string, { from: string; edge: Edge }>();
+  const pending = new Set([startKey]);
+  while (pending.size) {
+    let key = "",
+      best = Infinity;
+    for (const k of pending)
+      if (dist.get(k)! < best) {
+        key = k;
+        best = dist.get(k)!;
       }
-    }
-  }
-
-  // 3. Connect adjacent nodes horizontally on each floor with bidirectional walk edges
-  nodesByFloor.forEach((floorNodes, floor) => {
-    if (floorNodes.length < 2) return;
-    floorNodes.sort((a, b) => a.col - b.col);
-    for (let i = 0; i < floorNodes.length - 1; i += 1) {
-      const a = floorNodes[i];
-      const b = floorNodes[i + 1];
-      const cost = Math.abs(b.col - a.col) * WALK_COST_PER_COL;
-
-      adj[a.id].push({
-        to: b.id,
-        cost,
-        kind: "walk",
-        fromFloor: floor,
-        toFloor: floor,
-        col: b.col,
-      });
-      adj[b.id].push({
-        to: a.id,
-        cost,
-        kind: "walk",
-        fromFloor: floor,
-        toFloor: floor,
-        col: a.col,
-      });
-    }
-  });
-
-  // 4. Dijkstra over nodes (small graph <= ~250 nodes, simple binary-heap-free or min-scan is ultra-fast)
-  const n = nodes.length;
-  const dist = new Float64Array(n);
-  dist.fill(Infinity);
-  const visited = new Uint8Array(n);
-  const prevNode = new Int32Array(n);
-  prevNode.fill(-1);
-  const prevEdge: Array<GraphEdge | null> = new Array(n).fill(null);
-
-  dist[startId] = 0;
-
-  for (let iter = 0; iter < n; iter += 1) {
-    let u = -1;
-    let best = Infinity;
-    for (let i = 0; i < n; i += 1) {
-      if (!visited[i] && dist[i] < best) {
-        best = dist[i];
-        u = i;
+    pending.delete(key);
+    if (key === goalKey) break;
+    for (const e of edges.get(key) ?? [])
+      if (best + e.cost < (dist.get(e.to) ?? Infinity)) {
+        dist.set(e.to, best + e.cost);
+        prev.set(e.to, { from: key, edge: e });
+        pending.add(e.to);
       }
-    }
-
-    if (u === -1 || best === Infinity) break;
-    if (u === goalId) break;
-    visited[u] = 1;
-
-    const edges = adj[u];
-    for (let eIdx = 0; eIdx < edges.length; eIdx += 1) {
-      const edge = edges[eIdx];
-      if (visited[edge.to]) continue;
-      const nd = best + edge.cost;
-      if (nd < dist[edge.to]) {
-        dist[edge.to] = nd;
-        prevNode[edge.to] = u;
-        prevEdge[edge.to] = edge;
-      }
-    }
   }
-
-  if (dist[goalId] === Infinity) {
-    return null;
+  if (!dist.has(goalKey)) return null;
+  const route: RouteStep[] = [];
+  let k = goalKey;
+  while (k !== startKey) {
+    const p = prev.get(k)!;
+    route.push(p.edge.step);
+    k = p.from;
   }
-
-  // 5. Reconstruct path and collapse consecutive horizontal walks on the same floor
-  const rawEdges: GraphEdge[] = [];
-  let curr = goalId;
-  while (curr !== startId && curr !== -1) {
-    const edge = prevEdge[curr];
-    if (!edge) break;
-    rawEdges.push(edge);
-    curr = prevNode[curr];
-  }
-  rawEdges.reverse();
-
-  const steps: RouteStep[] = [];
-  let cursorCol = fromCol;
-
-  for (let i = 0; i < rawEdges.length; i += 1) {
-    const edge = rawEdges[i];
-    if (edge.kind === "walk") {
-      if (Math.abs(edge.col - cursorCol) < 0.01) {
-        continue;
-      }
-      const prev = steps[steps.length - 1];
-      if (prev && prev.kind === "walk" && prev.fromFloor === edge.fromFloor) {
-        prev.col = edge.col;
-      } else {
-        steps.push({
-          kind: "walk",
-          fromFloor: edge.fromFloor,
-          toFloor: edge.toFloor,
-          col: edge.col,
-        });
-      }
-      cursorCol = edge.col;
-    } else if (edge.kind === "lift") {
-      steps.push({
-        kind: "lift",
-        fromFloor: edge.fromFloor,
-        toFloor: edge.toFloor,
-        col: edge.col,
-        shaftId: edge.shaftId,
-      });
-      cursorCol = edge.col;
-    } else {
-      steps.push({
-        kind: "stairs",
-        fromFloor: edge.fromFloor,
-        toFloor: edge.toFloor,
-        col: edge.col,
-      });
-      cursorCol = edge.col;
-    }
-  }
-
-  if (steps.length === 0) {
-    steps.push({
+  route.reverse();
+  if (Math.hypot(start.col - fromCol, start.row - fromRow) > 0.01)
+    route.unshift({
       kind: "walk",
-      fromFloor: goalFloor,
-      toFloor: goalFloor,
-      col: toCol,
+      fromFloor: start.floor,
+      toFloor: start.floor,
+      col: start.col,
+      row: start.row,
     });
-  }
+  if (Math.hypot(goal.col - toCol, goal.row - toRow) > 0.01)
+    route.push({
+      kind: "walk",
+      fromFloor: goal.floor,
+      toFloor: goal.floor,
+      col: toCol,
+      row: toRow,
+    });
+  return route;
+}
 
-  return steps;
+/** Breadth-first corridor slots keep every waiter out of walls and lift wells. */
+export function getQueuePositions(
+  shaft: LiftShaft,
+  floor: number,
+  rooms: RoomInstance[],
+  count: number,
+): Cell[] {
+  const cells = getWalkableCells(rooms),
+    start = getLiftDoorCell(shaft, floor),
+    pending = [start],
+    seen = new Set([cellKey(floor, start.col, start.row)]),
+    slots: Cell[] = [];
+  for (let i = 0; i < pending.length && slots.length < count; i++) {
+    const c = pending[i];
+    if (!cells.has(cellKey(floor, c.col, c.row))) continue;
+    // Three lanes across each tile keep queues readable even on short platforms.
+    for (const offset of [0, -0.25, 0.25])
+      slots.push({
+        ...c,
+        ...(shaft.doorFacing === "n" || shaft.doorFacing === "s"
+          ? { col: c.col + offset }
+          : { row: c.row + offset }),
+      });
+    const d = dirToDelta(shaft.doorFacing);
+    for (const [dc, dr] of [
+      [d.dCol, d.dRow],
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      const nc = c.col + dc,
+        nr = c.row + dr,
+        key = cellKey(floor, nc, nr);
+      if (
+        nc >= 0 &&
+        nc < GRID_COLS &&
+        nr >= 0 &&
+        nr < GRID_ROWS &&
+        !seen.has(key) &&
+        cells.has(key)
+      ) {
+        seen.add(key);
+        pending.push({ floor, col: nc, row: nr });
+      }
+    }
+  }
+  return slots.slice(0, count);
 }

@@ -6,263 +6,270 @@ import * as THREE from "three";
 import {
   colToWorldX,
   floorToWorldY,
+  rowToWorldZ,
 } from "@/game/constants";
-import type { CarAgent, PersonRole } from "@/game/types";
+import type { CarAgent, LiftShaft, PersonAgent } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
-import { getSkyPalette, getToonGradientMap } from "./CartoonMaterials";
+import {
+  dirToRotationY,
+  getSkyPalette,
+  getSpeechBubbleTexture,
+  getToonGradientMap,
+  oppositeDir,
+} from "./CartoonMaterials";
 
-// Shared singleton geometries for crisp 60fps rendering across 150+ characters & cars
-const PERSON_GEO = {
-  leg: new THREE.CylinderGeometry(0.055, 0.05, 0.28, 6),
-  torso: new THREE.CapsuleGeometry(0.14, 0.22, 4, 8),
-  head: new THREE.SphereGeometry(0.145, 10, 10),
-  briefcase: new THREE.BoxGeometry(0.06, 0.16, 0.22),
-  bag: new THREE.BoxGeometry(0.09, 0.18, 0.16),
-  crown: new THREE.CylinderGeometry(0.12, 0.09, 0.1, 6),
-  hair: new THREE.SphereGeometry(0.15, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
-  moodBubble: new THREE.SphereGeometry(0.14, 8, 8),
-  moodDot: new THREE.SphereGeometry(0.032, 6, 6),
-  moodSpike: new THREE.ConeGeometry(0.055, 0.16, 5),
-};
+// Shared geometries for high-FPS cartoon agents
+const HEAD_GEOM = new THREE.SphereGeometry(0.16, 10, 10);
+const TORSO_GEOM = new THREE.CylinderGeometry(0.14, 0.17, 0.42, 8);
+const LEG_GEOM = new THREE.BoxGeometry(0.1, 0.28, 0.1);
+const BRIEFCASE_GEOM = new THREE.BoxGeometry(0.18, 0.14, 0.07);
+const BAG_GEOM = new THREE.BoxGeometry(0.16, 0.18, 0.12);
+const CROWN_GEOM = new THREE.ConeGeometry(0.13, 0.18, 5);
 
-const CAR_GEO = {
-  wheel: new THREE.CylinderGeometry(0.22, 0.22, 0.16, 10),
-  hubcap: new THREE.CylinderGeometry(0.1, 0.1, 0.18, 8),
-  headlight: new THREE.BoxGeometry(0.14, 0.12, 0.06),
-  taxiSign: new THREE.BoxGeometry(0.32, 0.12, 0.16),
-};
-
-function hashId(id: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < id.length; i++) {
-    h ^= id.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0) / 4294967295;
-}
+const WHEEL_GEOM = new THREE.CylinderGeometry(0.22, 0.22, 0.14, 10);
+const HEADLIGHT_GEOM = new THREE.BoxGeometry(0.14, 0.12, 0.08);
 
 interface PersonMeshProps {
-  id: string;
-  role: PersonRole;
-  shirtColor: string;
-  pantsColor: string;
-  skinColor: string;
-  moodTier: 0 | 1 | 2;
-  toonMap: THREE.DataTexture;
-  registerGroup: (id: string, group: THREE.Group | null) => void;
-  registerMood: (id: string, group: THREE.Group | null) => void;
+  person: PersonAgent;
+  shaftFacingMap: Record<string, LiftShaft["doorFacing"]>;
+  seatOffset?: { col: number; row: number };
 }
 
 const PersonMesh = React.memo(function PersonMesh({
-  id,
-  role,
-  shirtColor,
-  pantsColor,
-  skinColor,
-  moodTier,
-  toonMap,
-  registerGroup,
-  registerMood,
+  person,
+  shaftFacingMap,
+  seatOffset,
 }: PersonMeshProps) {
+  const gradMap = useMemo(() => getToonGradientMap(), []);
+  const fullBubbleTex = useMemo(
+    () => getSpeechBubbleTexture("FULL!", "#ef4444", "#ffffff", "#fef2f2"),
+    [],
+  );
+  const angryBubbleTex = useMemo(
+    () => getSpeechBubbleTexture("!", "#ef4444", "#ffffff", "#ffffff"),
+    [],
+  );
+  const waitBubbleTex = useMemo(
+    () => getSpeechBubbleTexture("...", "#f59e0b", "#1e293b", "#ffffff"),
+    [],
+  );
+
+  const rootRef = useRef<THREE.Group | null>(null);
+  const prevPosRef = useRef<{ x: number; z: number; rotY: number }>({
+    x: colToWorldX(person.col),
+    z: rowToWorldZ(person.row),
+    rotY: 0,
+  });
+
+  const phaseSeed = useMemo(() => {
+    let h = 0;
+    for (let i = 0; i < person.id.length; i++) {
+      h = (h * 31 + person.id.charCodeAt(i)) % 997;
+    }
+    return (h / 997) * Math.PI * 2;
+  }, [person.id]);
+
+  useFrame(({ clock }) => {
+    if (!rootRef.current) return;
+    const t = clock.getElapsedTime();
+    const wx = colToWorldX(person.col + (seatOffset?.col ?? 0));
+    const wz = rowToWorldZ(person.row + (seatOffset?.row ?? 0));
+    const baseY = floorToWorldY(person.floor) + (person.state === "riding_lift" ? 0.27 : 0.17);
+
+    // Determine facing angle
+    const dx = wx - prevPosRef.current.x;
+    const dz = wz - prevPosRef.current.z;
+    if (person.state === "waiting_lift" && person.waitingShaftId) {
+      const shaftDir = shaftFacingMap[person.waitingShaftId] ?? "s";
+      // Face toward the lift doors (opposite of doorFacing)
+      prevPosRef.current.rotY = dirToRotationY(oppositeDir(shaftDir));
+    } else if (Math.hypot(dx, dz) > 0.004) {
+      prevPosRef.current.rotY = Math.atan2(dx, dz);
+    }
+    prevPosRef.current.x = wx;
+    prevPosRef.current.z = wz;
+
+    // Cute cartoon walk bob, waiting foot-tap, or annoyed FULL hop!
+    let bobY = 0;
+    let tiltZ = 0;
+    if (person.state === "walking" || person.state === "leaving" || person.state === "using_stairs") {
+      bobY = Math.abs(Math.sin(t * 11 + phaseSeed)) * 0.11;
+      tiltZ = Math.sin(t * 11 + phaseSeed) * 0.08;
+    } else if (person.rejectedByFullTimer > 0) {
+      bobY = Math.abs(Math.sin(t * 14 + phaseSeed)) * 0.16;
+      tiltZ = Math.sin(t * 18) * 0.1;
+    } else if (person.state === "waiting_lift") {
+      bobY = Math.abs(Math.sin(t * 4.5 + phaseSeed)) * 0.03;
+    }
+
+    rootRef.current.position.set(wx, baseY + bobY, wz);
+    rootRef.current.rotation.set(0, prevPosRef.current.rotY, tiltZ);
+  });
+
+  const showFullBubble = person.rejectedByFullTimer > 0;
+  const showAngryBubble = !showFullBubble && person.state === "waiting_lift" && person.stress > 65;
+  const showWaitBubble =
+    !showFullBubble && !showAngryBubble && person.state === "waiting_lift" && person.stress > 24;
+
+  const bubbleTex = showFullBubble
+    ? fullBubbleTex
+    : showAngryBubble
+      ? angryBubbleTex
+      : showWaitBubble
+        ? waitBubbleTex
+        : null;
+
   return (
     <group
-      ref={(el) => registerGroup(id, el)}
-      name={`person-${id}`}
+      ref={rootRef}
+      position={[colToWorldX(person.col), floorToWorldY(person.floor) + 0.14, rowToWorldZ(person.row)]}
     >
-      {/* Cute little legs */}
-      <mesh
-        position={[-0.065, 0.14, 0]}
-        geometry={PERSON_GEO.leg}
-        castShadow
-      >
-        <meshToonMaterial color={pantsColor} gradientMap={toonMap} />
+      {/* Legs */}
+      <mesh geometry={LEG_GEOM} position={[-0.07, 0.14, 0]} castShadow>
+        <meshToonMaterial color={person.pantsColor} gradientMap={gradMap} />
       </mesh>
-      <mesh
-        position={[0.065, 0.14, 0]}
-        geometry={PERSON_GEO.leg}
-        castShadow
-      >
-        <meshToonMaterial color={pantsColor} gradientMap={toonMap} />
+      <mesh geometry={LEG_GEOM} position={[0.07, 0.14, 0]} castShadow>
+        <meshToonMaterial color={person.pantsColor} gradientMap={gradMap} />
       </mesh>
 
-      {/* Rounded toy torso */}
-      <mesh
-        position={[0, 0.48, 0]}
-        geometry={PERSON_GEO.torso}
-        castShadow
-      >
-        <meshToonMaterial color={shirtColor} gradientMap={toonMap} />
+      {/* Rounded Cartoon Torso */}
+      <mesh geometry={TORSO_GEOM} position={[0, 0.48, 0]} castShadow>
+        <meshToonMaterial color={person.shirtColor} gradientMap={gradMap} />
       </mesh>
 
-      {/* Stylized round head */}
-      <mesh
-        position={[0, 0.82, 0]}
-        geometry={PERSON_GEO.head}
-        castShadow
-      >
-        <meshToonMaterial color={skinColor} gradientMap={toonMap} />
+      {/* Head */}
+      <mesh geometry={HEAD_GEOM} position={[0, 0.84, 0]} castShadow>
+        <meshToonMaterial color={person.skinColor} gradientMap={gradMap} />
       </mesh>
 
-      {/* Role-specific hair / hat / accessory */}
-      {role === "vip" ? (
-        <mesh position={[0, 0.99, 0]} geometry={PERSON_GEO.crown} castShadow>
-          <meshToonMaterial color="#facc15" gradientMap={toonMap} />
+      {/* Role accessories */}
+      {person.role === "worker" && (
+        <mesh geometry={BRIEFCASE_GEOM} position={[0.21, 0.34, 0.04]} castShadow>
+          <meshToonMaterial color="#78350f" gradientMap={gradMap} />
         </mesh>
-      ) : (
-        <mesh position={[0, 0.85, 0]} geometry={PERSON_GEO.hair}>
-          <meshToonMaterial
-            color={role === "worker" ? "#334155" : role === "shopper" ? "#92400e" : "#475569"}
-            gradientMap={toonMap}
-          />
+      )}
+      {person.role === "shopper" && (
+        <mesh geometry={BAG_GEOM} position={[0.21, 0.34, 0.04]} castShadow>
+          <meshToonMaterial color="#f472b6" gradientMap={gradMap} />
+        </mesh>
+      )}
+      {person.role === "vip" && (
+        <mesh geometry={CROWN_GEOM} position={[0, 1.05, 0]}>
+          <meshToonMaterial color="#facc15" gradientMap={gradMap} />
         </mesh>
       )}
 
-      {role === "worker" && (
-        <mesh position={[0.18, 0.34, 0.04]} geometry={PERSON_GEO.briefcase} castShadow>
-          <meshToonMaterial color="#78350f" gradientMap={toonMap} />
-        </mesh>
-      )}
-
-      {role === "shopper" && (
-        <mesh position={[-0.19, 0.34, 0.05]} geometry={PERSON_GEO.bag} castShadow>
-          <meshToonMaterial color="#ec4899" gradientMap={toonMap} />
-        </mesh>
-      )}
-
-      {/* Stress / Mood Indicator Bubble (only when waiting_lift with stress > 25) */}
-      {moodTier > 0 && (
-        <group ref={(el) => registerMood(id, el)} position={[0, 1.24, 0]}>
-          {moodTier === 1 ? (
-            /* Yellow "..." patience warning bubble */
-            <group>
-              <mesh geometry={PERSON_GEO.moodBubble}>
-                <meshBasicMaterial color="#facc15" />
-              </mesh>
-              <mesh position={[-0.06, 0, 0.13]} geometry={PERSON_GEO.moodDot}>
-                <meshBasicMaterial color="#1e293b" />
-              </mesh>
-              <mesh position={[0, 0, 0.14]} geometry={PERSON_GEO.moodDot}>
-                <meshBasicMaterial color="#1e293b" />
-              </mesh>
-              <mesh position={[0.06, 0, 0.13]} geometry={PERSON_GEO.moodDot}>
-                <meshBasicMaterial color="#1e293b" />
-              </mesh>
-            </group>
-          ) : (
-            /* Bright red pulsing angry bubble */
-            <group>
-              <mesh geometry={PERSON_GEO.moodBubble} scale={1.18}>
-                <meshBasicMaterial color="#ef4444" />
-              </mesh>
-              <mesh position={[0, 0.2, 0]} geometry={PERSON_GEO.moodSpike}>
-                <meshBasicMaterial color="#fef08a" />
-              </mesh>
-            </group>
-          )}
-        </group>
+      {/* Queue Mood / FULL! Cartoon Speech Bubble */}
+      {bubbleTex && (
+        <sprite
+          position={[0, 1.48, 0]}
+          scale={showFullBubble ? [1.22, 0.72, 1] : [0.88, 0.52, 1]}
+        >
+          <spriteMaterial map={bubbleTex} transparent depthTest={false} />
+        </sprite>
       )}
     </group>
   );
 });
 
-interface CarMeshProps {
-  id: string;
-  color: string;
-  style: CarAgent["style"];
-  toonMap: THREE.DataTexture;
-  headlightMat: THREE.MeshStandardMaterial;
-  taillightMat: THREE.MeshStandardMaterial;
-  registerCar: (id: string, group: THREE.Group | null) => void;
-}
-
 const CarMesh = React.memo(function CarMesh({
-  id,
-  color,
-  style,
-  toonMap,
-  headlightMat,
-  taillightMat,
-  registerCar,
-}: CarMeshProps) {
-  const bodyColor = style === "taxi" ? "#facc15" : color;
-  const bodyLen = style === "van" ? 2.15 : style === "hatch" ? 1.65 : 1.95;
-  const bodyH = style === "van" ? 0.56 : 0.44;
-  const cabinLen = style === "van" ? 1.55 : style === "hatch" ? 1.05 : 1.1;
-  const cabinH = style === "van" ? 0.54 : 0.42;
-  const cabinZ = style === "van" ? -0.1 : -0.06;
-  const wheelZ = bodyLen * 0.31;
+  car,
+  nightGlow,
+}: {
+  car: CarAgent;
+  nightGlow: number;
+}) {
+  const gradMap = useMemo(() => getToonGradientMap(), []);
+  const carRef = useRef<THREE.Group | null>(null);
+
+  const dims = useMemo(() => {
+    switch (car.style) {
+      case "van":
+        return { len: 1.85, w: 0.96, h: 0.58, roofLen: 1.32, roofH: 0.42 };
+      case "hatch":
+        return { len: 1.42, w: 0.88, h: 0.44, roofLen: 0.85, roofH: 0.34 };
+      case "taxi":
+        return { len: 1.62, w: 0.9, h: 0.44, roofLen: 0.86, roofH: 0.34 };
+      default:
+        return { len: 1.66, w: 0.9, h: 0.44, roofLen: 0.88, roofH: 0.32 };
+    }
+  }, [car.style]);
+
+  useFrame(({ clock }) => {
+    if (!carRef.current) return;
+    const driving = car.state !== "parked";
+    const bounce = driving ? Math.abs(Math.sin(clock.getElapsedTime() * 14)) * 0.035 : 0;
+    carRef.current.position.set(car.x, car.y + 0.24 + bounce, car.z);
+    carRef.current.rotation.y = car.rotationY;
+  });
+
+  const headlightIntensity = 0.4 + nightGlow * 1.4;
 
   return (
-    <group ref={(el) => registerCar(id, el)} name={`car-${id}`}>
-      {/* Chunky toy car lower body */}
-      <mesh position={[0, 0.22 + bodyH / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.96, bodyH, bodyLen]} />
-        <meshToonMaterial color={bodyColor} gradientMap={toonMap} />
+    <group ref={carRef} position={[car.x, car.y + 0.24, car.z]} rotation={[0, car.rotationY, 0]}>
+      {/* Main lower chassis (local +X is forward) */}
+      <mesh position={[0, dims.h * 0.5, 0]} castShadow receiveShadow>
+        <boxGeometry args={[dims.len, dims.h, dims.w]} />
+        <meshToonMaterial color={car.color} gradientMap={gradMap} />
       </mesh>
 
       {/* Upper cabin roof */}
-      <mesh position={[0, 0.22 + bodyH + cabinH / 2 - 0.02, cabinZ]} castShadow>
-        <boxGeometry args={[0.84, cabinH, cabinLen]} />
-        <meshToonMaterial color="#f8fafc" gradientMap={toonMap} />
+      <mesh position={[-0.08, dims.h + dims.roofH * 0.45, 0]} castShadow>
+        <boxGeometry args={[dims.roofLen, dims.roofH, dims.w - 0.12]} />
+        <meshToonMaterial color="#e0f2fe" gradientMap={gradMap} />
       </mesh>
 
-      {/* Tinted cartoon windshield & side glass band */}
-      <mesh position={[0, 0.22 + bodyH + cabinH * 0.42, cabinZ]}>
-        <boxGeometry args={[0.86, cabinH * 0.62, cabinLen + 0.03]} />
-        <meshToonMaterial color="#38bdf8" gradientMap={toonMap} />
-      </mesh>
-
-      {/* Taxi roof topper */}
-      {style === "taxi" && (
-        <mesh
-          position={[0, 0.22 + bodyH + cabinH + 0.05, cabinZ]}
-          geometry={CAR_GEO.taxiSign}
-          castShadow
-        >
-          <meshToonMaterial color="#1e293b" gradientMap={toonMap} />
+      {/* Taxi roof sign */}
+      {car.style === "taxi" && (
+        <mesh position={[-0.05, dims.h + dims.roofH + 0.08, 0]}>
+          <boxGeometry args={[0.26, 0.12, 0.34]} />
+          <meshStandardMaterial color="#fde047" emissive="#facc15" emissiveIntensity={0.65} />
         </mesh>
       )}
 
-      {/* 4 chunky wheels with bright hubcaps */}
+      {/* 4 chunky wheels */}
       {[
-        [-0.48, 0.22, wheelZ],
-        [0.48, 0.22, wheelZ],
-        [-0.48, 0.22, -wheelZ],
-        [0.48, 0.22, -wheelZ],
-      ].map(([wx, wy, wz], idx) => (
-        <group key={`w-${idx}`} position={[wx, wy, wz]} rotation={[0, 0, Math.PI / 2]}>
-          <mesh geometry={CAR_GEO.wheel} castShadow>
-            <meshToonMaterial color="#1e293b" gradientMap={toonMap} />
-          </mesh>
-          <mesh geometry={CAR_GEO.hubcap}>
-            <meshToonMaterial color="#e2e8f0" gradientMap={toonMap} />
-          </mesh>
-        </group>
+        [dims.len * 0.3, -dims.w * 0.48],
+        [dims.len * 0.3, dims.w * 0.48],
+        [-dims.len * 0.3, -dims.w * 0.48],
+        [-dims.len * 0.3, dims.w * 0.48],
+      ].map(([wx, wz], idx) => (
+        <mesh
+          key={idx}
+          geometry={WHEEL_GEOM}
+          position={[wx, 0.02, wz]}
+          rotation={[Math.PI / 2, 0, 0]}
+          castShadow
+        >
+          <meshToonMaterial color="#1e293b" gradientMap={gradMap} />
+        </mesh>
       ))}
 
-      {/* Glowing warm headlights (+Z front) */}
-      <mesh
-        position={[-0.3, 0.42, bodyLen / 2 + 0.01]}
-        geometry={CAR_GEO.headlight}
-        material={headlightMat}
-      />
-      <mesh
-        position={[0.3, 0.42, bodyLen / 2 + 0.01]}
-        geometry={CAR_GEO.headlight}
-        material={headlightMat}
-      />
+      {/* Headlights (+X front) */}
+      {[-dims.w * 0.3, dims.w * 0.3].map((hz, idx) => (
+        <mesh
+          key={`hl-${idx}`}
+          geometry={HEADLIGHT_GEOM}
+          position={[dims.len / 2 + 0.02, dims.h * 0.55, hz]}
+        >
+          <meshStandardMaterial
+            color="#fef9c3"
+            emissive="#fef08a"
+            emissiveIntensity={headlightIntensity}
+          />
+        </mesh>
+      ))}
 
-      {/* Red taillights (-Z rear) */}
-      <mesh
-        position={[-0.3, 0.42, -bodyLen / 2 - 0.01]}
-        geometry={CAR_GEO.headlight}
-        material={taillightMat}
-      />
-      <mesh
-        position={[0.3, 0.42, -bodyLen / 2 - 0.01]}
-        geometry={CAR_GEO.headlight}
-        material={taillightMat}
-      />
+      {/* Taillights (-X back) */}
+      {[-dims.w * 0.3, dims.w * 0.3].map((hz, idx) => (
+        <mesh
+          key={`tl-${idx}`}
+          geometry={HEADLIGHT_GEOM}
+          position={[-dims.len / 2 - 0.02, dims.h * 0.55, hz]}
+        >
+          <meshStandardMaterial color="#f87171" emissive="#ef4444" emissiveIntensity={0.65} />
+        </mesh>
+      ))}
     </group>
   );
 });
@@ -270,190 +277,54 @@ const CarMesh = React.memo(function CarMesh({
 export function AgentsRenderer() {
   const people = useGameStore((s) => s.people);
   const cars = useGameStore((s) => s.cars);
+  const lifts = useGameStore((s) => s.lifts);
+  const activeFloor = useGameStore((s) => s.activeFloor);
+  const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
+  const timeMinutes = useGameStore((s) => s.timeMinutes);
 
-  const toonMap = useMemo(() => getToonGradientMap(), []);
+  const nightGlow = Math.round(getSkyPalette(timeMinutes).nightGlow * 10) / 10;
 
-  // Shared emissive car lights updated in useFrame according to nightGlow
-  const headlightMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: "#fef9c3",
-        emissive: "#fde047",
-        emissiveIntensity: 0.7,
-      }),
-    [],
-  );
-  const taillightMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: "#fca5a5",
-        emissive: "#ef4444",
-        emissiveIntensity: 0.9,
-      }),
-    [],
-  );
-
-  const personGroupsRef = useRef<Map<string, THREE.Group>>(new Map());
-  const moodGroupsRef = useRef<Map<string, THREE.Group>>(new Map());
-  const carGroupsRef = useRef<Map<string, THREE.Group>>(new Map());
-
-  const registerPerson = React.useCallback((id: string, group: THREE.Group | null) => {
-    if (group) {
-      personGroupsRef.current.set(id, group);
-    } else {
-      personGroupsRef.current.delete(id);
+  const shaftFacingMap = useMemo(() => {
+    const map: Record<string, LiftShaft["doorFacing"]> = {};
+    for (const s of lifts) {
+      map[s.id] = s.doorFacing;
     }
-  }, []);
+    return map;
+  }, [lifts]);
 
-  const registerMood = React.useCallback((id: string, group: THREE.Group | null) => {
-    if (group) {
-      moodGroupsRef.current.set(id, group);
-    } else {
-      moodGroupsRef.current.delete(id);
+  const passengerSeats = useMemo(() => {
+    const map = new Map<string, { col: number; row: number }>();
+    for (const shaft of lifts) {
+      const columns = shaft.car.capacity > 6 ? 4 : 3;
+      const rows = Math.ceil(shaft.car.capacity / columns);
+      shaft.car.passengerIds.forEach((id, index) => map.set(id, {
+        col: ((index % columns) - (columns - 1) / 2) * 0.17,
+        row: (Math.floor(index / columns) - (rows - 1) / 2) * 0.2,
+      }));
     }
-  }, []);
+    return map;
+  }, [lifts]);
 
-  const registerCar = React.useCallback((id: string, group: THREE.Group | null) => {
-    if (group) {
-      carGroupsRef.current.set(id, group);
-    } else {
-      carGroupsRef.current.delete(id);
-    }
-  }, []);
+  const visiblePeople = useMemo(() => {
+    if (!cutawayEnabled) return people;
+    return people.filter((p) => p.floor <= activeFloor + 0.45);
+  }, [people, cutawayEnabled, activeFloor]);
 
-  // Single high-performance 60fps animation loop for all people & cars
-  useFrame(({ clock }) => {
-    const t = clock.getElapsedTime();
-    const state = useGameStore.getState();
-    const sky = getSkyPalette(state.timeMinutes);
-
-    // Brighten car headlights at dusk & night
-    headlightMat.emissiveIntensity = 0.45 + sky.nightGlow * 2.1;
-    taillightMat.emissiveIntensity = 0.75 + sky.nightGlow * 1.1;
-
-    // Quick lookup for live elevator car floors so riders stay cleanly inside cabins
-    const carFloorMap = new Map<string, number>();
-    for (const shaft of state.lifts) {
-      for (const car of shaft.cars) {
-        carFloorMap.set(car.id, car.currentFloor);
-      }
-    }
-
-    // Update all cartoon people
-    for (const p of state.people) {
-      const grp = personGroupsRef.current.get(p.id);
-      if (!grp) continue;
-
-      const seed = hashId(p.id);
-      const phase = t * 11 + seed * Math.PI * 2;
-      let wx = colToWorldX(p.col);
-      let wy = floorToWorldY(p.floor) + 0.14;
-      let wz = 0.45;
-      let bobY = 0;
-      let swayZ = 0;
-      let rotY = 0;
-
-      if (p.state === "riding_lift") {
-        const liveFloor = p.ridingCarId ? carFloorMap.get(p.ridingCarId) : undefined;
-        if (liveFloor !== undefined) {
-          wy = floorToWorldY(liveFloor) + 0.24;
-        }
-        wx += (seed - 0.5) * 0.65;
-        wz = (hashId(p.id + "z") - 0.5) * 0.65;
-        rotY = 0;
-      } else if (p.state === "waiting_lift") {
-        // Fan queued commuters neatly in front of lift doors
-        wx += (seed - 0.5) * 0.95;
-        wz = 0.85 + (hashId(p.id + "w") - 0.5) * 0.55;
-        // Impatient foot-tap bounce when stressed
-        if (p.stress > 30) {
-          bobY = Math.abs(Math.sin(t * 7 + seed * 10)) * 0.07;
-        }
-        rotY = Math.PI; // Facing shaft
-      } else if (p.state === "inside_room") {
-        wx += (seed - 0.5) * 1.1;
-        wz = -0.45 + (hashId(p.id + "r") - 0.5) * 0.95;
-        bobY = Math.sin(t * 2.4 + seed * 12) * 0.018;
-        rotY = (seed - 0.5) * 1.2;
-      } else if (p.state === "using_stairs") {
-        wz = 0.12 + (seed - 0.5) * 0.35;
-        bobY = Math.abs(Math.sin(phase)) * 0.08;
-        swayZ = Math.sin(phase) * 0.09;
-        rotY = p.targetCol >= p.col ? Math.PI / 2 : -Math.PI / 2;
-      } else {
-        // walking or leaving
-        wz = 0.55 + (seed - 0.5) * 0.45;
-        bobY = Math.abs(Math.sin(phase)) * 0.1;
-        swayZ = Math.sin(phase) * 0.12;
-        rotY = p.targetCol >= p.col ? Math.PI / 2 : -Math.PI / 2;
-      }
-
-      grp.position.set(wx, wy + bobY, wz);
-      grp.rotation.set(0, rotY, swayZ);
-
-      // Pulse angry mood bubble
-      const moodGrp = moodGroupsRef.current.get(p.id);
-      if (moodGrp) {
-        const pulse =
-          p.stress > 65
-            ? 1.0 + 0.25 * Math.sin(t * 10 + seed * 5)
-            : 1.0 + 0.08 * Math.sin(t * 4 + seed * 5);
-        moodGrp.scale.setScalar(pulse);
-        moodGrp.position.y = 1.24 + Math.sin(t * 5 + seed * 5) * 0.04;
-      }
-    }
-
-    // Update all cartoon cars
-    for (const c of state.cars) {
-      const grp = carGroupsRef.current.get(c.id);
-      if (!grp) continue;
-      const bounce =
-        c.state !== "parked"
-          ? Math.abs(Math.sin(t * 18 + hashId(c.id) * 6)) * 0.035
-          : 0;
-      grp.position.set(c.x, c.y + bounce, c.z);
-      grp.rotation.set(0, c.rotationY, 0);
-    }
-  });
+  const visibleCars = useMemo(() => {
+    if (!cutawayEnabled) return cars;
+    return cars.filter((c) => {
+      if (c.state === "parked") return c.parkedFloor <= activeFloor;
+      return c.y <= floorToWorldY(activeFloor) + 1.2;
+    });
+  }, [cars, cutawayEnabled, activeFloor]);
 
   return (
-    <group name="tower-agents">
-      {people.map((p) => {
-        const moodTier: 0 | 1 | 2 =
-          p.state === "waiting_lift"
-            ? p.stress > 65
-              ? 2
-              : p.stress > 25
-                ? 1
-                : 0
-            : 0;
-        return (
-          <PersonMesh
-            key={p.id}
-            id={p.id}
-            role={p.role}
-            shirtColor={p.shirtColor}
-            pantsColor={p.pantsColor}
-            skinColor={p.skinColor}
-            moodTier={moodTier}
-            toonMap={toonMap}
-            registerGroup={registerPerson}
-            registerMood={registerMood}
-          />
-        );
-      })}
-
-      {cars.map((c) => (
-        <CarMesh
-          key={c.id}
-          id={c.id}
-          color={c.color}
-          style={c.style}
-          toonMap={toonMap}
-          headlightMat={headlightMat}
-          taillightMat={taillightMat}
-          registerCar={registerCar}
-        />
+    <group>
+      {visiblePeople.map((person) => (
+        <PersonMesh key={person.id} person={person} shaftFacingMap={shaftFacingMap} seatOffset={passengerSeats.get(person.id)} />
+      ))}
+      {visibleCars.map((car) => (
+        <CarMesh key={car.id} car={car} nightGlow={nightGlow} />
       ))}
     </group>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import {
   ArrowUpDown,
   Building2,
@@ -16,24 +16,46 @@ export function HelpModal() {
   const showHelp = useGameStore((s) => s.showHelp);
   const language = useGameStore((s) => s.language);
   const setShowHelp = useGameStore((s) => s.setShowHelp);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!showHelp) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setShowHelp(false);
       }
+      if (e.key === "Tab") {
+        const buttons = dialogRef.current?.querySelectorAll<HTMLButtonElement>("button");
+        if (!buttons?.length) return;
+        const first = buttons[0];
+        const last = buttons[buttons.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      previousFocus?.focus();
+    };
   }, [showHelp, setShowHelp]);
 
   if (!showHelp) return null;
 
   const shortcuts = [
+    { keyLabel: t(language, "keyQE"), desc: t(language, "keyQEDesc") },
+    { keyLabel: t(language, "keyC"), desc: t(language, "keyCDesc") },
     { keyLabel: t(language, "keySpace"), desc: t(language, "keySpaceDesc") },
     { keyLabel: t(language, "keyNumbers"), desc: t(language, "keyNumbersDesc") },
     { keyLabel: t(language, "keyH"), desc: t(language, "keyHDesc") },
+    { keyLabel: t(language, "keyT"), desc: t(language, "keyTDesc") },
     { keyLabel: t(language, "keyR"), desc: t(language, "keyRDesc") },
     { keyLabel: t(language, "keyEsc"), desc: t(language, "keyEscDesc") },
   ];
@@ -44,6 +66,10 @@ export function HelpModal() {
       onClick={() => setShowHelp(false)}
     >
       <div
+        role="dialog"
+        ref={dialogRef}
+        aria-modal="true"
+        aria-labelledby="help-title"
         className="toon-panel bg-[#fffdf7] rounded-3xl w-full max-w-2xl max-h-[86vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
@@ -54,7 +80,7 @@ export function HelpModal() {
               <Sparkles className="w-5 h-5 text-amber-500" />
             </div>
             <div>
-              <h2 className="font-extrabold text-lg text-slate-950 leading-tight">
+              <h2 id="help-title" className="font-extrabold text-lg text-slate-950 leading-tight">
                 {t(language, "helpTitle")}
               </h2>
               <p className="text-xs font-bold text-slate-800/80">
@@ -65,6 +91,7 @@ export function HelpModal() {
           <button
             type="button"
             onClick={() => setShowHelp(false)}
+            aria-label={t(language, "close")}
             className="toon-btn rounded-xl p-1.5 bg-white text-slate-900 hover:bg-slate-100"
           >
             <X className="w-4 h-4" />
@@ -73,6 +100,14 @@ export function HelpModal() {
 
         {/* Scrollable Content */}
         <div className="p-5 space-y-4 overflow-y-auto text-xs text-slate-800">
+          <section className="bg-indigo-50 border-2 border-slate-800 rounded-2xl p-3.5 space-y-1.5">
+            <h3 className="font-extrabold text-sm text-slate-950">{t(language, "helpFloorplateTitle")}</h3>
+            <ul className="list-disc pl-5 space-y-1 font-semibold text-slate-700 leading-snug">
+              <li>{t(language, "helpFloorplate1")}</li>
+              <li>{t(language, "helpFloorplate2")}</li>
+              <li>{t(language, "helpFloorplate3")}</li>
+            </ul>
+          </section>
           {/* Camera Controls */}
           <section className="bg-sky-50 border-2 border-slate-800 rounded-2xl p-3.5 space-y-1.5">
             <h3 className="font-extrabold text-sm text-slate-950 flex items-center gap-1.5">

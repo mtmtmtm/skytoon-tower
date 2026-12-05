@@ -5,10 +5,10 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
   FLOOR_HEIGHT,
-  GRID_COLS,
   MIN_FLOOR,
-  TILE_WIDTH,
+  TILE_SIZE,
   TOWER_DEPTH,
+  TOWER_WIDTH,
 } from "@/game/constants";
 import { useGameStore } from "@/store/useGameStore";
 import {
@@ -18,10 +18,11 @@ import {
   getToonGradientMap,
 } from "./CartoonMaterials";
 
-const TOWER_HALF_W = (GRID_COLS * TILE_WIDTH) / 2; // 16.0
-const PIT_DEPTH = Math.abs(MIN_FLOOR) * FLOOR_HEIGHT; // 7.2
-const ROAD_Z = TOWER_DEPTH / 2 + 4.2; // 6.5
-const RAMP_X = -TOWER_HALF_W - 2.5; // -18.5
+const TOWER_HALF_W = TOWER_WIDTH / 2;
+const TOWER_HALF_D = TOWER_DEPTH / 2;
+const PIT_DEPTH = Math.abs(MIN_FLOOR) * FLOOR_HEIGHT; // 5.2
+const ROAD_Z = TOWER_HALF_D + 4.2;
+const RAMP_X = -TOWER_HALF_W - 2.5;
 
 interface TreeSpec {
   x: number;
@@ -31,20 +32,20 @@ interface TreeSpec {
 }
 
 const TREES: TreeSpec[] = [
-  { x: -24.5, z: -2.0, scale: 1.15, color: CARTOON_PALETTE.foliageA },
-  { x: -27.5, z: 1.5, scale: 0.9, color: CARTOON_PALETTE.foliageB },
-  { x: -22.8, z: -8.5, scale: 1.25, color: CARTOON_PALETTE.foliageC },
-  { x: -29.0, z: -6.5, scale: 1.0, color: CARTOON_PALETTE.foliageA },
-  { x: 20.0, z: 0.8, scale: 1.1, color: CARTOON_PALETTE.foliageB },
-  { x: 23.2, z: -2.2, scale: 1.3, color: CARTOON_PALETTE.foliageA },
-  { x: 26.8, z: 1.2, scale: 0.95, color: CARTOON_PALETTE.foliageC },
-  { x: 21.5, z: -8.0, scale: 1.2, color: CARTOON_PALETTE.foliageB },
-  { x: 28.5, z: -7.0, scale: 1.05, color: CARTOON_PALETTE.foliageA },
-  { x: -11.0, z: -8.5, scale: 1.05, color: CARTOON_PALETTE.foliageC },
-  { x: 4.5, z: -9.0, scale: 1.15, color: CARTOON_PALETTE.foliageA },
-  { x: 13.5, z: -8.2, scale: 0.95, color: CARTOON_PALETTE.foliageB },
-  { x: -25.0, z: 11.2, scale: 1.0, color: CARTOON_PALETTE.foliageA },
-  { x: 22.5, z: 11.0, scale: 1.1, color: CARTOON_PALETTE.foliageC },
+  { x: -21.5, z: -2.5, scale: 1.15, color: CARTOON_PALETTE.foliageA },
+  { x: -25.0, z: 3.5, scale: 0.95, color: CARTOON_PALETTE.foliageB },
+  { x: -20.0, z: -11.5, scale: 1.25, color: CARTOON_PALETTE.foliageC },
+  { x: -27.5, z: -9.5, scale: 1.0, color: CARTOON_PALETTE.foliageA },
+  { x: 16.5, z: 2.0, scale: 1.1, color: CARTOON_PALETTE.foliageB },
+  { x: 20.5, z: -3.5, scale: 1.3, color: CARTOON_PALETTE.foliageA },
+  { x: 24.5, z: 3.2, scale: 0.95, color: CARTOON_PALETTE.foliageC },
+  { x: 18.5, z: -11.0, scale: 1.2, color: CARTOON_PALETTE.foliageB },
+  { x: 26.5, z: -10.0, scale: 1.05, color: CARTOON_PALETTE.foliageA },
+  { x: -9.5, z: -12.2, scale: 1.05, color: CARTOON_PALETTE.foliageC },
+  { x: 4.5, z: -12.6, scale: 1.15, color: CARTOON_PALETTE.foliageA },
+  { x: 12.5, z: -11.8, scale: 0.95, color: CARTOON_PALETTE.foliageB },
+  { x: -22.5, z: 16.2, scale: 1.0, color: CARTOON_PALETTE.foliageA },
+  { x: 19.5, z: 16.0, scale: 1.1, color: CARTOON_PALETTE.foliageC },
 ];
 
 interface CityBuildingSpec {
@@ -57,17 +58,17 @@ interface CityBuildingSpec {
 }
 
 const CITY_SILHOUETTES: CityBuildingSpec[] = [
-  { x: -34, z: -18, w: 6.5, h: 15, d: 5.5, color: CARTOON_PALETTE.cityPastel[0] },
-  { x: -26, z: -21, w: 7.2, h: 21, d: 6.0, color: CARTOON_PALETTE.cityPastel[1] },
-  { x: -17, z: -23, w: 6.0, h: 17, d: 5.5, color: CARTOON_PALETTE.cityPastel[2] },
-  { x: -9, z: -24, w: 7.5, h: 24, d: 6.5, color: CARTOON_PALETTE.cityPastel[5] },
-  { x: 0, z: -25, w: 6.8, h: 19, d: 5.8, color: CARTOON_PALETTE.cityPastel[3] },
-  { x: 9, z: -24, w: 7.0, h: 26, d: 6.2, color: CARTOON_PALETTE.cityPastel[1] },
-  { x: 18, z: -22, w: 6.5, h: 18, d: 5.5, color: CARTOON_PALETTE.cityPastel[0] },
-  { x: 27, z: -20, w: 7.8, h: 22, d: 6.2, color: CARTOON_PALETTE.cityPastel[4] },
-  { x: 35, z: -17, w: 6.2, h: 14, d: 5.5, color: CARTOON_PALETTE.cityPastel[2] },
-  { x: -37, z: -9, w: 5.5, h: 12, d: 6.0, color: CARTOON_PALETTE.cityPastel[5] },
-  { x: 37, z: -8, w: 5.8, h: 13, d: 6.0, color: CARTOON_PALETTE.cityPastel[1] },
+  { x: -34, z: -22, w: 6.5, h: 15, d: 5.5, color: CARTOON_PALETTE.cityPastel[0] },
+  { x: -26, z: -25, w: 7.2, h: 21, d: 6.0, color: CARTOON_PALETTE.cityPastel[1] },
+  { x: -17, z: -27, w: 6.0, h: 17, d: 5.5, color: CARTOON_PALETTE.cityPastel[2] },
+  { x: -9, z: -28, w: 7.5, h: 24, d: 6.5, color: CARTOON_PALETTE.cityPastel[5] },
+  { x: 0, z: -29, w: 6.8, h: 19, d: 5.8, color: CARTOON_PALETTE.cityPastel[3] },
+  { x: 9, z: -28, w: 7.0, h: 26, d: 6.2, color: CARTOON_PALETTE.cityPastel[1] },
+  { x: 18, z: -26, w: 6.5, h: 18, d: 5.5, color: CARTOON_PALETTE.cityPastel[0] },
+  { x: 27, z: -24, w: 7.8, h: 22, d: 6.2, color: CARTOON_PALETTE.cityPastel[4] },
+  { x: 35, z: -21, w: 6.2, h: 14, d: 5.5, color: CARTOON_PALETTE.cityPastel[2] },
+  { x: -37, z: -12, w: 5.5, h: 12, d: 6.0, color: CARTOON_PALETTE.cityPastel[5] },
+  { x: 37, z: -11, w: 5.8, h: 13, d: 6.0, color: CARTOON_PALETTE.cityPastel[1] },
 ];
 
 interface CloudSpec {
@@ -79,15 +80,15 @@ interface CloudSpec {
 }
 
 const CLOUDS: CloudSpec[] = [
-  { x: -34, y: 31, z: -14, scale: 1.35, speed: 0.42 },
-  { x: -12, y: 36, z: -18, scale: 1.6, speed: 0.34 },
-  { x: 14, y: 33, z: -15, scale: 1.25, speed: 0.48 },
-  { x: 34, y: 38, z: -20, scale: 1.5, speed: 0.31 },
-  { x: -24, y: 27, z: 12, scale: 0.95, speed: 0.55 },
-  { x: 24, y: 29, z: 10, scale: 1.05, speed: 0.46 },
+  { x: -34, y: 34, z: -18, scale: 1.35, speed: 0.42 },
+  { x: -12, y: 39, z: -22, scale: 1.6, speed: 0.34 },
+  { x: 14, y: 36, z: -19, scale: 1.25, speed: 0.48 },
+  { x: 34, y: 41, z: -24, scale: 1.5, speed: 0.31 },
+  { x: -24, y: 30, z: 16, scale: 0.95, speed: 0.55 },
+  { x: 24, y: 32, z: 14, scale: 1.05, speed: 0.46 },
 ];
 
-const LAMP_X_POSITIONS = [-24, -14, -6, 6, 14, 24];
+const LAMP_X_POSITIONS = [-24, -10, -4.5, 4.5, 11, 22];
 
 function CartoonTree({ spec, toonMap }: { spec: TreeSpec; toonMap: THREE.DataTexture }) {
   return (
@@ -144,20 +145,18 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
       const r3 = seed3 / 233280;
       const x = (r1 - 0.5) * 150;
       const y = 34 + r2 * 38;
-      const z = -42 - r3 * 36;
+      const z = -46 - r3 * 36;
       const size = 0.14 + (i % 3) * 0.07;
       pts.push([x, y, z, size]);
     }
     return pts;
   }, []);
 
-  // Animate clouds, sun/moon orb, night stars, and warm lamp/city glows in a single useFrame
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.1);
     const timeMinutes = useGameStore.getState().timeMinutes;
     const sky = getSkyPalette(timeMinutes);
 
-    // Drift clouds gently
     for (let i = 0; i < CLOUDS.length; i++) {
       const grp = cloudRefs.current[i];
       if (!grp) continue;
@@ -165,7 +164,6 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
       if (grp.position.x > 52) grp.position.x = -52;
     }
 
-    // Position Sun / Moon visual orbs in the sky
     const m = ((timeMinutes % 1440) + 1440) % 1440;
     if (sunOrbRef.current) {
       const isDay = m >= 340 && m <= 1160;
@@ -176,7 +174,7 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
         sunOrbRef.current.position.set(
           -Math.cos(angle) * 58,
           Math.sin(angle) * 44 + 8,
-          -44,
+          -48,
         );
       }
     }
@@ -190,156 +188,186 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
         moonOrbRef.current.position.set(
           -Math.cos(angle) * 52,
           Math.sin(angle) * 38 + 12,
-          -42,
+          -46,
         );
       }
     }
 
-    // Update stars opacity
     if (starsGroupRef.current) {
       starsGroupRef.current.visible = sky.starOpacity > 0.02;
       starMat.opacity = sky.starOpacity;
     }
 
-    // Update street lamp emissive glow
     const lampIntensity = 0.15 + sky.nightGlow * 2.2;
     for (const mat of lampBulbMatsRef.current) {
       mat.emissiveIntensity = lampIntensity;
     }
 
-    // Update distant city window glow
     const winIntensity = 0.08 + sky.nightGlow * 1.35;
     for (const mat of cityWindowMatsRef.current) {
       mat.emissiveIntensity = winIntensity;
     }
   });
 
-  // Reset ref arrays before render populate
   lampBulbMatsRef.current = [];
   cityWindowMatsRef.current = [];
 
-  // Road dashed stripe X positions
   const roadDashXs = useMemo(() => {
     const arr: number[] = [];
     for (let x = -34; x <= 34; x += 4.2) {
-      if (Math.abs(x) < 3.6) continue; // leave space for zebra crosswalk
+      if (Math.abs(x) < 3.4) continue;
       arr.push(x);
     }
     return arr;
   }, []);
 
-  // Ramp geometry metrics: from road side (Z = 4.9, Y = 0) down to B1 level (Z = -0.3, Y = -FLOOR_HEIGHT)
-  const rampLength = 5.9;
-  const rampAngle = Math.atan2(FLOOR_HEIGHT, 5.2);
+  // Ramp dimensions follow the 10x10 footprint, with its crest beside the road.
+  const rampCrestZ = ROAD_Z - 1.6;
+  const rampLandingZ = 1.6;
+  const rampRunZ = rampCrestZ - rampLandingZ;
+  const rampLength = Math.hypot(rampRunZ, FLOOR_HEIGHT);
+  const rampAngle = Math.atan2(FLOOR_HEIGHT, rampRunZ);
+  const rampMidZ = (rampCrestZ + rampLandingZ) / 2;
+
+  // Island outer bounds
+  const islandHalfW = 42;
+  const sideTerrainW = islandHalfW - (TOWER_HALF_W + 0.35); // 29.65
+  const sideTerrainCenterX = TOWER_HALF_W + 0.35 + sideTerrainW / 2;
+  const frontEdgeZ = ROAD_Z + 7.2; // 18.6
+  const backEdgeZ = -32.0;
+  const backDepth = -TOWER_HALF_D - 0.3 - backEdgeZ; // 24.5
+  const backCenterZ = (-TOWER_HALF_D - 0.3 + backEdgeZ) / 2;
+  const sideDepth = frontEdgeZ - (-TOWER_HALF_D - 0.3); // 26.1
+  const sideCenterZ = (-TOWER_HALF_D - 0.3 + frontEdgeZ) / 2;
+  // Leave the western ramp and its basement entrance open to the sky.
+  const westTerrainRects = [
+    { x: (-islandHalfW + RAMP_X - 1.7) / 2, z: sideCenterZ, w: islandHalfW + RAMP_X - 1.7, d: sideDepth },
+    { x: (RAMP_X - 1.7 - TOWER_HALF_W - 0.35) / 2, z: (-TOWER_HALF_D - 0.3 - 0.2) / 2, w: -TOWER_HALF_W - 0.35 - RAMP_X + 1.7, d: TOWER_HALF_D + 0.1 },
+    { x: (RAMP_X - 1.7 - TOWER_HALF_W - 0.35) / 2, z: (ROAD_Z + frontEdgeZ) / 2, w: -TOWER_HALF_W - 0.35 - RAMP_X + 1.7, d: frontEdgeZ - ROAD_Z },
+  ];
 
   return (
     <group name="environment-backdrop">
       {/* === 1. DIORAMA ISLAND GROUND & GEOLOGICAL CUTAWAY PLINTH === */}
-      {/* Back grass terrain behind tower (Z: -28 to -2.45) */}
-      <mesh position={[0, -0.15, -15.22]} receiveShadow>
-        <boxGeometry args={[80, 0.3, 25.55]} />
+      {/* Back grass terrain behind 2D tower (Z: -32 to -7.5) */}
+      <mesh position={[0, -0.15, backCenterZ]} receiveShadow>
+        <boxGeometry args={[islandHalfW * 2, 0.3, backDepth]} />
         <meshToonMaterial color={CARTOON_PALETTE.grassLight} gradientMap={toonMap} />
       </mesh>
-      {/* Left grass terrain beside tower (X: -40 to -16.4, Z: -2.45 to +13.5) */}
-      <mesh position={[-28.2, -0.15, 5.52]} receiveShadow>
-        <boxGeometry args={[23.6, 0.3, 15.95]} />
+      {/* Left grass terrain beside tower */}
+      {westTerrainRects.map((rect, i) => (
+        <group key={`west-terrain-${i}`}>
+          <mesh position={[rect.x, -0.15, rect.z]} receiveShadow>
+            <boxGeometry args={[rect.w, 0.3, rect.d]} />
+            <meshToonMaterial color={CARTOON_PALETTE.grassMid} gradientMap={toonMap} />
+          </mesh>
+          <mesh position={[rect.x, -PIT_DEPTH / 2 - 0.15, rect.z]} receiveShadow>
+            <boxGeometry args={[rect.w, PIT_DEPTH - 0.3, rect.d]} />
+            <meshToonMaterial color={CARTOON_PALETTE.soilTop} gradientMap={toonMap} />
+          </mesh>
+        </group>
+      ))}
+      {/* Right grass terrain beside tower */}
+      <mesh position={[sideTerrainCenterX, -0.15, sideCenterZ]} receiveShadow>
+        <boxGeometry args={[sideTerrainW, 0.3, sideDepth]} />
         <meshToonMaterial color={CARTOON_PALETTE.grassMid} gradientMap={toonMap} />
       </mesh>
-      {/* Right grass terrain beside tower (X: +16.4 to +40, Z: -2.45 to +13.5) */}
-      <mesh position={[28.2, -0.15, 5.52]} receiveShadow>
-        <boxGeometry args={[23.6, 0.3, 15.95]} />
-        <meshToonMaterial color={CARTOON_PALETTE.grassMid} gradientMap={toonMap} />
+      {/* Front grass verge south of the street */}
+      <mesh position={[0, -0.15, ROAD_Z + 4.9]} receiveShadow>
+        <boxGeometry args={[TOWER_WIDTH + 0.7, 0.3, 4.8]} />
+        <meshToonMaterial color={CARTOON_PALETTE.grassLight} gradientMap={toonMap} />
       </mesh>
 
-      {/* Geological soil cross-section under left, right, and back terrain (leaves front basement pit OPEN!) */}
-      {/* Back earth mass */}
-      <mesh position={[0, -PIT_DEPTH / 2 - 0.15, -15.22]} receiveShadow>
-        <boxGeometry args={[80, PIT_DEPTH - 0.3, 25.55]} />
+      {/* Geological soil cross-section beneath grass (leaves basement pit cleanly carved!) */}
+      <mesh position={[0, -PIT_DEPTH / 2 - 0.15, backCenterZ]} receiveShadow>
+        <boxGeometry args={[islandHalfW * 2, PIT_DEPTH - 0.3, backDepth]} />
         <meshToonMaterial color={CARTOON_PALETTE.soilTop} gradientMap={toonMap} />
       </mesh>
-      {/* Left earth cutaway mass */}
-      <mesh position={[-28.2, -PIT_DEPTH / 2 - 0.15, 5.52]} receiveShadow>
-        <boxGeometry args={[23.6, PIT_DEPTH - 0.3, 15.95]} />
-        <meshToonMaterial color={CARTOON_PALETTE.soilTop} gradientMap={toonMap} />
-      </mesh>
-      {/* Right earth cutaway mass */}
-      <mesh position={[28.2, -PIT_DEPTH / 2 - 0.15, 5.52]} receiveShadow>
-        <boxGeometry args={[23.6, PIT_DEPTH - 0.3, 15.95]} />
+      <mesh position={[sideTerrainCenterX, -PIT_DEPTH / 2 - 0.15, sideCenterZ]} receiveShadow>
+        <boxGeometry args={[sideTerrainW, PIT_DEPTH - 0.3, sideDepth]} />
         <meshToonMaterial color={CARTOON_PALETTE.soilTop} gradientMap={toonMap} />
       </mesh>
 
-      {/* Stylized earth geological strata accent bands on left/right front cutaway faces */}
-      <mesh position={[-28.2, -4.6, 13.52]}>
-        <boxGeometry args={[23.6, 2.2, 0.08]} />
+      {/* Stylized geological strata bands on front cutaway faces */}
+      <mesh position={[-sideTerrainCenterX, -3.5, frontEdgeZ + 0.04]}>
+        <boxGeometry args={[sideTerrainW, 1.8, 0.08]} />
         <meshToonMaterial color={CARTOON_PALETTE.soilMid} gradientMap={toonMap} />
       </mesh>
-      <mesh position={[28.2, -4.6, 13.52]}>
-        <boxGeometry args={[23.6, 2.2, 0.08]} />
+      <mesh position={[sideTerrainCenterX, -3.5, frontEdgeZ + 0.04]}>
+        <boxGeometry args={[sideTerrainW, 1.8, 0.08]} />
         <meshToonMaterial color={CARTOON_PALETTE.soilMid} gradientMap={toonMap} />
       </mesh>
 
-      {/* Basement pit back retaining wall & left/right concrete pit walls */}
-      <mesh position={[0, -PIT_DEPTH / 2, -TOWER_DEPTH / 2 - 0.12]} receiveShadow>
-        <boxGeometry args={[TOWER_HALF_W * 2 + 0.8, PIT_DEPTH, 0.24]} />
+      {/* Basement pit retaining walls (North, West, East) */}
+      <mesh position={[0, -PIT_DEPTH / 2, -TOWER_HALF_D - 0.16]} receiveShadow>
+        <boxGeometry args={[TOWER_WIDTH + 0.7, PIT_DEPTH, 0.28]} />
         <meshToonMaterial color={CARTOON_PALETTE.soilMid} gradientMap={toonMap} />
       </mesh>
-      {/* Left pit retaining wall */}
-      <mesh position={[-TOWER_HALF_W - 0.22, -PIT_DEPTH / 2, 0]} receiveShadow>
-        <boxGeometry args={[0.44, PIT_DEPTH, TOWER_DEPTH + 0.4]} />
-        <meshToonMaterial color={CARTOON_PALETTE.soilDeep} gradientMap={toonMap} />
-      </mesh>
-      {/* Right pit retaining wall */}
-      <mesh position={[TOWER_HALF_W + 0.22, -PIT_DEPTH / 2, 0]} receiveShadow>
-        <boxGeometry args={[0.44, PIT_DEPTH, TOWER_DEPTH + 0.4]} />
+      {[
+        { z: (-TOWER_HALF_D - 0.18 - 0.2) / 2, depth: TOWER_HALF_D - 0.02 },
+        { z: (3.4 + TOWER_HALF_D + 0.18) / 2, depth: TOWER_HALF_D + 0.18 - 3.4 },
+      ].map((wall, i) => (
+        <mesh key={`west-wall-${i}`} position={[-TOWER_HALF_W - 0.18, -PIT_DEPTH / 2, wall.z]} receiveShadow>
+          <boxGeometry args={[0.36, PIT_DEPTH, wall.depth]} />
+          <meshToonMaterial color={CARTOON_PALETTE.soilDeep} gradientMap={toonMap} />
+        </mesh>
+      ))}
+      <mesh position={[TOWER_HALF_W + 0.18, -PIT_DEPTH / 2, 0]} receiveShadow>
+        <boxGeometry args={[0.36, PIT_DEPTH, TOWER_DEPTH + 0.36]} />
         <meshToonMaterial color={CARTOON_PALETTE.soilDeep} gradientMap={toonMap} />
       </mesh>
 
-      {/* Solid diorama bedrock slab beneath the entire basement & island (Y = -7.6) */}
-      <mesh position={[0, -PIT_DEPTH - 0.55, -7.25]} receiveShadow>
-        <boxGeometry args={[80.6, 1.1, 41.5]} />
+      {/* Solid diorama bedrock plinth beneath entire island */}
+      <mesh position={[0, -PIT_DEPTH - 0.55, (backEdgeZ + frontEdgeZ) / 2]} receiveShadow>
+        <boxGeometry args={[islandHalfW * 2 + 0.6, 1.1, frontEdgeZ - backEdgeZ + 0.4]} />
         <meshToonMaterial color={CARTOON_PALETTE.bedrock} gradientMap={toonMap} />
       </mesh>
-      {/* Clean concrete basement pit floor pad at Y = -7.2 */}
-      <mesh position={[0, -PIT_DEPTH - 0.04, 0.5]} receiveShadow>
-        <boxGeometry args={[TOWER_HALF_W * 2 + 0.8, 0.12, TOWER_DEPTH + 2.2]} />
+      {/* Concrete basement pit floor slab at B2 bottom */}
+      <mesh position={[0, -PIT_DEPTH - 0.04, 0.2]} receiveShadow>
+        <boxGeometry args={[TOWER_WIDTH + 0.8, 0.12, TOWER_DEPTH + 1.2]} />
         <meshToonMaterial color="#64748b" gradientMap={toonMap} />
       </mesh>
 
-      {/* Ground level decorative stone plaza strip flanking the front tower entrance */}
-      <mesh position={[0, -0.04, TOWER_DEPTH / 2 + 1.25]} receiveShadow>
-        <boxGeometry args={[7.4, 0.14, 2.5]} />
+      {/* === 2. SOUTH LOBBY ENTRANCE PLAZA (ALIGNED WITH COLS 4..5, ROW 5) === */}
+      {/* Connecting sidewalk apron from tower South edge (Z=7.2) to street sidewalk (Z=9.4) */}
+      <mesh position={[0, -0.04, TOWER_HALF_D + 1.1]} receiveShadow>
+        <boxGeometry args={[TILE_SIZE * 2 + 1.2, 0.14, 2.25]} />
         <meshToonMaterial color={CARTOON_PALETTE.trimCream} gradientMap={toonMap} />
       </mesh>
-      {/* Cute planters flanking the lobby entrance bridge */}
-      {[-3.4, 3.4].map((px) => (
-        <group key={`planter-${px}`} position={[px, 0.2, TOWER_DEPTH / 2 + 1.1]}>
+      {/* Golden welcome strip leading directly into cols 4..5 */}
+      <mesh position={[0, 0.035, TOWER_HALF_D + 0.95]} receiveShadow>
+        <boxGeometry args={[TILE_SIZE * 2 - 0.3, 0.02, 1.9]} />
+        <meshToonMaterial color="#fde68a" gradientMap={toonMap} />
+      </mesh>
+      {/* Cute planters flanking the South entrance */}
+      {[-(TILE_SIZE + 0.45), TILE_SIZE + 0.45].map((px) => (
+        <group key={`planter-${px}`} position={[px, 0.2, TOWER_HALF_D + 1.05]}>
           <mesh castShadow receiveShadow>
-            <boxGeometry args={[0.7, 0.4, 1.5]} />
+            <boxGeometry args={[0.7, 0.4, 1.65]} />
             <meshToonMaterial color="#e2e8f0" gradientMap={toonMap} />
           </mesh>
           <mesh position={[0, 0.35, 0]} castShadow>
-            <boxGeometry args={[0.52, 0.35, 1.3]} />
+            <boxGeometry args={[0.52, 0.36, 1.42]} />
             <meshToonMaterial color={CARTOON_PALETTE.foliageB} gradientMap={toonMap} />
           </mesh>
         </group>
       ))}
 
-      {/* === 2. ASPHALT STREET, CROSSWALK, SIDEWALK & STREET LAMPS === */}
-      {/* Slim floating-cutaway street deck at Z = ROAD_Z (6.5) so B1-B3 remain unobstructed underneath */}
+      {/* === 3. SOUTH ASPHALT STREET, CROSSWALK, SIDEWALK & STREET LAMPS === */}
       <group position={[0, 0, ROAD_Z]}>
         {/* Main asphalt carriageway */}
         <mesh position={[0, -0.06, 0]} receiveShadow>
-          <boxGeometry args={[80, 0.16, 3.4]} />
+          <boxGeometry args={[islandHalfW * 2, 0.16, 3.4]} />
           <meshToonMaterial color={CARTOON_PALETTE.asphalt} gradientMap={toonMap} />
         </mesh>
-        {/* Back sidewalk curb (tower side) */}
+        {/* Tower-side sidewalk curb */}
         <mesh position={[0, -0.02, -2.05]} receiveShadow>
-          <boxGeometry args={[80, 0.22, 0.75]} />
+          <boxGeometry args={[islandHalfW * 2, 0.22, 0.78]} />
           <meshToonMaterial color={CARTOON_PALETTE.sidewalk} gradientMap={toonMap} />
         </mesh>
-        {/* Front sidewalk curb */}
+        {/* Far sidewalk curb */}
         <mesh position={[0, -0.02, 2.05]} receiveShadow>
-          <boxGeometry args={[80, 0.22, 0.75]} />
+          <boxGeometry args={[islandHalfW * 2, 0.22, 0.78]} />
           <meshToonMaterial color={CARTOON_PALETTE.sidewalk} gradientMap={toonMap} />
         </mesh>
         {/* Dashed yellow center lane markings */}
@@ -349,10 +377,10 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
             <meshToonMaterial color={CARTOON_PALETTE.roadStripe} gradientMap={toonMap} />
           </mesh>
         ))}
-        {/* Cartoon Zebra Crosswalk directly in front of tower lobby */}
+        {/* Cartoon Zebra Crosswalk directly aligned with cols 4..5 lobby entrance */}
         {[-1.1, -0.55, 0, 0.55, 1.1].map((cz, idx) => (
           <mesh key={`cw-${idx}`} position={[0, 0.032, cz]}>
-            <boxGeometry args={[3.4, 0.02, 0.32]} />
+            <boxGeometry args={[3.8, 0.02, 0.32]} />
             <meshToonMaterial color={CARTOON_PALETTE.crosswalk} gradientMap={toonMap} />
           </mesh>
         ))}
@@ -384,34 +412,34 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
         </group>
       ))}
 
-      {/* === 3. LEFT-SIDE CAR PARK RAMP & ENTRANCE GATE === */}
+      {/* === 4. WEST-SIDE CAR PARK RAMP & ENTRANCE GATE (X = -TOWER_WIDTH/2 - 2.6) === */}
       <group position={[RAMP_X, 0, 0]}>
-        {/* Approach driveway connecting road (Z=6.5) to ramp top (Z=4.4) */}
-        <mesh position={[0, -0.05, 4.9]} receiveShadow>
-          <boxGeometry args={[2.9, 0.18, 2.2]} />
+        {/* Approach driveway connecting South road (Z=11.4) to ramp crest (Z=8.4) */}
+        <mesh position={[0, -0.05, (ROAD_Z + rampCrestZ) / 2]} receiveShadow>
+          <boxGeometry args={[3.0, 0.18, ROAD_Z - rampCrestZ + 0.2]} />
           <meshToonMaterial color="#64748b" gradientMap={toonMap} />
         </mesh>
         {/* Sloped ramp descending into basement B1 */}
         <mesh
-          position={[0, -FLOOR_HEIGHT / 2 - 0.05, 1.8]}
-          rotation={[rampAngle, 0, 0]}
+          position={[0, -FLOOR_HEIGHT / 2 - 0.05, rampMidZ]}
+          rotation={[-rampAngle, 0, 0]}
           receiveShadow
           castShadow
         >
-          <boxGeometry args={[2.7, 0.22, rampLength]} />
+          <boxGeometry args={[2.8, 0.22, rampLength]} />
           <meshToonMaterial color="#64748b" gradientMap={toonMap} />
         </mesh>
-        {/* Yellow painted center chevron line on ramp */}
-        <mesh position={[0, -FLOOR_HEIGHT / 2 + 0.07, 1.8]} rotation={[rampAngle, 0, 0]}>
-          <boxGeometry args={[0.16, 0.03, rampLength - 0.8]} />
+        {/* Yellow center guide line on ramp */}
+        <mesh position={[0, -FLOOR_HEIGHT / 2 + 0.07, rampMidZ]} rotation={[-rampAngle, 0, 0]}>
+          <boxGeometry args={[0.16, 0.03, rampLength - 0.7]} />
           <meshToonMaterial color="#facc15" gradientMap={toonMap} />
         </mesh>
         {/* Left & Right safety curbs along ramp */}
-        {[-1.35, 1.35].map((cx) => (
+        {[-1.38, 1.38].map((cx) => (
           <mesh
             key={`rcurb-${cx}`}
-            position={[cx, -FLOOR_HEIGHT / 2 + 0.12, 1.8]}
-            rotation={[rampAngle, 0, 0]}
+            position={[cx, -FLOOR_HEIGHT / 2 + 0.12, rampMidZ]}
+            rotation={[-rampAngle, 0, 0]}
             castShadow
           >
             <boxGeometry args={[0.2, 0.36, rampLength]} />
@@ -419,17 +447,16 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
           </mesh>
         ))}
 
-        {/* Striped Yellow/Black Entrance Archway at top of ramp */}
-        <group position={[0, 0, 4.2]}>
-          <mesh position={[-1.5, 1.15, 0]} castShadow>
+        {/* Striped Yellow/Black Parking Gate Archway at crest of ramp */}
+        <group position={[0, 0, rampCrestZ]}>
+          <mesh position={[-1.52, 1.15, 0]} castShadow>
             <boxGeometry args={[0.26, 2.3, 0.26]} />
             <meshToonMaterial color="#334155" gradientMap={toonMap} />
           </mesh>
-          <mesh position={[1.5, 1.15, 0]} castShadow>
+          <mesh position={[1.52, 1.15, 0]} castShadow>
             <boxGeometry args={[0.26, 2.3, 0.26]} />
             <meshToonMaterial color="#334155" gradientMap={toonMap} />
           </mesh>
-          {/* Hazard striped overhead clearance bar */}
           {[-1.2, -0.6, 0, 0.6, 1.2].map((sx, idx) => (
             <mesh key={`haz-${idx}`} position={[sx, 2.15, 0]} castShadow>
               <boxGeometry args={[0.58, 0.34, 0.32]} />
@@ -439,12 +466,10 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
               />
             </mesh>
           ))}
-          {/* Boom barrier arm (slightly raised to welcome cars) */}
           <mesh position={[-0.35, 0.95, 0.22]} rotation={[0, 0, 0.28]} castShadow>
             <boxGeometry args={[2.1, 0.1, 0.08]} />
             <meshToonMaterial color="#ef4444" gradientMap={toonMap} />
           </mesh>
-          {/* Crisp Blue "P" Parking Signboard */}
           <mesh position={[0, 2.85, 0.04]} castShadow>
             <boxGeometry args={[1.35, 0.72, 0.14]} />
             <meshToonMaterial color="#0284c7" gradientMap={toonMap} />
@@ -457,31 +482,34 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
           )}
         </group>
 
-        {/* Basement horizontal connector tunnel deck at B1 leading into tower col 0 */}
-        <mesh position={[1.1, -FLOOR_HEIGHT - 0.05, -0.6]} receiveShadow>
-          <boxGeometry args={[4.4, 0.2, 2.8]} />
+        {/* Basement B1 horizontal tunnel connector into West side of tower */}
+        <mesh position={[1.3, -FLOOR_HEIGHT - 0.05, 1.6]} receiveShadow>
+          <boxGeometry args={[4.8, 0.2, 3.2]} />
           <meshToonMaterial color="#64748b" gradientMap={toonMap} />
+        </mesh>
+        {/* Lower B2 connector apron */}
+        <mesh position={[1.3, -FLOOR_HEIGHT * 2 - 0.05, 1.6]} receiveShadow>
+          <boxGeometry args={[4.8, 0.2, 3.2]} />
+          <meshToonMaterial color="#475569" gradientMap={toonMap} />
         </mesh>
       </group>
 
-      {/* === 4. CUTE LOW-POLY CARTOON TREES === */}
+      {/* === 5. CUTE LOW-POLY CARTOON TREES === */}
       {TREES.map((spec, idx) => (
         <CartoonTree key={`tree-${idx}`} spec={spec} toonMap={toonMap} />
       ))}
 
-      {/* === 5. SOFT PASTEL CITY HORIZON SILHOUETTES === */}
+      {/* === 6. SOFT PASTEL CITY HORIZON SILHOUETTES === */}
       {CITY_SILHOUETTES.map((b, idx) => (
         <group key={`city-${idx}`} position={[b.x, b.h / 2 - 0.1, b.z]}>
           <mesh receiveShadow>
             <boxGeometry args={[b.w, b.h, b.d]} />
             <meshToonMaterial color={b.color} gradientMap={toonMap} />
           </mesh>
-          {/* Subtle rooftop trim */}
           <mesh position={[0, b.h / 2 + 0.18, 0]}>
             <boxGeometry args={[b.w * 0.72, 0.36, b.d * 0.72]} />
             <meshToonMaterial color="#e2e8f0" gradientMap={toonMap} />
           </mesh>
-          {/* Glowing miniature pastel city windows */}
           {Array.from({ length: Math.min(4, Math.floor(b.h / 4.5)) }).map((_, rowIdx) => (
             <mesh
               key={`cwin-${rowIdx}`}
@@ -502,7 +530,7 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
         </group>
       ))}
 
-      {/* === 6. DRIFTING FLUFFY CARTOON CLOUDS === */}
+      {/* === 7. DRIFTING FLUFFY CARTOON CLOUDS === */}
       {CLOUDS.map((c, idx) => (
         <group
           key={`cloud-${idx}`}
@@ -531,13 +559,13 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
         </group>
       ))}
 
-      {/* === 7. SUN, MOON & TWINKLING NIGHT STARS === */}
-      <mesh ref={sunOrbRef} position={[20, 38, -44]}>
+      {/* === 8. SUN, MOON & TWINKLING NIGHT STARS === */}
+      <mesh ref={sunOrbRef} position={[20, 38, -48]}>
         <sphereGeometry args={[3.4, 18, 18]} />
         <meshBasicMaterial color="#fef08a" />
       </mesh>
 
-      <mesh ref={moonOrbRef} position={[-20, 36, -42]} visible={false}>
+      <mesh ref={moonOrbRef} position={[-20, 36, -46]} visible={false}>
         <sphereGeometry args={[2.4, 18, 18]} />
         <meshBasicMaterial color="#e0f2fe" />
       </mesh>

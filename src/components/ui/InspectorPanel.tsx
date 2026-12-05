@@ -1,13 +1,17 @@
 "use client";
 
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Ban,
   Car,
+  CheckCircle2,
   Clock,
   Coins,
-  Plus,
+  Compass,
+  Lightbulb,
   Smile,
   Sparkles,
   Trash2,
@@ -23,7 +27,7 @@ import {
   MIN_FLOOR,
   ROOM_DEFS,
 } from "@/game/constants";
-import { formatMoney, t } from "@/game/i18n";
+import { formatDirectionLabel, formatMoney, t } from "@/game/i18n";
 import type { LiftPolicy } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 
@@ -33,6 +37,7 @@ export function InspectorPanel() {
   const selected = useGameStore((s) => s.selected);
   const rooms = useGameStore((s) => s.rooms);
   const lifts = useGameStore((s) => s.lifts);
+  const people = useGameStore((s) => s.people);
   const funds = useGameStore((s) => s.funds);
   const stars = useGameStore((s) => s.stars);
   const sandboxMode = useGameStore((s) => s.sandboxMode);
@@ -41,8 +46,9 @@ export function InspectorPanel() {
   const setSelected = useGameStore((s) => s.setSelected);
   const demolishAt = useGameStore((s) => s.demolishAt);
   const setLiftPolicy = useGameStore((s) => s.setLiftPolicy);
-  const addLiftCar = useGameStore((s) => s.addLiftCar);
   const extendLiftShaft = useGameStore((s) => s.extendLiftShaft);
+  const setActiveFloor = useGameStore((s) => s.setActiveFloor);
+  const setCutawayEnabled = useGameStore((s) => s.setCutawayEnabled);
 
   if (!selected) return null;
 
@@ -56,13 +62,9 @@ export function InspectorPanel() {
     const occRatio = room.capacity > 0 ? Math.min(1, room.occupants / room.capacity) : 0;
     const satRounded = Math.round(room.satisfaction);
     const netDaily = room.dailyRevenue - def.dailyUpkeep;
-    const colSpan =
-      room.width > 1
-        ? `C${room.col + 1}–C${room.col + room.width}`
-        : `C${room.col + 1}`;
 
     return (
-      <aside className="fixed top-20 right-3 z-20 w-80 max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
+      <aside className="fixed top-20 right-3 z-20 w-80 max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div
           className="px-3.5 py-2.5 border-b-2 border-slate-800 flex items-center justify-between gap-2"
@@ -77,6 +79,7 @@ export function InspectorPanel() {
           <button
             type="button"
             onClick={() => setSelected(null)}
+            aria-label={t(language, "close")}
             className="toon-btn rounded-xl p-1 bg-white text-slate-800 hover:bg-slate-100 shrink-0"
           >
             <X className="w-4 h-4" />
@@ -85,16 +88,40 @@ export function InspectorPanel() {
 
         {/* Body */}
         <div className="p-3.5 space-y-3 overflow-y-auto text-xs text-slate-800">
-          {/* Location & Style Variant Badges */}
-          <div className="flex items-center justify-between gap-2">
+          {/* Bright Amber Disconnected Corridor Warning */}
+          {!room.connected && (
+            <div className="bg-amber-200 border-2 border-amber-700 rounded-xl p-2.5 flex items-start gap-2 text-amber-950 shadow-[0_2px_0_#b45309]">
+              <AlertTriangle className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
+              <span className="text-[11px] font-extrabold leading-snug">
+                {t(language, "disconnectedWarn")}
+              </span>
+            </div>
+          )}
+
+          {/* 2D Location, Footprint, Facing & Style Badges */}
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="px-2 py-1 rounded-xl bg-slate-800 text-white font-extrabold tabular-nums">
-              {formatFloorLabel(room.floor)} · {colSpan}
+              {formatFloorLabel(room.floor)} · ({room.col}, {room.row})
+            </span>
+            <span className="px-2 py-1 rounded-xl bg-indigo-100 border border-slate-800/30 font-extrabold text-indigo-950 tabular-nums">
+              {room.width}×{room.depth}
+            </span>
+            <span className="px-2 py-1 rounded-xl bg-sky-100 border border-slate-800/30 font-bold text-sky-950 flex items-center gap-1">
+              <Compass className="w-3 h-3 text-sky-700" />
+              {formatDirectionLabel(language, room.facing)}
             </span>
             <span className="px-2 py-1 rounded-xl bg-amber-100 border border-slate-800/30 font-bold text-slate-800 flex items-center gap-1">
               <Sparkles className="w-3 h-3 text-amber-600" />
               {t(language, "styleVariant")} #{room.variant + 1}
             </span>
           </div>
+
+          {room.connected && !def.walkable && (
+            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-100 border border-emerald-400 text-[10px] font-extrabold text-emerald-800">
+              <CheckCircle2 className="w-3 h-3" />
+              <span>{t(language, "connectedOk")}</span>
+            </div>
+          )}
 
           <p className="text-[11px] text-slate-600 leading-snug">{roomDesc}</p>
 
@@ -186,7 +213,7 @@ export function InspectorPanel() {
           <button
             type="button"
             onClick={() => {
-              demolishAt(room.floor, room.col);
+              demolishAt(room.floor, room.col, room.row);
               setSelected(null);
             }}
             className="toon-btn w-full rounded-xl py-2 bg-rose-400 hover:bg-rose-500 text-white font-extrabold flex items-center justify-center gap-1.5"
@@ -199,16 +226,23 @@ export function InspectorPanel() {
     );
   }
 
-  // Lift Shaft Inspector
+  // Single-Car Lift Well Inspector
   const lift = lifts.find((l) => l.id === selected.id);
   if (!lift) return null;
 
   const liftDef = LIFT_DEFS[lift.type];
   const liftTitle = language === "zh" ? liftDef.labelZh : liftDef.labelEn;
   const maxUnlockedFloor = getMaxUnlockedFloor(stars, sandboxMode);
+  const car = lift.car;
+  const queues = new Map<number, number>();
+  for (const person of people) {
+    if (person.state === "waiting_lift" && person.waitingShaftId === lift.id) {
+      const floor = Math.round(person.floor);
+      queues.set(floor, (queues.get(floor) ?? 0) + 1);
+    }
+  }
+  const loadRatio = car.capacity > 0 ? Math.min(1, car.passengerIds.length / car.capacity) : 0;
 
-  const canAddCar =
-    lift.cars.length < liftDef.maxCars && (sandboxMode || funds >= liftDef.addCarCost);
   const canExtendUp =
     lift.maxFloor < maxUnlockedFloor && (sandboxMode || funds >= liftDef.extendCost);
   const canExtendDown =
@@ -220,6 +254,14 @@ export function InspectorPanel() {
       : lift.avgWaitSec <= 20
         ? "text-amber-700"
         : "text-rose-700";
+
+  const dirSymbol = car.direction > 0 ? "↑" : car.direction < 0 ? "↓" : "•";
+  const stateBadge =
+    car.state === "moving"
+      ? { label: t(language, "stateMoving"), cls: "bg-sky-200 text-sky-900" }
+      : car.state === "doors_open"
+        ? { label: t(language, "stateDoorsOpen"), cls: "bg-emerald-200 text-emerald-900" }
+        : { label: t(language, "stateIdle"), cls: "bg-slate-200 text-slate-700" };
 
   return (
     <aside className="fixed top-20 right-3 z-20 w-84 max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
@@ -237,8 +279,13 @@ export function InspectorPanel() {
             )}
           </div>
           <div className="min-w-0">
-            <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-800/80">
-              {t(language, "inspectorTitleLift")} · C{lift.col + 1}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-800/80 tabular-nums">
+                ({lift.col}, {lift.row})
+              </span>
+              <span className="px-1.5 py-0 rounded-md bg-slate-900 text-amber-300 text-[9px] font-extrabold">
+                {t(language, "singleCarPerWell")}
+              </span>
             </div>
             <h2 className="font-extrabold text-sm text-slate-950 truncate">{liftTitle}</h2>
           </div>
@@ -246,6 +293,7 @@ export function InspectorPanel() {
         <button
           type="button"
           onClick={() => setSelected(null)}
+          aria-label={t(language, "close")}
           className="toon-btn rounded-xl p-1 bg-white text-slate-800 hover:bg-slate-100 shrink-0"
         >
           <X className="w-4 h-4" />
@@ -254,7 +302,80 @@ export function InspectorPanel() {
 
       {/* Scrollable Body */}
       <div className="p-3 space-y-3 overflow-y-auto text-xs text-slate-800">
+        {/* Live Single Cabin Status Card */}
+        <div className="bg-white border-2 border-slate-800 rounded-xl p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">
+              {t(language, "cabinStatus")}
+            </span>
+            <div className="flex items-center gap-1">
+              {car.isFull && (
+                <span className="px-1.5 py-0.5 rounded-md bg-rose-500 text-white text-[10px] font-black animate-pulse">
+                  {t(language, "cabinFullBadge")}
+                </span>
+              )}
+              <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold ${stateBadge.cls}`}>
+                {stateBadge.label}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="px-2 py-0.5 rounded-lg bg-slate-900 text-amber-300 font-black text-xs tabular-nums">
+                {formatFloorLabel(Math.round(car.currentFloor))} {dirSymbol}
+              </span>
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-sky-100 border border-sky-300 text-[10px] font-extrabold text-sky-900">
+                <Compass className="w-3 h-3 text-sky-700" />
+                {t(language, "doorFacing")}: {formatDirectionLabel(language, lift.doorFacing)}
+              </span>
+            </div>
+          </div>
+
+          {/* Live Cabin Load Bar */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-extrabold">
+              <span className="flex items-center gap-1 text-slate-700">
+                <Users className="w-3.5 h-3.5 text-indigo-600" />
+                {t(language, "cabinLoad")}
+              </span>
+              <span
+                className={`tabular-nums ${car.isFull ? "text-rose-600 font-black" : "text-slate-900"}`}
+              >
+                {car.passengerIds.length} / {car.capacity}
+              </span>
+            </div>
+            <div className="h-2.5 bg-slate-100 border border-slate-800/30 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-200 ${
+                  car.isFull
+                    ? "bg-rose-500"
+                    : loadRatio >= 0.7
+                      ? "bg-amber-400"
+                      : "bg-emerald-400"
+                }`}
+                style={{ width: `${Math.round(loadRatio * 100)}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
         {/* Live Telemetry Grid */}
+        <section className="bg-amber-50 border-2 border-slate-800 rounded-xl p-2.5 space-y-2">
+          <h3 className="font-extrabold text-[11px]">{t(language, "liveQueuesTitle")}</h3>
+          {queues.size === 0 ? (
+            <p className="text-[11px] text-slate-600">{t(language, "noActiveQueues")}</p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {[...queues].sort(([a], [b]) => b - a).map(([floor, count]) => (
+                <button key={floor} type="button" onClick={() => { setActiveFloor(floor); setCutawayEnabled(true); }} title={t(language, "clickFloorToJump")} className="toon-btn rounded-lg px-2 py-1 bg-white font-bold">
+                  {formatFloorLabel(floor)} · {count} {t(language, "waitingQueue")}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
         <div className="grid grid-cols-2 gap-1.5">
           <div className="bg-white border-2 border-slate-800 rounded-xl px-2.5 py-1.5">
             <div className="text-[10px] font-bold text-slate-500">
@@ -264,12 +385,27 @@ export function InspectorPanel() {
               {formatFloorLabel(lift.minFloor)} → {formatFloorLabel(lift.maxFloor)}
             </div>
           </div>
-          <div className="bg-white border-2 border-slate-800 rounded-xl px-2.5 py-1.5">
-            <div className="text-[10px] font-bold text-slate-500">
-              {t(language, "carsInShaft")}
+          <div
+            className={`border-2 rounded-xl px-2.5 py-1.5 ${
+              lift.fullRejectionsToday > 0
+                ? "bg-rose-50 border-rose-500"
+                : "bg-white border-slate-800"
+            }`}
+          >
+            <div className="text-[10px] font-bold text-slate-500 flex items-center gap-1">
+              <Ban
+                className={`w-3 h-3 ${
+                  lift.fullRejectionsToday > 0 ? "text-rose-600" : "text-slate-400"
+                }`}
+              />
+              {t(language, "fullRejectionsToday")}
             </div>
-            <div className="font-extrabold text-sm text-slate-900 tabular-nums">
-              {lift.cars.length} / {liftDef.maxCars}
+            <div
+              className={`font-extrabold text-sm tabular-nums ${
+                lift.fullRejectionsToday > 0 ? "text-rose-700" : "text-slate-900"
+              }`}
+            >
+              {lift.fullRejectionsToday}
             </div>
           </div>
           <div className="bg-white border-2 border-slate-800 rounded-xl px-2.5 py-1.5">
@@ -311,6 +447,7 @@ export function InspectorPanel() {
                   key={pol}
                   type="button"
                   onClick={() => setLiftPolicy(lift.id, pol)}
+                  aria-pressed={isSelected}
                   className={`toon-btn rounded-xl px-2.5 py-2 text-left transition-colors ${
                     isSelected
                       ? "bg-amber-300 text-slate-950"
@@ -323,7 +460,7 @@ export function InspectorPanel() {
                     </span>
                     {isSelected && (
                       <span className="px-1.5 py-0.5 rounded-md bg-slate-900 text-amber-300 text-[9px] font-extrabold uppercase">
-                        ON
+                        {t(language, "enabled")}
                       </span>
                     )}
                   </div>
@@ -336,34 +473,11 @@ export function InspectorPanel() {
           </div>
         </div>
 
-        {/* Shaft Upgrade Actions */}
+        {/* Shaft Span Extension Actions */}
         <div className="space-y-1.5">
           <div className="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">
             {t(language, "upgrades")}
           </div>
-
-          <button
-            type="button"
-            disabled={!canAddCar}
-            onClick={() => addLiftCar(lift.id)}
-            className={`toon-btn w-full rounded-xl px-3 py-2 font-extrabold flex items-center justify-between ${
-              canAddCar
-                ? "bg-emerald-300 hover:bg-emerald-400 text-slate-950"
-                : "bg-slate-200 text-slate-500 cursor-not-allowed opacity-70"
-            }`}
-          >
-            <span className="flex items-center gap-1.5">
-              <Plus className="w-4 h-4" />
-              {lift.cars.length >= liftDef.maxCars
-                ? t(language, "maxCarsReached")
-                : t(language, "addLiftCar")}
-            </span>
-            {lift.cars.length < liftDef.maxCars && (
-              <span className="tabular-nums text-[11px]">
-                {sandboxMode ? t(language, "free") : formatMoney(liftDef.addCarCost)}
-              </span>
-            )}
-          </button>
 
           <div className="grid grid-cols-2 gap-1.5">
             <button
@@ -404,50 +518,11 @@ export function InspectorPanel() {
               </span>
             </button>
           </div>
-        </div>
 
-        {/* Individual Cabin Mini-List */}
-        <div className="space-y-1.5">
-          <div className="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">
-            {t(language, "cabinStatus")}
-          </div>
-          <div className="space-y-1">
-            {lift.cars.map((car, idx) => {
-              const dirSymbol = car.direction > 0 ? "↑" : car.direction < 0 ? "↓" : "•";
-              const stateBadge =
-                car.state === "moving"
-                  ? { label: t(language, "stateMoving"), cls: "bg-sky-200 text-sky-900" }
-                  : car.state === "doors_open"
-                    ? { label: t(language, "stateDoorsOpen"), cls: "bg-emerald-200 text-emerald-900" }
-                    : { label: t(language, "stateIdle"), cls: "bg-slate-200 text-slate-700" };
-
-              return (
-                <div
-                  key={car.id}
-                  className="bg-white border-2 border-slate-800 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2"
-                >
-                  <div className="flex items-center gap-1.5 font-extrabold">
-                    <span className="text-slate-900">
-                      {t(language, "cabinLabel")} #{idx + 1}
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded-md bg-slate-800 text-white text-[10px] tabular-nums">
-                      {formatFloorLabel(Math.round(car.currentFloor))} {dirSymbol}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-bold text-slate-700 tabular-nums flex items-center gap-0.5">
-                      <Users className="w-3 h-3 text-slate-500" />
-                      {car.passengerIds.length}/{car.capacity}
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold ${stateBadge.cls}`}
-                    >
-                      {stateBadge.label}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
+          {/* Side-by-Side Lift Bank Tip Pill */}
+          <div className="bg-amber-50 border border-amber-300 rounded-xl px-2.5 py-2 flex items-start gap-1.5 text-[11px] font-bold text-amber-950 leading-snug">
+            <Lightbulb className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+            <span>{t(language, "capacityTip")}</span>
           </div>
         </div>
 
@@ -455,7 +530,7 @@ export function InspectorPanel() {
         <button
           type="button"
           onClick={() => {
-            demolishAt(lift.minFloor, lift.col);
+            demolishAt(lift.minFloor, lift.col, lift.row);
             setSelected(null);
           }}
           className="toon-btn w-full rounded-xl py-1.5 bg-rose-400 hover:bg-rose-500 text-white font-extrabold flex items-center justify-center gap-1.5"

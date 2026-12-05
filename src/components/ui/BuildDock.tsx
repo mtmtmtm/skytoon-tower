@@ -5,9 +5,12 @@ import {
   AlertTriangle,
   ArrowUpDown,
   Briefcase,
+  Building2,
   Camera,
   Car,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   DoorOpen,
   Eye,
   Flame,
@@ -15,13 +18,21 @@ import {
   Grid3X3,
   Heart,
   Home,
+  Layers,
   MousePointer2,
+  Route,
   ShoppingBag,
   Trash2,
   Utensils,
   Zap,
 } from "lucide-react";
-import { formatFloorLabel, LIFT_DEFS, ROOM_DEFS } from "@/game/constants";
+import {
+  formatFloorLabel,
+  getMaxUnlockedFloor,
+  LIFT_DEFS,
+  MIN_FLOOR,
+  ROOM_DEFS,
+} from "@/game/constants";
 import { formatCompactMoney, formatMoney, t } from "@/game/i18n";
 import type { BuildTool, CameraPreset, OverlayMode } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
@@ -49,14 +60,24 @@ const TOOL_ITEMS: ToolItem[] = [
     tool: "demolish",
     group: "tools",
     labelKey: "toolDemolish",
+    shortcut: "X",
     swatch: "#fda4af",
     icon: <Trash2 className="w-4 h-4 text-rose-900" />,
+  },
+  {
+    tool: "corridor",
+    group: "zones",
+    labelKey: "toolCorridor",
+    shortcut: "2",
+    swatch: ROOM_DEFS.corridor.color,
+    icon: <Route className="w-4 h-4 text-slate-800" />,
+    cost: ROOM_DEFS.corridor.cost,
   },
   {
     tool: "lobby",
     group: "zones",
     labelKey: "toolLobby",
-    shortcut: "1",
+    shortcut: "3",
     swatch: ROOM_DEFS.lobby.color,
     icon: <DoorOpen className="w-4 h-4 text-amber-900" />,
     cost: ROOM_DEFS.lobby.cost,
@@ -65,7 +86,7 @@ const TOOL_ITEMS: ToolItem[] = [
     tool: "carpark",
     group: "zones",
     labelKey: "toolCarpark",
-    shortcut: "2",
+    shortcut: "4",
     swatch: ROOM_DEFS.carpark.color,
     icon: <Car className="w-4 h-4 text-slate-900" />,
     cost: ROOM_DEFS.carpark.cost,
@@ -74,7 +95,7 @@ const TOOL_ITEMS: ToolItem[] = [
     tool: "mall",
     group: "zones",
     labelKey: "toolMall",
-    shortcut: "3",
+    shortcut: "5",
     swatch: ROOM_DEFS.mall.color,
     icon: <ShoppingBag className="w-4 h-4 text-pink-950" />,
     cost: ROOM_DEFS.mall.cost,
@@ -83,7 +104,7 @@ const TOOL_ITEMS: ToolItem[] = [
     tool: "foodcourt",
     group: "zones",
     labelKey: "toolFoodcourt",
-    shortcut: "4",
+    shortcut: "6",
     swatch: ROOM_DEFS.foodcourt.color,
     icon: <Utensils className="w-4 h-4 text-orange-950" />,
     cost: ROOM_DEFS.foodcourt.cost,
@@ -92,7 +113,7 @@ const TOOL_ITEMS: ToolItem[] = [
     tool: "commercial",
     group: "zones",
     labelKey: "toolCommercial",
-    shortcut: "5",
+    shortcut: "7",
     swatch: ROOM_DEFS.commercial.color,
     icon: <Briefcase className="w-4 h-4 text-sky-950" />,
     cost: ROOM_DEFS.commercial.cost,
@@ -101,7 +122,7 @@ const TOOL_ITEMS: ToolItem[] = [
     tool: "residential",
     group: "zones",
     labelKey: "toolResidential",
-    shortcut: "6",
+    shortcut: "8",
     swatch: ROOM_DEFS.residential.color,
     icon: <Home className="w-4 h-4 text-emerald-950" />,
     cost: ROOM_DEFS.residential.cost,
@@ -110,7 +131,7 @@ const TOOL_ITEMS: ToolItem[] = [
     tool: "stairs",
     group: "transit",
     labelKey: "toolStairs",
-    shortcut: "7",
+    shortcut: "9",
     swatch: ROOM_DEFS.stairs.color,
     icon: <Footprints className="w-4 h-4 text-indigo-950" />,
     cost: ROOM_DEFS.stairs.cost,
@@ -119,7 +140,7 @@ const TOOL_ITEMS: ToolItem[] = [
     tool: "lift_standard",
     group: "transit",
     labelKey: "toolLiftStd",
-    shortcut: "8",
+    shortcut: "0",
     swatch: LIFT_DEFS.standard.color,
     icon: <ArrowUpDown className="w-4 h-4 text-amber-950" />,
     cost: LIFT_DEFS.standard.baseCost,
@@ -128,7 +149,7 @@ const TOOL_ITEMS: ToolItem[] = [
     tool: "lift_express",
     group: "transit",
     labelKey: "toolLiftExp",
-    shortcut: "9",
+    shortcut: "-",
     swatch: LIFT_DEFS.express.color,
     icon: <Zap className="w-4 h-4 text-sky-950" />,
     cost: LIFT_DEFS.express.baseCost,
@@ -156,34 +177,51 @@ export function BuildDock() {
   const cameraPreset = useGameStore((s) => s.cameraPreset);
   const hoveredCell = useGameStore((s) => s.hoveredCell);
   const funds = useGameStore((s) => s.funds);
+  const stars = useGameStore((s) => s.stars);
   const sandboxMode = useGameStore((s) => s.sandboxMode);
   const language = useGameStore((s) => s.language);
   const rooms = useGameStore((s) => s.rooms);
   const lifts = useGameStore((s) => s.lifts);
+  const metrics = useGameStore((s) => s.metrics);
+  const activeFloor = useGameStore((s) => s.activeFloor);
+  const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
+  const showDashboard = useGameStore((s) => s.showDashboard);
 
   const setTool = useGameStore((s) => s.setTool);
   const setOverlayMode = useGameStore((s) => s.setOverlayMode);
   const setCameraPreset = useGameStore((s) => s.setCameraPreset);
+  const setActiveFloor = useGameStore((s) => s.setActiveFloor);
+  const stepActiveFloor = useGameStore((s) => s.stepActiveFloor);
+  const toggleCutaway = useGameStore((s) => s.toggleCutaway);
   const canPlaceAt = useGameStore((s) => s.canPlaceAt);
 
   const [hoveredTool, setHoveredTool] = useState<ToolItem | null>(null);
 
-  // Hovered cell status evaluation
+  const maxUnlockedFloor = getMaxUnlockedFloor(stars, sandboxMode);
+  const floorList: number[] = [];
+  for (let f = maxUnlockedFloor; f >= MIN_FLOOR; f--) {
+    floorList.push(f);
+  }
+
+  // Hovered cell status evaluation (2D floorplate: floor, col, row)
   let hoverPill: ReactNode = null;
   if (hoveredCell && activeTool !== "select") {
     const floorText = formatFloorLabel(hoveredCell.floor);
-    const colText = `C${hoveredCell.col + 1}`;
+    const coordText = `(${hoveredCell.col}, ${hoveredCell.row})`;
 
     if (activeTool === "demolish") {
       const hitRoom = rooms.find(
         (r) =>
           r.floor === hoveredCell.floor &&
           hoveredCell.col >= r.col &&
-          hoveredCell.col < r.col + r.width
+          hoveredCell.col < r.col + r.width &&
+          hoveredCell.row >= r.row &&
+          hoveredCell.row < r.row + r.depth
       );
       const hitLift = lifts.find(
         (l) =>
           l.col === hoveredCell.col &&
+          l.row === hoveredCell.row &&
           hoveredCell.floor >= l.minFloor &&
           hoveredCell.floor <= l.maxFloor
       );
@@ -205,7 +243,7 @@ export function BuildDock() {
           }`}
         >
           <span className="px-1.5 py-0.5 rounded-lg bg-slate-800 text-white text-[11px] tabular-nums">
-            {floorText} · {colText}
+            {floorText} · {coordText}
           </span>
           <Trash2 className="w-3.5 h-3.5" />
           <span>
@@ -214,7 +252,7 @@ export function BuildDock() {
         </div>
       );
     } else {
-      const check = canPlaceAt(activeTool, hoveredCell.floor, hoveredCell.col);
+      const check = canPlaceAt(activeTool, hoveredCell.floor, hoveredCell.col, hoveredCell.row);
       const reason = language === "zh" ? check.reasonZh : check.reasonEn;
       const costText = sandboxMode
         ? t(language, "free")
@@ -229,7 +267,7 @@ export function BuildDock() {
           }`}
         >
           <span className="px-1.5 py-0.5 rounded-lg bg-slate-800 text-white text-[11px] tabular-nums">
-            {floorText} · {colText}
+            {floorText} · {coordText}
           </span>
           {check.ok ? (
             <>
@@ -241,7 +279,7 @@ export function BuildDock() {
           ) : (
             <>
               <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
-              <span>{reason ?? "Blocked"}</span>
+              <span>{reason ?? t(language, "blocked")}</span>
             </>
           )}
         </div>
@@ -273,14 +311,17 @@ export function BuildDock() {
       return {
         title: language === "zh" ? def.labelZh : def.labelEn,
         desc: language === "zh" ? def.descZh : def.descEn,
-        meta: `${t(language, "upkeepLabel")} ${formatMoney(def.dailyUpkeepPerCar)}${t(language, "perDay")}`,
+        meta: `1×1 · ${t(language, "singleCarWellShort")} · ${t(language, "upkeepLabel")} ${formatMoney(def.dailyUpkeep)}${t(language, "perDay")}`,
       };
     }
     const def = ROOM_DEFS[item.tool];
+    const footprint = `${def.width}×${def.depth}`;
+    const range = `${t(language, "floorRange")} ${formatFloorLabel(def.minFloor)}–${formatFloorLabel(def.maxFloor)}`;
+    const extraHint = !def.walkable ? ` · ${t(language, "corridorConnectHint")}` : "";
     return {
       title: language === "zh" ? def.labelZh : def.labelEn,
-      desc: language === "zh" ? def.descZh : def.descEn,
-      meta: `${t(language, "floorRange")} ${formatFloorLabel(def.minFloor)}–${formatFloorLabel(def.maxFloor)} · ${t(language, "widthCols")} ${def.width}`,
+      desc: `${language === "zh" ? def.descZh : def.descEn}${extraHint}`,
+      meta: `${t(language, "footprintLabel")} ${footprint} · ${range}`,
     };
   };
 
@@ -299,11 +340,14 @@ export function BuildDock() {
               key={item.tool}
               type="button"
               onClick={() => setTool(item.tool)}
+              aria-pressed={isActive}
+              onFocus={() => setHoveredTool(item)}
+              onBlur={() => setHoveredTool(null)}
               onMouseEnter={() => setHoveredTool(item)}
               onMouseLeave={() =>
                 setHoveredTool((curr) => (curr?.tool === item.tool ? null : curr))
               }
-              className={`toon-btn rounded-xl px-2 py-1.5 min-w-[60px] flex flex-col items-center gap-0.5 relative ${
+              className={`toon-btn rounded-xl px-2 py-1.5 min-w-[58px] flex flex-col items-center gap-0.5 relative ${
                 isActive
                   ? "bg-amber-300 -translate-y-1 ring-2 ring-slate-900"
                   : "bg-white hover:bg-amber-50"
@@ -346,92 +390,219 @@ export function BuildDock() {
   const hoveredTip = hoveredTool ? getTooltipMeta(hoveredTool) : null;
 
   return (
-    <div className="fixed bottom-2.5 left-2.5 right-2.5 z-30 pointer-events-none flex flex-col items-center gap-2">
-      {/* Row above dock: Tool Tooltip / Hovered Cell Pill (center) + Overlay & Camera Controls (right) */}
-      <div className="w-full flex flex-wrap items-end justify-between gap-2 px-0.5">
-        {/* Left spacer on wide screens to keep hover pill nicely centered */}
-        <div className="hidden lg:block lg:flex-1" />
-
-        {/* Center Info Pill: Dock Hover Card takes priority over Canvas Hover Cell */}
-        <div className="flex justify-center flex-1 min-w-[200px]">
-          {hoveredTip ? (
-            <div className="pointer-events-none toon-panel bg-[#fffdf7] rounded-2xl px-3.5 py-2 max-w-sm text-left">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-extrabold text-xs text-slate-900">{hoveredTip.title}</span>
-                {hoveredTip.meta && (
-                  <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 whitespace-nowrap">
-                    {hoveredTip.meta}
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-600 leading-snug mt-0.5">{hoveredTip.desc}</p>
-            </div>
-          ) : (
-            hoverPill
-          )}
-        </div>
-
-        {/* Right Floating Cluster: Overlay Mode + Camera Presets */}
-        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5 lg:flex-1">
-          {/* Overlay Mode Switcher */}
-          <div className="toon-panel bg-[#fffdf7] rounded-2xl p-1 flex items-center gap-1">
-            <span className="text-[10px] font-extrabold uppercase text-slate-500 pl-1.5 pr-0.5 hidden sm:inline">
-              {t(language, "overlayLabel")}
+    <>
+      {/* Floating Vertical Elevator Floor Control Pod */}
+      <aside
+        className={`fixed top-1/2 -translate-y-1/2 z-20 pointer-events-auto transition-all duration-200 ${
+          showDashboard ? "hidden sm:flex left-[22.25rem]" : "flex left-3"
+        }`}
+      >
+        <div className="toon-panel bg-[#fffdf7] rounded-2xl p-2 w-[82px] flex flex-col items-center gap-1.5">
+          {/* Slice Cutaway vs Full Tower Toggle */}
+          <button
+            type="button"
+            onClick={toggleCutaway}
+            aria-pressed={cutawayEnabled}
+            title={t(language, "cutawayToggleHint")}
+            className={`toon-btn w-full rounded-xl px-1.5 py-1.5 flex flex-col items-center gap-0.5 text-[10px] font-extrabold leading-tight ${
+              cutawayEnabled
+                ? "bg-sky-300 text-slate-950 hover:bg-sky-400"
+                : "bg-indigo-500 text-white hover:bg-indigo-600"
+            }`}
+          >
+            {cutawayEnabled ? (
+              <Layers className="w-3.5 h-3.5" />
+            ) : (
+              <Building2 className="w-3.5 h-3.5" />
+            )}
+            <span className="text-center">
+              {cutawayEnabled ? t(language, "cutawayOn") : t(language, "cutawayOff")}
             </span>
-            {OVERLAY_OPTIONS.map((opt) => {
-              const active = overlayMode === opt.mode;
-              return (
-                <button
-                  key={opt.mode}
-                  type="button"
-                  onClick={() => setOverlayMode(opt.mode)}
-                  className={`toon-btn rounded-xl px-2 py-1 text-[11px] font-extrabold flex items-center gap-1 ${
-                    active
-                      ? "bg-indigo-500 text-white"
-                      : "bg-white text-slate-700 hover:bg-slate-100"
-                  }`}
-                >
-                  {opt.icon}
-                  <span className="hidden md:inline">{t(language, opt.labelKey)}</span>
-                </button>
-              );
-            })}
+          </button>
+
+          {/* Up (+1F / E) Button */}
+          <button
+            type="button"
+            disabled={activeFloor >= maxUnlockedFloor}
+            onClick={() => stepActiveFloor(1)}
+            title={t(language, "floorUpHint")}
+            className={`toon-btn w-full rounded-xl py-1 flex items-center justify-center gap-0.5 text-[10px] font-extrabold ${
+              activeFloor >= maxUnlockedFloor
+                ? "bg-slate-200 text-slate-400 cursor-not-allowed opacity-70"
+                : "bg-amber-200 hover:bg-amber-300 text-slate-900"
+            }`}
+          >
+            <ChevronUp className="w-4 h-4" />
+            <span className="px-1 rounded bg-slate-800/85 text-white text-[9px] leading-tight">
+              E
+            </span>
+          </button>
+
+          {/* Bold Elevator Floor Readout */}
+          <div className="w-full rounded-xl bg-slate-900 border-2 border-slate-800 py-1.5 px-1 text-center shadow-inner">
+            <div className="text-[9px] font-bold uppercase tracking-wider text-sky-300/80 leading-none">
+              {t(language, "floorControlTitle")}
+            </div>
+            <div className="text-lg font-black text-amber-300 tabular-nums leading-tight mt-0.5">
+              {formatFloorLabel(activeFloor)}
+            </div>
           </div>
 
-          {/* Camera Angle Presets */}
-          <div className="toon-panel bg-[#fffdf7] rounded-2xl p-1 flex items-center gap-1">
-            <Camera className="w-3.5 h-3.5 text-slate-600 ml-1 hidden sm:block" />
-            {CAMERA_OPTIONS.map((cam) => {
-              const active = cameraPreset === cam.preset;
+          {/* Down (-1F / Q) Button */}
+          <button
+            type="button"
+            disabled={activeFloor <= MIN_FLOOR}
+            onClick={() => stepActiveFloor(-1)}
+            title={t(language, "floorDownHint")}
+            className={`toon-btn w-full rounded-xl py-1 flex items-center justify-center gap-0.5 text-[10px] font-extrabold ${
+              activeFloor <= MIN_FLOOR
+                ? "bg-slate-200 text-slate-400 cursor-not-allowed opacity-70"
+                : "bg-amber-200 hover:bg-amber-300 text-slate-900"
+            }`}
+          >
+            <ChevronDown className="w-4 h-4" />
+            <span className="px-1 rounded bg-slate-800/85 text-white text-[9px] leading-tight">
+              Q
+            </span>
+          </button>
+
+          {/* Scrollable Quick Floor Strip with Live Queue Dots */}
+          <div className="w-full max-h-44 overflow-y-auto flex flex-col gap-1 pr-0.5 pt-0.5 border-t border-slate-200">
+            {floorList.map((f) => {
+              const isCurrent = f === activeFloor;
+              const stats = metrics.floorStats[f];
+              const waiting = stats?.waitingCount ?? 0;
+              const maxQ = stats?.maxQueueLength ?? 0;
+              const isHeavy = waiting >= 4 || maxQ >= 4;
+
               return (
                 <button
-                  key={cam.preset}
+                  key={f}
                   type="button"
-                  onClick={() => setCameraPreset(cam.preset)}
-                  className={`toon-btn rounded-xl px-2 py-1 text-[11px] font-extrabold whitespace-nowrap ${
-                    active
-                      ? "bg-sky-400 text-slate-950"
-                      : "bg-white text-slate-700 hover:bg-sky-50"
+                  onClick={() => setActiveFloor(f)}
+                  aria-pressed={isCurrent}
+                  title={
+                    waiting > 0
+                      ? `${formatFloorLabel(f)} · ${waiting} ${t(language, "queueWaitingShort")}`
+                      : formatFloorLabel(f)
+                  }
+                  className={`w-full rounded-lg px-1.5 py-0.5 text-[11px] font-extrabold tabular-nums flex items-center justify-between border transition-colors ${
+                    isCurrent
+                      ? "bg-amber-300 border-slate-900 text-slate-950 shadow-[0_1px_0_#1e293b]"
+                      : "bg-white border-slate-300 text-slate-700 hover:bg-sky-50 hover:border-slate-700"
                   }`}
                 >
-                  {t(language, cam.labelKey)}
+                  <span>{formatFloorLabel(f)}</span>
+                  {waiting > 0 ? (
+                    <span
+                      className={`inline-flex items-center gap-0.5 text-[9px] font-black px-1 rounded-full ${
+                        isHeavy
+                          ? "bg-rose-500 text-white animate-pulse"
+                          : "bg-amber-400 text-slate-950"
+                      }`}
+                    >
+                      {waiting}
+                    </span>
+                  ) : (
+                    <span className="w-1.5 h-1.5 rounded-full bg-slate-200" />
+                  )}
                 </button>
               );
             })}
           </div>
         </div>
-      </div>
+      </aside>
 
-      {/* Main Cartoon Build Dock */}
-      <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-3 py-2 max-w-full overflow-x-auto">
-        <div className="flex items-end gap-3 w-max">
-          {renderGroup("catTools", toolsGroup)}
-          <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
-          {renderGroup("catZones", zonesGroup)}
-          <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
-          {renderGroup("catTransit", transitGroup)}
+      {/* Bottom Dock Container */}
+      <div className="fixed bottom-2.5 left-2.5 right-2.5 z-30 pointer-events-none flex flex-col items-center gap-2">
+        {/* Row above dock: Tool Tooltip / Hovered Cell Pill (center) + Overlay & Camera Controls (right) */}
+        <div className="w-full flex flex-wrap items-end justify-between gap-2 px-0.5">
+          {/* Left spacer on wide screens to keep hover pill nicely centered */}
+          <div className="hidden lg:block lg:flex-1" />
+
+          {/* Center Info Pill: Dock Hover Card takes priority over Canvas Hover Cell */}
+          <div className="flex justify-center flex-1 min-w-[200px]">
+            {hoveredTip ? (
+              <div className="pointer-events-none toon-panel bg-[#fffdf7] rounded-2xl px-3.5 py-2 max-w-md text-left">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-extrabold text-xs text-slate-900">{hoveredTip.title}</span>
+                  {hoveredTip.meta && (
+                    <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 whitespace-nowrap">
+                      {hoveredTip.meta}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-600 leading-snug mt-0.5">{hoveredTip.desc}</p>
+              </div>
+            ) : (
+              hoverPill
+            )}
+          </div>
+
+          {/* Right Floating Cluster: Overlay Mode + Camera Presets */}
+          <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5 lg:flex-1">
+            {/* Overlay Mode Switcher */}
+            <div className="toon-panel bg-[#fffdf7] rounded-2xl p-1 flex items-center gap-1">
+              <span className="text-[10px] font-extrabold uppercase text-slate-500 pl-1.5 pr-0.5 hidden sm:inline">
+                {t(language, "overlayLabel")}
+              </span>
+              {OVERLAY_OPTIONS.map((opt) => {
+                const active = overlayMode === opt.mode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    onClick={() => setOverlayMode(opt.mode)}
+                    aria-label={t(language, opt.labelKey)}
+                    aria-pressed={active}
+                    className={`toon-btn rounded-xl px-2 py-1 text-[11px] font-extrabold flex items-center gap-1 ${
+                      active
+                        ? "bg-indigo-500 text-white"
+                        : "bg-white text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {opt.icon}
+                    <span className="hidden md:inline">{t(language, opt.labelKey)}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Camera Angle Presets */}
+            <div className="toon-panel bg-[#fffdf7] rounded-2xl p-1 flex items-center gap-1">
+              <Camera className="w-3.5 h-3.5 text-slate-600 ml-1 hidden sm:block" />
+              {CAMERA_OPTIONS.map((cam) => {
+                const active = cameraPreset === cam.preset;
+                return (
+                  <button
+                    key={cam.preset}
+                    type="button"
+                    onClick={() => setCameraPreset(cam.preset)}
+                    className={`toon-btn rounded-xl px-2 py-1 text-[11px] font-extrabold whitespace-nowrap ${
+                      active
+                        ? "bg-sky-400 text-slate-950"
+                        : "bg-white text-slate-700 hover:bg-sky-50"
+                    }`}
+                  >
+                    {t(language, cam.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Main Cartoon Build Dock */}
+        <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-3 py-2 max-w-full overflow-x-auto">
+          <div className="flex items-end gap-3 w-max">
+            {renderGroup("catTools", toolsGroup)}
+            <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
+            {renderGroup("catZones", zonesGroup)}
+            <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
+            {renderGroup("catTransit", transitGroup)}
+          </div>
         </div>
       </div>
-    </div>
+    </>
   );
 }

@@ -6,240 +6,261 @@ import * as THREE from "three";
 import {
   FLOOR_HEIGHT,
   GRID_COLS,
+  GRID_ROWS,
   LIFT_DEFS,
   MIN_FLOOR,
   ROOM_DEFS,
-  TILE_WIDTH,
+  TILE_SIZE,
   TOWER_DEPTH,
+  TOWER_WIDTH,
   colToWorldX,
   floorToWorldY,
   getMaxUnlockedFloor,
+  rowToWorldZ,
+  worldToGrid,
 } from "@/game/constants";
-import type { RoomType } from "@/game/types";
+import type { BuildTool, RoomType } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 
-const TOTAL_W = GRID_COLS * TILE_WIDTH;
-const HALF_D = TOWER_DEPTH / 2;
+function isRoomTool(tool: BuildTool): tool is RoomType {
+  return tool in ROOM_DEFS;
+}
+
+function GhostOutline({ width, height, depth, color }: { width: number; height: number; depth: number; color: string }) {
+  const geometry = useMemo(() => {
+    const box = new THREE.BoxGeometry(width + 0.04, height + 0.04, depth + 0.04);
+    const edges = new THREE.EdgesGeometry(box);
+    box.dispose();
+    return edges;
+  }, [width, height, depth]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return <lineSegments geometry={geometry}><lineBasicMaterial color={color} /></lineSegments>;
+}
 
 export function BuildGhost() {
   const activeTool = useGameStore((s) => s.activeTool);
+  const activeFloor = useGameStore((s) => s.activeFloor);
   const hoveredCell = useGameStore((s) => s.hoveredCell);
   const stars = useGameStore((s) => s.stars);
   const sandboxMode = useGameStore((s) => s.sandboxMode);
-  const rooms = useGameStore((s) => s.rooms);
-  const lifts = useGameStore((s) => s.lifts);
   const setHoveredCell = useGameStore((s) => s.setHoveredCell);
   const canPlaceAt = useGameStore((s) => s.canPlaceAt);
   const placeAt = useGameStore((s) => s.placeAt);
   const demolishAt = useGameStore((s) => s.demolishAt);
+  const rooms = useGameStore((s) => s.rooms);
+  const lifts = useGameStore((s) => s.lifts);
+  const funds = useGameStore((s) => s.funds);
+
+  const downPosRef = useRef<{ x: number; y: number } | null>(null);
+  const shiftPaintingRef = useRef<boolean>(false);
+  const lastPaintedKeyRef = useRef<string | null>(null);
+  const ghostMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
 
   const maxUnlockedFloor = getMaxUnlockedFloor(stars, sandboxMode);
-  const totalFloors = maxUnlockedFloor - MIN_FLOOR + 1;
-  const planeHeight = totalFloors * FLOOR_HEIGHT;
-  const planeCenterY = floorToWorldY(MIN_FLOOR) + planeHeight / 2;
+  const planeY = floorToWorldY(activeFloor) + 0.18;
 
-  const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
-  const lastCellRef = useRef<{ floor: number; col: number } | null>(null);
-  const fillMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
-
-  // Clear hover indicator when returning to select mode
   useEffect(() => {
-    if (activeTool === "select") {
-      lastCellRef.current = null;
-      setHoveredCell(null);
-    }
-  }, [activeTool, setHoveredCell]);
+    downPosRef.current = null;
+    shiftPaintingRef.current = false;
+    lastPaintedKeyRef.current = null;
+    setHoveredCell(null);
+  }, [activeFloor, activeTool, setHoveredCell]);
 
-  // Smooth cartoon pulse on build ghost opacity
   useFrame(({ clock }) => {
-    if (fillMatRef.current) {
-      fillMatRef.current.opacity = 0.28 + 0.14 * Math.sin(clock.getElapsedTime() * 5.0);
+    if (ghostMatRef.current) {
+      ghostMatRef.current.opacity = 0.34 + Math.sin(clock.getElapsedTime() * 6) * 0.1;
     }
   });
 
-  const snapPointToCell = (point: THREE.Vector3) => {
-    const rawCol = Math.floor(point.x / TILE_WIDTH + GRID_COLS / 2);
-    const rawFloor = Math.floor(point.y / FLOOR_HEIGHT);
-    const col = Math.max(0, Math.min(GRID_COLS - 1, rawCol));
-    const floor = Math.max(MIN_FLOOR, Math.min(maxUnlockedFloor, rawFloor));
-    return { floor, col };
-  };
-
   const handlePointerMove = (e: ThreeEvent<PointerEvent>) => {
+    if (activeTool === "select") return;
     e.stopPropagation();
-    const cell = snapPointToCell(e.point);
-    const prev = lastCellRef.current;
-    if (!prev || prev.floor !== cell.floor || prev.col !== cell.col) {
-      lastCellRef.current = cell;
-      setHoveredCell(cell);
+
+    const { col, row } = worldToGrid(e.point.x, e.point.z);
+    if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) {
+      if (hoveredCell !== null) setHoveredCell(null);
+      return;
+    }
+
+    if (
+      !hoveredCell ||
+      hoveredCell.floor !== activeFloor ||
+      hoveredCell.col !== col ||
+      hoveredCell.row !== row
+    ) {
+      setHoveredCell({ floor: activeFloor, col, row });
+    }
+
+    // Shift + Drag painting for 1x1 corridors & lobbies
+    if (
+      shiftPaintingRef.current &&
+      (activeTool === "corridor" || activeTool === "lobby") &&
+      (e.buttons & 1) === 1
+    ) {
+      const key = `${activeFloor}:${col}:${row}`;
+      if (lastPaintedKeyRef.current !== key) {
+        lastPaintedKeyRef.current = key;
+        placeAt(activeFloor, col, row);
+      }
     }
   };
 
   const handlePointerOut = () => {
-    lastCellRef.current = null;
-    setHoveredCell(null);
+    downPosRef.current = null;
+    shiftPaintingRef.current = false;
+    lastPaintedKeyRef.current = null;
+    if (hoveredCell !== null) setHoveredCell(null);
   };
 
   const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
-    pointerDownRef.current = { x: e.clientX, y: e.clientY };
+    if (activeTool === "select" || e.button !== 0) return;
+    downPosRef.current = { x: e.clientX, y: e.clientY };
+
+    if (e.shiftKey && (activeTool === "corridor" || activeTool === "lobby")) {
+      e.stopPropagation();
+      shiftPaintingRef.current = true;
+      const { col, row } = worldToGrid(e.point.x, e.point.z);
+      if (col >= 0 && col < GRID_COLS && row >= 0 && row < GRID_ROWS) {
+        lastPaintedKeyRef.current = `${activeFloor}:${col}:${row}`;
+        placeAt(activeFloor, col, row);
+      }
+    }
   };
 
-  const handleClick = (e: ThreeEvent<MouseEvent>) => {
+  const handlePointerUp = (e: ThreeEvent<PointerEvent>) => {
+    const wasPainting = shiftPaintingRef.current;
+    shiftPaintingRef.current = false;
+    lastPaintedKeyRef.current = null;
+    if (activeTool === "select" || e.button !== 0) return;
+    const start = downPosRef.current;
+    downPosRef.current = null;
+    if (wasPainting) {
+      e.stopPropagation();
+      return;
+    }
+    if (!start) return;
+
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (Math.hypot(dx, dy) > 6) return; // User was orbiting the camera
+
     e.stopPropagation();
-    const down = pointerDownRef.current;
-    if (down) {
-      const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
-      if (dist >= 6) return; // User was dragging OrbitControls
-    }
-    if (e.delta >= 6) return;
+    const { col, row } = worldToGrid(e.point.x, e.point.z);
+    if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return;
 
-    const cell = snapPointToCell(e.point);
     if (activeTool === "demolish") {
-      demolishAt(cell.floor, cell.col);
-    } else if (activeTool !== "select") {
-      placeAt(cell.floor, cell.col);
+      demolishAt(activeFloor, col, row);
+    } else {
+      placeAt(activeFloor, col, row);
     }
   };
 
-  // Compute exact preview box dimensions & validity
-  const preview = useMemo(() => {
-    if (!hoveredCell || activeTool === "select") return null;
-    const { floor, col } = hoveredCell;
+  const ghostBox = useMemo(() => {
+    if (activeTool === "select" || !hoveredCell || hoveredCell.floor !== activeFloor) return null;
+    const { floor, col, row } = hoveredCell;
 
     if (activeTool === "demolish") {
-      // Match hovered room or lift shaft bounds for clear demolition targeting
-      const hitRoom = rooms.find(
-        (r) => r.floor === floor && col >= r.col && col < r.col + r.width,
-      );
-      if (hitRoom) {
-        const w = hitRoom.width * TILE_WIDTH;
-        const cx = colToWorldX(hitRoom.col) + ((hitRoom.width - 1) * TILE_WIDTH) / 2;
-        return {
-          cx,
-          cy: floorToWorldY(hitRoom.floor) + FLOOR_HEIGHT / 2,
-          w,
-          h: FLOOR_HEIGHT,
-          color: "#ef4444",
-          isDemolish: true,
-        };
-      }
-      const hitLift = lifts.find(
-        (l) => l.col === col && floor >= l.minFloor && floor <= l.maxFloor,
-      );
-      if (hitLift) {
-        const span = hitLift.maxFloor - hitLift.minFloor + 1;
-        const h = span * FLOOR_HEIGHT;
-        return {
-          cx: colToWorldX(hitLift.col),
-          cy: floorToWorldY(hitLift.minFloor) + h / 2,
-          w: TILE_WIDTH,
-          h,
-          color: "#ef4444",
-          isDemolish: true,
-        };
-      }
       return {
-        cx: colToWorldX(col),
-        cy: floorToWorldY(floor) + FLOOR_HEIGHT / 2,
-        w: TILE_WIDTH,
-        h: FLOOR_HEIGHT,
-        color: "#f87171",
+        x: colToWorldX(col),
+        y: floorToWorldY(floor) + FLOOR_HEIGHT * 0.4,
+        z: rowToWorldZ(row),
+        w: TILE_SIZE - 0.12,
+        h: FLOOR_HEIGHT * 0.72,
+        d: TILE_SIZE - 0.12,
+        color: "#ef4444",
         isDemolish: true,
       };
     }
 
-    const check = canPlaceAt(activeTool, floor, col);
-    const color = check.ok ? "#10b981" : "#ef4444";
+    const check = canPlaceAt(activeTool, floor, col, row);
+    const color = check.ok ? "#22c55e" : "#f43f5e";
 
     if (activeTool === "lift_standard" || activeTool === "lift_express") {
-      const liftType = activeTool === "lift_express" ? "express" : "standard";
-      const def = LIFT_DEFS[liftType];
-      const topFloor = Math.min(maxUnlockedFloor, floor + def.defaultSpan - 1);
-      const span = Math.max(1, topFloor - floor + 1);
-      const h = span * FLOOR_HEIGHT;
+      const def = activeTool === "lift_standard" ? LIFT_DEFS.standard : LIFT_DEFS.express;
+      const clampedMin = Math.max(MIN_FLOOR, Math.min(floor, maxUnlockedFloor));
+      const clampedMax = Math.min(maxUnlockedFloor, clampedMin + def.defaultSpan - 1);
+      const span = Math.max(1, clampedMax - clampedMin + 1);
+      const height = span * FLOOR_HEIGHT;
       return {
-        cx: colToWorldX(col),
-        cy: floorToWorldY(floor) + h / 2,
-        w: TILE_WIDTH,
-        h,
+        x: colToWorldX(col),
+        y: floorToWorldY(clampedMin) + height / 2,
+        z: rowToWorldZ(row),
+        w: TILE_SIZE - 0.16,
+        h: height - 0.12,
+        d: TILE_SIZE - 0.16,
         color,
         isDemolish: false,
       };
     }
 
-    const roomDef = ROOM_DEFS[activeTool as RoomType];
-    const w = roomDef.width * TILE_WIDTH;
-    const cx = colToWorldX(col) + ((roomDef.width - 1) * TILE_WIDTH) / 2;
-    return {
-      cx,
-      cy: floorToWorldY(floor) + FLOOR_HEIGHT / 2,
-      w,
-      h: FLOOR_HEIGHT,
-      color,
-      isDemolish: false,
-    };
-  }, [hoveredCell, activeTool, rooms, lifts, canPlaceAt, maxUnlockedFloor]);
+    if (isRoomTool(activeTool)) {
+      const def = ROOM_DEFS[activeTool];
+      const w = def.width * TILE_SIZE;
+      const d = def.depth * TILE_SIZE;
+      const isFlatTile = activeTool === "corridor" || activeTool === "lobby";
+      const h = isFlatTile ? 0.34 : FLOOR_HEIGHT * 0.72;
+      const centerCol = col + (def.width - 1) / 2;
+      const centerRow = row + (def.depth - 1) / 2;
+      return {
+        x: colToWorldX(centerCol),
+        y: floorToWorldY(floor) + h / 2 + 0.04,
+        z: rowToWorldZ(centerRow),
+        w: w - 0.1,
+        h,
+        d: d - 0.1,
+        color,
+        isDemolish: false,
+      };
+    }
 
-  // Do not intercept pointer events when in select mode
+    return null;
+  }, [activeTool, activeFloor, hoveredCell, canPlaceAt, maxUnlockedFloor, rooms, lifts, funds, sandboxMode]);
+
   if (activeTool === "select") return null;
 
   return (
-    <group name="build-ghost">
-      {/* Invisible raycast plane along tower front face for effortless grid snapping */}
+    <group>
+      {/* Horizontal 2D build raycast plane on activeFloor */}
       <mesh
-        position={[0, planeCenterY, HALF_D + 0.06]}
+        position={[0, planeY, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
         onPointerMove={handlePointerMove}
         onPointerOut={handlePointerOut}
         onPointerDown={handlePointerDown}
-        onClick={handleClick}
+        onPointerUp={handlePointerUp}
       >
-        <planeGeometry args={[TOTAL_W, planeHeight]} />
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        <planeGeometry args={[TOWER_WIDTH, TOWER_DEPTH]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
       </mesh>
 
-      {/* Glowing Cartoon Placement / Demolish Preview */}
-      {preview && (
-        <group position={[preview.cx, preview.cy, 0]}>
-          {/* Translucent volume fill */}
+      {/* Translucent placement preview box */}
+      {ghostBox && (
+        <group position={[ghostBox.x, ghostBox.y, ghostBox.z]}>
           <mesh>
-            <boxGeometry args={[preview.w - 0.04, preview.h - 0.04, TOWER_DEPTH + 0.08]} />
-            <meshBasicMaterial
-              ref={fillMatRef}
-              color={preview.color}
+            <boxGeometry args={[ghostBox.w, ghostBox.h, ghostBox.d]} />
+            <meshStandardMaterial
+              ref={ghostMatRef}
+              color={ghostBox.color}
+              emissive={ghostBox.color}
+              emissiveIntensity={0.45}
               transparent
-              opacity={0.34}
+              opacity={0.38}
               depthWrite={false}
             />
           </mesh>
 
-          {/* Crisp glowing front outline frame */}
-          <mesh position={[0, preview.h / 2, HALF_D + 0.1]}>
-            <boxGeometry args={[preview.w, 0.09, 0.09]} />
-            <meshBasicMaterial color={preview.color} />
-          </mesh>
-          <mesh position={[0, -preview.h / 2, HALF_D + 0.1]}>
-            <boxGeometry args={[preview.w, 0.09, 0.09]} />
-            <meshBasicMaterial color={preview.color} />
-          </mesh>
-          <mesh position={[-preview.w / 2, 0, HALF_D + 0.1]}>
-            <boxGeometry args={[0.09, preview.h, 0.09]} />
-            <meshBasicMaterial color={preview.color} />
-          </mesh>
-          <mesh position={[preview.w / 2, 0, HALF_D + 0.1]}>
-            <boxGeometry args={[0.09, preview.h, 0.09]} />
-            <meshBasicMaterial color={preview.color} />
-          </mesh>
+          <GhostOutline width={ghostBox.w} height={ghostBox.h} depth={ghostBox.d} color={ghostBox.color} />
 
-          {/* Bold Red X Cross when in Demolish mode */}
-          {preview.isDemolish && (
-            <group position={[0, 0, HALF_D + 0.14]}>
-              <mesh rotation={[0, 0, Math.PI / 4]}>
-                <boxGeometry args={[Math.min(preview.w, preview.h) * 0.88, 0.18, 0.08]} />
-                <meshBasicMaterial color="#fee2e2" />
+          {/* Bold red X cross on demolish tool */}
+          {ghostBox.isDemolish && (
+            <group position={[0, ghostBox.h / 2 + 0.08, 0]}>
+              <mesh rotation={[0, Math.PI / 4, 0]}>
+                <boxGeometry args={[TILE_SIZE * 0.9, 0.12, 0.22]} />
+                <meshBasicMaterial color="#ef4444" />
               </mesh>
-              <mesh rotation={[0, 0, -Math.PI / 4]}>
-                <boxGeometry args={[Math.min(preview.w, preview.h) * 0.88, 0.18, 0.08]} />
-                <meshBasicMaterial color="#fee2e2" />
+              <mesh rotation={[0, -Math.PI / 4, 0]}>
+                <boxGeometry args={[TILE_SIZE * 0.9, 0.12, 0.22]} />
+                <meshBasicMaterial color="#ef4444" />
               </mesh>
             </group>
           )}

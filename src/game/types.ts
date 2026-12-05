@@ -1,6 +1,9 @@
 export type Language = "en" | "zh";
 
+export type CardinalDir = "n" | "s" | "e" | "w";
+
 export type RoomType =
+  | "corridor"
   | "lobby"
   | "carpark"
   | "mall"
@@ -45,7 +48,9 @@ export type PersonState =
 
 export interface RoomDef {
   type: RoomType;
-  width: number; // in grid columns
+  width: number; // cols (X axis)
+  depth: number; // rows (Z axis)
+  walkable: boolean;
   cost: number;
   dailyUpkeep: number;
   baseRentOrFee: number;
@@ -65,8 +70,12 @@ export interface RoomInstance {
   id: string;
   type: RoomType;
   floor: number;
-  col: number; // leftmost column
+  col: number; // leftmost column (X)
+  row: number; // back-most row (Z, 0 = north/back, GRID_ROWS-1 = south/front)
   width: number;
+  depth: number;
+  facing: CardinalDir;
+  connected: boolean;
   occupants: number;
   capacity: number;
   satisfaction: number; // 0..100
@@ -84,18 +93,25 @@ export interface LiftCar {
   passengerIds: string[];
   capacity: number;
   state: "idle" | "moving" | "doors_open";
+  isFull: boolean;
 }
 
+/**
+ * Strictly ONE lift car per 1x1 lift well (col, row).
+ */
 export interface LiftShaft {
   id: string;
   type: LiftType;
   col: number;
+  row: number;
+  doorFacing: CardinalDir;
   minFloor: number;
   maxFloor: number;
-  cars: LiftCar[];
+  car: LiftCar;
   policy: LiftPolicy;
   speedFloorsPerSec: number;
   tripsToday: number;
+  fullRejectionsToday: number;
   totalWaitSamples: number;
   totalWaitTimeSec: number;
   avgWaitSec: number;
@@ -106,6 +122,7 @@ export interface RouteStep {
   fromFloor: number;
   toFloor: number;
   col: number;
+  row: number;
   shaftId?: string;
 }
 
@@ -113,21 +130,26 @@ export interface PersonAgent {
   id: string;
   role: PersonRole;
   floor: number; // continuous float while on stairs/lift
-  col: number; // continuous float
+  col: number; // continuous float X grid coord
+  row: number; // continuous float Z grid coord
   targetFloor: number;
   targetCol: number;
+  targetRow: number;
   homeRoomId: string | null;
   destinationRoomId: string | null;
   carId: string | null; // if arrived by car
   state: PersonState;
   stress: number; // 0..100
   waitSeconds: number;
-  staySeconds: number; // time remaining inside room
+  staySeconds: number;
   shirtColor: string;
   pantsColor: string;
   skinColor: string;
   ridingCarId: string | null;
   waitingShaftId: string | null;
+  queueIndex: number; // 0 = front of line, 1 = 2nd in line, -1 = not queuing
+  queueTimestamp: number; // FIFO join order
+  rejectedByFullTimer: number; // >0 shows "FULL!" frustration reaction
   route: RouteStep[];
 }
 
@@ -143,6 +165,7 @@ export interface CarAgent {
   parkedRoomId: string | null;
   parkedFloor: number;
   parkedCol: number;
+  parkedRow: number;
   slotIndex: number; // 0..3 inside carpark
   ownerPersonId: string | null;
   progress: number; // 0..1 interpolation along ramp/road
@@ -151,6 +174,7 @@ export interface CarAgent {
 export interface FloorTrafficStats {
   floor: number;
   waitingCount: number;
+  maxQueueLength: number;
   peopleCount: number;
   avgWaitSec: number;
   congestion: number; // 0..1
@@ -178,6 +202,8 @@ export interface GameMetrics {
   parkingCapacity: number;
   avgSatisfaction: number; // 0..100
   avgLiftWaitSec: number;
+  maxQueueLength: number;
+  fullRejectionsToday: number;
   angryLeaversToday: number;
   servedToday: number;
   dailyIncome: number;
@@ -217,13 +243,17 @@ export interface GameStoreState {
   people: PersonAgent[];
   cars: CarAgent[];
 
+  // 2D Floor Slice & View
+  activeFloor: number;
+  cutawayEnabled: boolean;
+
   // UI & Interaction
   activeTool: BuildTool;
   overlayMode: OverlayMode;
   cameraPreset: CameraPreset;
   cameraPresetNonce: number;
   selected: SelectedEntity | null;
-  hoveredCell: { floor: number; col: number } | null;
+  hoveredCell: { floor: number; col: number; row: number } | null;
   language: Language;
   muted: boolean;
   showDashboard: boolean;
@@ -240,20 +270,28 @@ export interface GameStoreState {
   setSpeed: (speed: 0 | 1 | 2 | 4) => void;
   setOverlayMode: (mode: OverlayMode) => void;
   setCameraPreset: (preset: CameraPreset) => void;
+  setActiveFloor: (floor: number) => void;
+  stepActiveFloor: (delta: number) => void;
+  toggleCutaway: () => void;
+  setCutawayEnabled: (enabled: boolean) => void;
   setSelected: (sel: SelectedEntity | null) => void;
-  setHoveredCell: (cell: { floor: number; col: number } | null) => void;
+  setHoveredCell: (cell: { floor: number; col: number; row: number } | null) => void;
   setLanguage: (lang: Language) => void;
   toggleMute: () => void;
   toggleSandbox: () => void;
   toggleDashboard: () => void;
   setShowHelp: (show: boolean) => void;
 
-  // Build & Management actions
-  canPlaceAt: (tool: BuildTool, floor: number, col: number) => { ok: boolean; reasonEn?: string; reasonZh?: string; cost?: number };
-  placeAt: (floor: number, col: number) => boolean;
-  demolishAt: (floor: number, col: number) => boolean;
+  // Build & Management actions (2D floorplate: floor, col, row)
+  canPlaceAt: (
+    tool: BuildTool,
+    floor: number,
+    col: number,
+    row: number
+  ) => { ok: boolean; reasonEn?: string; reasonZh?: string; cost?: number };
+  placeAt: (floor: number, col: number, row: number) => boolean;
+  demolishAt: (floor: number, col: number, row: number) => boolean;
   setLiftPolicy: (shaftId: string, policy: LiftPolicy) => void;
-  addLiftCar: (shaftId: string) => boolean;
   extendLiftShaft: (shaftId: string, direction: "up" | "down") => boolean;
 
   // Persistence & Presets

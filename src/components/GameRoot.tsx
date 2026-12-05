@@ -16,15 +16,16 @@ const OVERLAY_CYCLE: OverlayMode[] = ["none", "traffic", "satisfaction", "zones"
 
 const KEY_TOOL_MAP: Record<string, BuildTool> = {
   "1": "select",
-  "2": "lobby",
-  "3": "carpark",
-  "4": "mall",
-  "5": "foodcourt",
-  "6": "commercial",
-  "7": "residential",
-  "8": "stairs",
-  "9": "lift_standard",
-  "0": "lift_express",
+  "2": "corridor",
+  "3": "lobby",
+  "4": "carpark",
+  "5": "mall",
+  "6": "foodcourt",
+  "7": "commercial",
+  "8": "residential",
+  "9": "stairs",
+  "0": "lift_standard",
+  "-": "lift_express",
   x: "demolish",
 };
 
@@ -70,7 +71,12 @@ function isEditableElement(target: EventTarget | null): boolean {
 export function GameRoot() {
   const lastSoundEvent = useGameStore((s) => s.lastSoundEvent);
   const muted = useGameStore((s) => s.muted);
+  const language = useGameStore((s) => s.language);
   const lastPlayedSoundIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    document.documentElement.lang = language === "zh" ? "zh-Hant" : "en";
+  }, [language]);
 
   // Unlock Web Audio on first user interaction
   useEffect(() => {
@@ -121,8 +127,16 @@ export function GameRoot() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (isEditableElement(e.target)) return;
+      if (e.repeat) return;
+      // Let focused controls keep their normal keyboard activation.
+      if (e.code === "Space" && e.target instanceof Element && e.target.closest("button, a, [role='button']")) return;
 
       const store = useGameStore.getState();
+
+      if (store.showHelp) {
+        if (e.key === "Escape") store.setShowHelp(false);
+        return;
+      }
 
       if (e.code === "Space") {
         e.preventDefault();
@@ -146,7 +160,37 @@ export function GameRoot() {
         return;
       }
 
+      if (e.key === "PageUp" || e.key === "ArrowUp") {
+        e.preventDefault();
+        store.stepActiveFloor(1);
+        return;
+      }
+
+      if (e.key === "PageDown" || e.key === "ArrowDown") {
+        e.preventDefault();
+        store.stepActiveFloor(-1);
+        return;
+      }
+
       const lower = e.key.toLowerCase();
+
+      if (lower === "e") {
+        e.preventDefault();
+        store.stepActiveFloor(1);
+        return;
+      }
+
+      if (lower === "q") {
+        e.preventDefault();
+        store.stepActiveFloor(-1);
+        return;
+      }
+
+      if (lower === "c") {
+        e.preventDefault();
+        store.toggleCutaway();
+        return;
+      }
 
       if (lower in KEY_TOOL_MAP) {
         e.preventDefault();
@@ -182,7 +226,7 @@ export function GameRoot() {
   }, []);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden select-none bg-[#8fd3fe]">
+    <div className="relative h-dvh w-screen overflow-hidden select-none bg-[#8fd3fe]">
       {/* 3D Isometric Cartoon Tower Canvas */}
       <div className="absolute inset-0 z-0">
         <TowerScene />

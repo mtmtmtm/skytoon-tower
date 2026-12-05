@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowUpDown,
+  Bath,
   BedDouble,
   Briefcase,
   Building2,
@@ -135,6 +136,15 @@ const TOOL_ITEMS: ToolItem[] = [
     swatch: ROOM_DEFS.residential.color,
     icon: <Home className="w-4 h-4 text-emerald-950" />,
     cost: ROOM_DEFS.residential.cost,
+  },
+  {
+    tool: "toilet",
+    group: "zones",
+    labelKey: "toolToilet",
+    swatch: ROOM_DEFS.toilet.color,
+    icon: <Bath className="w-4 h-4 text-cyan-950" />,
+    cost: ROOM_DEFS.toilet.cost,
+    minStars: ROOM_DEFS.toilet.minStars,
   },
   {
     tool: "utility",

@@ -59,6 +59,8 @@ function getSynergyTagLabel(lang: Language, tag: SynergyTag): string {
       return t(lang, "tagWindowView");
     case "amenity_boost":
       return t(lang, "tagAmenityBoost");
+    case "restroom_comfort":
+      return t(lang, "tagRestroomComfort");
     case "security_calm":
       return t(lang, "tagSecurityCalm");
     case "noise_penalty":
@@ -314,9 +316,11 @@ function InspectorPanelBody() {
                     className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border ${
                       tag === "security_calm"
                         ? "bg-blue-100 text-blue-900 border-blue-400"
-                        : tag === "window_view" || tag === "amenity_boost"
-                          ? "bg-emerald-100 text-emerald-900 border-emerald-400"
-                          : "bg-rose-100 text-rose-900 border-rose-400"
+                        : tag === "restroom_comfort"
+                          ? "bg-cyan-100 text-cyan-900 border-cyan-400"
+                          : tag === "window_view" || tag === "amenity_boost"
+                            ? "bg-emerald-100 text-emerald-900 border-emerald-400"
+                            : "bg-rose-100 text-rose-900 border-rose-400"
                     }`}
                   >
                     {getSynergyTagLabel(language, tag)}

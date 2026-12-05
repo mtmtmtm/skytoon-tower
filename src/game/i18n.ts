@@ -256,10 +256,12 @@ const DICT = {
     completed: "Done",
 
     // v3.0 Star-Gated Facilities
+    toolToilet: "Toilet",
     toolSecurity: "Security",
     toolHotel: "Hotel",
     toolCinema: "Cinema",
     toolHelipad: "Helipad",
+    tagRestroomComfort: "Restroom Nearby +8%",
     tagSecurityCalm: "Security Calm +6%",
     requiresStar: "Requires",
     orSandbox: "or Sandbox",
@@ -611,10 +613,12 @@ const DICT = {
     completed: "已完成",
 
     // v3.0 Star-Gated Facilities
+    toolToilet: "洗手間",
     toolSecurity: "保全室",
     toolHotel: "精品飯店",
     toolCinema: "電影院",
     toolHelipad: "停機坪",
+    tagRestroomComfort: "鄰近洗手間 +8%",
     tagSecurityCalm: "保全安心 +6%",
     requiresStar: "需達",
     orSandbox: "或沙盒模式",

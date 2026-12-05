@@ -29,6 +29,7 @@ const SEATED_SHIN_GEOM = new THREE.BoxGeometry(0.095, 0.22, 0.095);
 const SEATED_ARM_GEOM = new THREE.BoxGeometry(0.08, 0.08, 0.26);
 const BRIEFCASE_GEOM = new THREE.BoxGeometry(0.18, 0.14, 0.07);
 const BAG_GEOM = new THREE.BoxGeometry(0.16, 0.18, 0.12);
+const STEAM_PUFF_GEOM = new THREE.SphereGeometry(0.065, 7, 7);
 const CROWN_GEOM = new THREE.ConeGeometry(0.14, 0.19, 5);
 const CROWN_BAND_GEOM = new THREE.TorusGeometry(0.11, 0.028, 6, 12);
 const HIT_CYL_GEOM = new THREE.CylinderGeometry(0.32, 0.32, 1.12, 8);
@@ -67,7 +68,7 @@ const PersonMesh = React.memo(function PersonMesh({
     [],
   );
   const angryBubbleTex = useMemo(
-    () => getSpeechBubbleTexture("!", "#ef4444", "#ffffff", "#ffffff"),
+    () => getSpeechBubbleTexture("ANGRY!", "#dc2626", "#fef08a", "#ffffff"),
     [],
   );
   const waitBubbleTex = useMemo(
@@ -78,6 +79,7 @@ const PersonMesh = React.memo(function PersonMesh({
   const rootRef = useRef<THREE.Group | null>(null);
   const leftArmRef = useRef<THREE.Mesh | null>(null);
   const rightArmRef = useRef<THREE.Mesh | null>(null);
+  const steamGroupRef = useRef<THREE.Group | null>(null);
   const selectRingRef = useRef<THREE.Group | null>(null);
   const vipCrownRef = useRef<THREE.Group | null>(null);
   const vipSuitMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
@@ -91,6 +93,11 @@ const PersonMesh = React.memo(function PersonMesh({
 
   const isVip = person.role === "vip" || Boolean(person.isVipInspector);
   const isSeated = Boolean(officeSeat && person.state === "inside_room");
+  const isAngry =
+    (person.state === "waiting_lift" || person.state === "leaving") &&
+    person.stress >= 60;
+  const isImpatient =
+    !isAngry && person.state === "waiting_lift" && person.stress >= 28;
 
   const phaseSeed = useMemo(() => {
     let h = 0;
@@ -140,11 +147,15 @@ const PersonMesh = React.memo(function PersonMesh({
       prevPosRef.current.x = wx;
       prevPosRef.current.z = wz;
 
-      // Cute cartoon walk bob, waiting foot-tap, boarding walk-in, or annoyed FULL hop!
+      // Cute cartoon walk bob, angry foot-stomp & fuming shake, waiting foot-tap, or annoyed FULL hop!
       const isMovingHoriz = Math.hypot(dx, dz) > 0.004;
       let bobY = 0;
       let tiltZ = 0;
-      if (
+      if (isAngry) {
+        // Visibly stomping & shaking with cartoon anger when waiting too long!
+        bobY = Math.abs(Math.sin(t * 16 + phaseSeed)) * 0.14;
+        tiltZ = Math.sin(t * 24 + phaseSeed) * 0.14;
+      } else if (
         person.state === "walking" ||
         person.state === "leaving" ||
         person.state === "using_stairs" ||
@@ -156,11 +167,19 @@ const PersonMesh = React.memo(function PersonMesh({
         bobY = Math.abs(Math.sin(t * 14 + phaseSeed)) * 0.16;
         tiltZ = Math.sin(t * 18) * 0.1;
       } else if (person.state === "waiting_lift") {
-        bobY = Math.abs(Math.sin(t * 4.5 + phaseSeed)) * 0.03;
+        bobY = Math.abs(Math.sin(t * (isImpatient ? 8.5 : 4.5) + phaseSeed)) * (isImpatient ? 0.06 : 0.03);
       }
 
       rootRef.current.position.set(wx, baseY + bobY, wz);
       rootRef.current.rotation.set(0, prevPosRef.current.rotY, tiltZ);
+    }
+
+    // Animated cartoon anger steam puffs rising above fuming commuters
+    if (steamGroupRef.current && isAngry) {
+      const cycle = (t * 2.4 + phaseSeed) % 1;
+      steamGroupRef.current.position.y = 1.02 + cycle * 0.28;
+      const puffScale = 0.65 + Math.sin(cycle * Math.PI) * 0.55;
+      steamGroupRef.current.scale.setScalar(puffScale);
     }
 
     // Golden spinning selection ring under selected commuter
@@ -199,9 +218,8 @@ const PersonMesh = React.memo(function PersonMesh({
   };
 
   const showFullBubble = person.rejectedByFullTimer > 0;
-  const showAngryBubble = !showFullBubble && person.state === "waiting_lift" && person.stress > 65;
-  const showWaitBubble =
-    !showFullBubble && !showAngryBubble && person.state === "waiting_lift" && person.stress > 24;
+  const showAngryBubble = !showFullBubble && isAngry;
+  const showWaitBubble = !showFullBubble && !showAngryBubble && isImpatient;
 
   const bubbleTex = showFullBubble
     ? fullBubbleTex
@@ -210,6 +228,11 @@ const PersonMesh = React.memo(function PersonMesh({
       : showWaitBubble
         ? waitBubbleTex
         : null;
+  const headColor = isAngry
+    ? "#ef4444"
+    : isImpatient
+      ? "#fca5a5"
+      : person.skinColor;
 
   return (
     <group
@@ -308,13 +331,29 @@ const PersonMesh = React.memo(function PersonMesh({
         />
       )}
 
-      {/* Head */}
+      {/* Head (flushes bright crimson when angry from waiting too long!) */}
       <mesh
         geometry={HEAD_GEOM}
         position={[0, isSeated ? 0.66 : 0.84, isSeated ? 0.0 : 0]}
         castShadow
-        material={getToonMaterial(person.skinColor)}
+        material={getToonMaterial(headColor)}
       />
+
+      {/* Cartoon fuming rage steam puffs above angry commuters */}
+      {isAngry && (
+        <group ref={steamGroupRef} position={[0, 1.08, 0]}>
+          <mesh
+            geometry={STEAM_PUFF_GEOM}
+            position={[-0.14, 0, 0]}
+            material={getToonMaterial("#fee2e2")}
+          />
+          <mesh
+            geometry={STEAM_PUFF_GEOM}
+            position={[0.14, 0.05, 0]}
+            material={getToonMaterial("#fca5a5")}
+          />
+        </group>
+      )}
 
       {/* Role accessories (briefcase rests beside chair when worker is seated at desk!) */}
       {person.role === "worker" && !isVip && (
@@ -396,11 +435,11 @@ const PersonMesh = React.memo(function PersonMesh({
         </group>
       )}
 
-      {/* Queue Mood / FULL! Cartoon Speech Bubble */}
+      {/* Queue Mood / ANGRY! / FULL! Cartoon Speech Bubble */}
       {bubbleTex && (
         <sprite
           position={[0, isVip ? 1.62 : 1.48, 0]}
-          scale={showFullBubble ? [1.22, 0.72, 1] : [0.88, 0.52, 1]}
+          scale={showFullBubble || showAngryBubble ? [1.26, 0.74, 1] : [0.88, 0.52, 1]}
         >
           <spriteMaterial map={bubbleTex} transparent depthTest={false} />
         </sprite>

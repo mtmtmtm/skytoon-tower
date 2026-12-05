@@ -233,6 +233,9 @@ export function computeSpatialSynergies(rooms: RoomInstance[]): RoomInstance[] {
   const connectedAmenities = rooms.filter(
     (r) => r.connected && (r.type === "foodcourt" || r.type === "mall"),
   );
+  const connectedToilets = rooms.filter(
+    (r) => r.connected && r.type === "toilet",
+  );
   const connectedSecurity = rooms.filter(
     (r) => r.connected && r.type === "security",
   );
@@ -245,7 +248,12 @@ export function computeSpatialSynergies(rooms: RoomInstance[]): RoomInstance[] {
   );
 
   return rooms.map((r) => {
-    if (ROOM_DEFS[r.type].walkable || r.type === "utility" || r.type === "carpark") {
+    if (
+      ROOM_DEFS[r.type].walkable ||
+      r.type === "utility" ||
+      r.type === "carpark" ||
+      r.type === "toilet"
+    ) {
       return { ...r, synergyBonus: 0, synergyTags: [] };
     }
 
@@ -290,6 +298,13 @@ export function computeSpatialSynergies(rooms: RoomInstance[]): RoomInstance[] {
     }
 
     if (TENANT_SYNERGY_TYPES.has(r.type)) {
+      const hasNearbyToilet = connectedToilets.some(
+        (wc) => Math.abs(r.floor - wc.floor) <= 1,
+      );
+      if (hasNearbyToilet) {
+        bonus += 8;
+        tags.push("restroom_comfort");
+      }
       const hasSecurityCalm = connectedSecurity.some(
         (sec) => Math.abs(r.floor - sec.floor) <= 1,
       );

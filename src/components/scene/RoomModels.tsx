@@ -196,15 +196,17 @@ const RoomMesh = React.memo(function RoomMesh({
                 ? "#f1f5f9"
                 : room.type === "residential"
                   ? "#fef9c3"
-                  : room.type === "security"
-                    ? "#dbeafe"
-                    : room.type === "hotel"
-                      ? "#f5f3ff"
-                      : room.type === "cinema"
-                        ? "#3b0764"
-                        : room.type === "helipad"
-                          ? "#64748b"
-                          : "#e2e8f0";
+                  : room.type === "toilet"
+                    ? "#cffafe"
+                    : room.type === "security"
+                      ? "#dbeafe"
+                      : room.type === "hotel"
+                        ? "#f5f3ff"
+                        : room.type === "cinema"
+                          ? "#3b0764"
+                          : room.type === "helipad"
+                            ? "#64748b"
+                            : "#e2e8f0";
 
   const backWallColor =
     room.type === "carpark"
@@ -215,22 +217,26 @@ const RoomMesh = React.memo(function RoomMesh({
           ? officeTheme.wall
           : room.type === "residential"
             ? resTheme.wall
-            : room.type === "security"
-              ? "#bfdbfe"
-              : room.type === "hotel"
-                ? "#ede9fe"
-                : room.type === "cinema"
-                  ? "#881337"
-                  : room.type === "utility"
-                    ? "#d1fae5"
-                    : "#fed7aa";
+            : room.type === "toilet"
+              ? "#a5f3fc"
+              : room.type === "security"
+                ? "#bfdbfe"
+                : room.type === "hotel"
+                  ? "#ede9fe"
+                  : room.type === "cinema"
+                    ? "#881337"
+                    : room.type === "utility"
+                      ? "#d1fae5"
+                      : "#fed7aa";
 
   const sideWallColor =
     room.type === "carpark"
       ? "#64748b"
       : room.type === "commercial"
         ? officeTheme.wall
-        : room.type === "security"
+        : room.type === "toilet"
+          ? "#e0f2fe"
+          : room.type === "security"
           ? "#dbeafe"
           : room.type === "hotel"
             ? "#f3e8ff"
@@ -1057,6 +1063,103 @@ const RoomMesh = React.memo(function RoomMesh({
                   />
                 </mesh>
               </group>
+            </group>
+          )}
+
+          {/* TOILET / RESTROOM (2x1) interior: tiled floor, 2 porcelain toilet stalls, vanity sinks, mirror & WC signage */}
+          {room.type === "toilet" && (
+            <group>
+              {/* Crisp aqua/white checkerboard ceramic tile inlays */}
+              {[-innerW * 0.34, -innerW * 0.12, innerW * 0.12, innerW * 0.34].map((tx, idx) => (
+                <mesh
+                  key={`tile-${idx}`}
+                  position={[tx, 0.132, idx % 2 === 0 ? -innerD * 0.14 : innerD * 0.14]}
+                  material={getToonMaterial("#67e8f9")}
+                >
+                  <boxGeometry args={[innerW * 0.18, 0.015, innerD * 0.38]} />
+                </mesh>
+              ))}
+
+              {/* Two toilet stalls on the left half: cyan stall dividers + white porcelain toilet bowls & cisterns */}
+              {[-innerW * 0.34, -innerW * 0.06].map((sx, idx) => (
+                <group key={`stall-${idx}`} position={[sx, 0.12, -innerD * 0.18]}>
+                  {/* Porcelain toilet base & bowl */}
+                  <mesh position={[0, 0.18, 0.08]} castShadow material={getToonMaterial("#ffffff")}>
+                    <cylinderGeometry args={[0.17, 0.13, 0.32, 10]} />
+                  </mesh>
+                  {/* Porcelain toilet seat rim */}
+                  <mesh position={[0, 0.35, 0.1]} material={getToonMaterial("#e0f2fe")}>
+                    <cylinderGeometry args={[0.18, 0.18, 0.05, 10]} />
+                  </mesh>
+                  {/* Back water cistern tank */}
+                  <mesh position={[0, 0.44, -0.15]} castShadow material={getToonMaterial("#f8fafc")}>
+                    <boxGeometry args={[0.32, 0.46, 0.16]} />
+                    <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                  </mesh>
+                  {/* Chrome flush lever */}
+                  <mesh position={[0.12, 0.62, -0.06]} material={getToonMaterial("#38bdf8")}>
+                    <boxGeometry args={[0.08, 0.04, 0.04]} />
+                  </mesh>
+                </group>
+              ))}
+
+              {/* Stall privacy partition walls */}
+              {[-innerW * 0.2, innerW * 0.08].map((px, idx) => (
+                <mesh
+                  key={`part-${idx}`}
+                  position={[px, 0.56, -innerD * 0.1]}
+                  castShadow
+                  material={getToonMaterial("#0891b2")}
+                >
+                  <boxGeometry args={[0.07, 0.86, innerD * 0.62]} />
+                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                </mesh>
+              ))}
+
+              {/* Washbasin vanity counter + twin porcelain sinks + glowing mirror on the right side */}
+              <group position={[innerW * 0.3, 0.12, -innerD * 0.2]}>
+                {/* Vanity cabinet */}
+                <mesh position={[0, 0.36, 0]} castShadow material={getToonMaterial("#e2e8f0")}>
+                  <boxGeometry args={[innerW * 0.3, 0.56, 0.44]} />
+                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                </mesh>
+                {/* Twin sink basins */}
+                {[-0.28, 0.28].map((bx, i) => (
+                  <group key={`sink-${i}`} position={[bx, 0.65, 0.02]}>
+                    <mesh material={getToonMaterial("#38bdf8")}>
+                      <cylinderGeometry args={[0.14, 0.11, 0.06, 10]} />
+                    </mesh>
+                    <mesh position={[0, 0.09, -0.14]} material={getToonMaterial("#64748b")}>
+                      <boxGeometry args={[0.05, 0.14, 0.1]} />
+                    </mesh>
+                  </group>
+                ))}
+                {/* Bright vanity mirror mounted on back wall */}
+                <mesh position={[0, 0.96, -0.22]}>
+                  <boxGeometry args={[innerW * 0.26, 0.42, 0.04]} />
+                  <meshStandardMaterial
+                    color="#bae6fd"
+                    emissive="#7dd3fc"
+                    emissiveIntensity={0.35 + nightGlow * 0.65}
+                    metalness={0.5}
+                    roughness={0.15}
+                  />
+                </mesh>
+              </group>
+
+              {/* Cute blue/pink WC signage plaques on front partition */}
+              <mesh
+                position={[-innerW * 0.32, wallH * 0.68, innerD / 2 - 0.01]}
+                material={getToonMaterial("#0284c7")}
+              >
+                <boxGeometry args={[0.26, 0.26, 0.05]} />
+              </mesh>
+              <mesh
+                position={[innerW * 0.32, wallH * 0.68, innerD / 2 - 0.01]}
+                material={getToonMaterial("#ec4899")}
+              >
+                <boxGeometry args={[0.26, 0.26, 0.05]} />
+              </mesh>
             </group>
           )}
 

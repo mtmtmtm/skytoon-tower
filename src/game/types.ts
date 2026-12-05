@@ -11,6 +11,7 @@ export type RoomType =
   | "commercial"
   | "residential"
   | "stairs"
+  | "toilet"
   | "utility"
   | "security"
   | "hotel"
@@ -26,6 +27,7 @@ export type LiftZoneMode = "all" | "low" | "high" | "odd" | "even";
 export type SynergyTag =
   | "window_view"
   | "amenity_boost"
+  | "restroom_comfort"
   | "security_calm"
   | "noise_penalty"
   | "no_corridor";

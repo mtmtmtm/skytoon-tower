@@ -278,7 +278,11 @@ export function computeMetrics(
     (r) => !ROOM_DEFS[r.type].walkable && r.type !== "utility",
   );
   const synergyTenants = tenants.filter(
-    (r) => r.type !== "carpark" && r.type !== "security" && r.type !== "helipad",
+    (r) =>
+      r.type !== "carpark" &&
+      r.type !== "security" &&
+      r.type !== "toilet" &&
+      r.type !== "helipad",
   );
   const avgSynergyBonus = synergyTenants.length
     ? Math.round(
@@ -464,6 +468,8 @@ export function stepSimulation(
   const securityFloors = rooms
     .filter((r) => r.type === "security" && r.connected)
     .map((r) => r.floor);
+  const connectedToilets = rooms.filter((r) => r.type === "toilet" && r.connected);
+  const toiletFloorSet = new Set(connectedToilets.map((r) => r.floor));
 
   let funds = state.funds,
     day = state.day,
@@ -623,11 +629,20 @@ export function stepSimulation(
         phase === "morning_rush" && currentRoom?.type === "hotel" ? dt * 4 : dt;
       p.staySeconds -= stayDrain;
       if (p.staySeconds <= 0) {
+        const nearbyToilets = connectedToilets.filter(
+          (wc) => Math.abs(wc.floor - Math.round(p.floor)) <= 2,
+        );
+        const wantsToilet =
+          currentRoom &&
+          currentRoom.type !== "toilet" &&
+          nearbyToilets.length > 0 &&
+          Math.random() < (currentRoom.type === "foodcourt" ? 0.32 : 0.18);
         const shopping = rooms.filter(
           (r) => r.connected && (r.type === "mall" || r.type === "foodcourt"),
         );
-        const next =
-          phase === "lunch_rush" && p.role === "worker" && shopping.length
+        const next = wantsToilet
+          ? nearbyToilets[Math.floor(Math.random() * nearbyToilets.length)]
+          : phase === "lunch_rush" && p.role === "worker" && shopping.length
             ? shopping[Math.floor(Math.random() * shopping.length)]
             : null;
         if (!assignTrip(p, next)) p.staySeconds = 10;
@@ -636,18 +651,27 @@ export function stepSimulation(
     }
     if (p.state === "riding_lift") continue;
     if (p.state === "waiting_lift") {
+      const prevStress = p.stress;
       p.waitSeconds += dt;
       const pf = Math.round(p.floor);
-      // Lobby tiles reduce stress buildup; connected Security Hub within 1 floor cuts stress buildup by 45%
+      // Lobby tiles, Security Hubs (within 1 floor: -45%), and same-floor Toilets (-20%) calm waiting stress;
+      // waiting beyond 18s escalates impatience faster so people visibly get angry if left waiting too long!
       const inLobby = lobbyCells.has(
         cellKey(pf, Math.round(p.col), Math.round(p.row)),
       );
       const nearSecurity = securityFloors.some((sf) => Math.abs(sf - pf) <= 1);
-      const baseStressRate = inLobby ? 0.55 : 0.75;
-      p.stress = Math.min(
-        100,
-        p.stress + dt * (nearSecurity ? baseStressRate * 0.55 : baseStressRate),
-      );
+      const hasFloorToilet = toiletFloorSet.has(pf);
+      let stressRate = inLobby ? 1.55 : 2.15;
+      if (p.waitSeconds > 18) stressRate *= 1.4;
+      if (nearSecurity) stressRate *= 0.55;
+      if (hasFloorToilet) stressRate *= 0.8;
+      p.stress = Math.min(100, p.stress + dt * stressRate);
+
+      // Play grumpy sound the moment a waiting commuter crosses into visible anger!
+      if (prevStress < 60 && p.stress >= 60) {
+        lastSoundEvent = createSoundEvent("angry");
+      }
+
       if (
         p.isVipInspector &&
         vipInspection.active &&
@@ -672,8 +696,15 @@ export function stepSimulation(
           lastSoundEvent = createSoundEvent("angry");
         }
       }
-      if (p.waitSeconds > 100 && assignTrip(p, null)) {
+      if ((p.waitSeconds >= 45 || p.stress >= 98) && assignTrip(p, null)) {
+        p.state = "leaving";
+        p.stress = 100;
         angryLeaversToday++;
+        const destRoom = p.homeRoomId ? roomMap.get(p.homeRoomId) : undefined;
+        if (destRoom) {
+          destRoom.satisfaction = Math.max(20, destRoom.satisfaction - 6);
+        }
+        pushVisualEffect("full", pf, p.col, p.row, "ANGRY!");
         lastSoundEvent = createSoundEvent("angry");
       }
       continue;
@@ -686,16 +717,18 @@ export function stepSimulation(
       if (room) {
         p.state = "inside_room";
         p.staySeconds =
-          room.type === "commercial"
-            ? 70
-            : room.type === "residential"
-              ? 90
-              : room.type === "hotel"
-                ? 85
-                : room.type === "cinema"
-                  ? 35
-                  : 18;
-        p.stress = Math.max(0, p.stress - 15);
+          room.type === "toilet"
+            ? 6
+            : room.type === "commercial"
+              ? 70
+              : room.type === "residential"
+                ? 90
+                : room.type === "hotel"
+                  ? 85
+                  : room.type === "cinema"
+                    ? 35
+                    : 18;
+        p.stress = Math.max(0, p.stress - (room.type === "toilet" ? 25 : 15));
         servedToday++;
         if (room.type === "mall" || room.type === "foodcourt") {
           const fee = Math.round(
@@ -801,7 +834,7 @@ export function stepSimulation(
       continue;
     }
     if (step.kind === "walk") {
-      p.state = "walking";
+      if (p.state !== "leaving") p.state = "walking";
       const ck = cellKey(Math.round(p.floor), Math.round(p.col), Math.round(p.row));
       const crowd = tileCrowd.get(ck) ?? 1;
       const cap = lobbyCells.has(ck) ? 10 : 5;
@@ -831,7 +864,7 @@ export function stepSimulation(
         p.col = step.col;
         p.row = step.row;
         p.route.shift();
-        p.state = "walking";
+        p.state = p.destinationRoomId ? "walking" : "leaving";
       }
     } else {
       const shaft = lifts.find((l) => l.id === step.shaftId);

@@ -441,4 +441,105 @@ describe("SkyToon Tower v3.0 features", () => {
       expect(blockedAbove).toBe(false);
     }
   });
+
+  it("8. supports Toilet / Restroom placement, +8% restroom_comfort synergy, and angry long-wait escalation", () => {
+    useGameStore.getState().startFreshTower();
+    useGameStore.setState({ funds: 100000, stars: 1, sandboxMode: false });
+
+    // 1) Toilet is unlocked at 1★ (2×1) and grants +8% restroom_comfort synergy within 1 floor
+    expect(ROOM_DEFS.toilet.minStars).toBe(1);
+    expect(ROOM_DEFS.toilet.width).toBe(2);
+    expect(ROOM_DEFS.toilet.depth).toBe(1);
+
+    const officeBefore = useGameStore
+      .getState()
+      .rooms.find((r) => r.floor === 1 && r.type === "commercial")!;
+    expect(officeBefore.synergyTags ?? []).not.toContain("restroom_comfort");
+
+    useGameStore.getState().setTool("toilet");
+    expect(useGameStore.getState().placeAt(1, 0, 5)).toBe(true);
+
+    const officeAfter = useGameStore
+      .getState()
+      .rooms.find((r) => r.id === officeBefore.id)!;
+    expect(officeAfter.synergyTags ?? []).toContain("restroom_comfort");
+    expect(officeAfter.synergyBonus ?? 0).toBe(
+      (officeBefore.synergyBonus ?? 0) + 8,
+    );
+
+    // 2) Waiting too long for a lift makes commuters angry (stress >= 60) and eventually storm out angry
+    const state = useGameStore.getState();
+    const shaft = state.lifts[0];
+    const stuckPerson = {
+      id: "angry-waiter-1",
+      role: "worker" as const,
+      floor: 1,
+      col: 4,
+      row: 4,
+      targetFloor: 0,
+      targetCol: 4,
+      targetRow: 9,
+      homeRoomId: officeAfter.id,
+      destinationRoomId: null,
+      carId: null,
+      state: "waiting_lift" as const,
+      stress: 0,
+      waitSeconds: 0,
+      staySeconds: 0,
+      shirtColor: "#38bdf8",
+      pantsColor: "#1e293b",
+      skinColor: "#fde6c4",
+      ridingCarId: null,
+      waitingShaftId: shaft.id,
+      queueIndex: 0,
+      queueTimestamp: 1,
+      rejectedByFullTimer: 0,
+      route: [
+        {
+          kind: "lift" as const,
+          fromFloor: 1,
+          toFloor: 0,
+          col: 4,
+          row: 4,
+          shaftId: shaft.id,
+        },
+      ],
+    };
+    // Remove lift capacity temporarily by holding car full so waiter must wait
+    const fullShaft = {
+      ...shaft,
+      car: {
+        ...shaft.car,
+        currentFloor: 0,
+        targetFloor: null,
+        state: "doors_open" as const,
+        doorTimer: 999,
+      },
+    };
+    useGameStore.setState({
+      lifts: [fullShaft],
+      people: [stuckPerson],
+      speed: 1,
+    });
+
+    // After ~30s waiting, stress crosses angry threshold (>= 60)
+    for (let i = 0; i < 160; i++) useGameStore.getState().tick(0.2);
+    const angryMid = useGameStore
+      .getState()
+      .people.find((p) => p.id === "angry-waiter-1");
+    expect(angryMid).toBeDefined();
+    expect(angryMid!.stress).toBeGreaterThanOrEqual(60);
+
+    // After waiting >= 45s total, commuter storms out angry and increments angryLeaversToday
+    for (let i = 0; i < 120; i++) useGameStore.getState().tick(0.2);
+    const afterStormOut = useGameStore.getState();
+    expect(afterStormOut.metrics.angryLeaversToday).toBeGreaterThanOrEqual(1);
+    const leavingPerson = afterStormOut.people.find(
+      (p) => p.id === "angry-waiter-1",
+    );
+    if (leavingPerson) {
+      expect(leavingPerson.state).toBe("leaving");
+      expect(leavingPerson.stress).toBe(100);
+    }
+  });
 });

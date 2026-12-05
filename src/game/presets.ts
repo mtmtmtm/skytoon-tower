@@ -102,6 +102,7 @@ export function makeLiftShaft(
       currentFloor: Math.max(minFloor, 0),
       targetFloor: null,
       direction: 0,
+      velocity: 0,
       doorTimer: 0,
       passengerIds: [],
       capacity: def.carCapacity,

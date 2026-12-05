@@ -57,6 +57,9 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
   const leftDoorRef = useRef<THREE.Mesh | null>(null);
   const rightDoorRef = useRef<THREE.Mesh | null>(null);
   const cableRef = useRef<THREE.Mesh | null>(null);
+  const prevStateRef = useRef<string>(shaft.car.state);
+  const prevDirRef = useRef<number>(shaft.car.direction || 1);
+  const settleClockRef = useRef<number>(99);
 
   const isExpress = shaft.type === "express";
   const accentColor = isExpress ? LIFT_DEFS.express.color : LIFT_DEFS.standard.color;
@@ -81,21 +84,42 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
 
   useFrame(({ clock }, delta) => {
     const t = clock.getElapsedTime();
+    const dt = Math.min(delta, 0.1);
+    const car = shaft.car;
+
+    // Trigger subtle damped floor-leveling settle when the cabin brakes to a stop
+    if (car.state === "moving" && car.direction !== 0) {
+      prevDirRef.current = car.direction;
+    }
+    if (prevStateRef.current === "moving" && car.state === "doors_open") {
+      settleClockRef.current = 0;
+    }
+    prevStateRef.current = car.state;
+    settleClockRef.current = Math.min(2, settleClockRef.current + dt);
+
     if (pulleyRef.current) {
-      if (shaft.car.state === "moving") {
-        pulleyRef.current.rotation.z -= Math.min(delta, 0.1) * 8.4 * (shaft.car.direction || 1);
+      const vel = car.velocity ?? (car.state === "moving" ? (car.direction || 1) * shaft.speedFloorsPerSec : 0);
+      if (Math.abs(vel) > 0.01) {
+        // Hoist pulley spins proportionally to real lift velocity (accelerates up & winds down smoothly!)
+        pulleyRef.current.rotation.z -= dt * vel * 2.6;
       }
     }
     if (selectRef.current && isSelected) {
       selectRef.current.opacity = 0.55 + Math.sin(t * 5.5) * 0.25;
     }
-    if (fullGlowRef.current && shaft.car.isFull) {
+    if (fullGlowRef.current && car.isFull) {
       fullGlowRef.current.opacity = 0.72 + Math.sin(t * 8) * 0.25;
     }
 
+    // Damped spring leveling bounce (~0.045 units over 0.3s) for real elevator weight feel
+    const settleT = settleClockRef.current;
+    const settleOffset =
+      settleT < 0.45
+        ? Math.sin(settleT * 19) * Math.exp(-settleT * 9.5) * 0.055 * prevDirRef.current
+        : 0;
+
     // Smoothly track single LiftCar position, doors & tension cable
-    const car = shaft.car;
-    const carY = floorToWorldY(car.currentFloor) + 0.14;
+    const carY = floorToWorldY(car.currentFloor) + 0.14 + settleOffset;
     if (carGroupRef.current) {
       carGroupRef.current.position.y = carY;
     }

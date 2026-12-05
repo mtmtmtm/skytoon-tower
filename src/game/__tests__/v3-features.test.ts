@@ -352,4 +352,42 @@ describe("SkyToon Tower v3.0 features", () => {
     expect(useGameStore.getState().canPlaceAt("stairs", 0, 2, 4).ok).toBe(false); // on existing lobby
     expect(useGameStore.getState().canPlaceAt("stairs", 0, 5, 3).ok).toBe(true); // next to lobby (5,4)
   });
+
+  it("6. applies realistic acceleration & braking inertia to moving lift cars", () => {
+    useGameStore.getState().loadDemoTower();
+    const state = useGameStore.getState();
+    const shaft = {
+      ...state.lifts[0],
+      car: {
+        ...state.lifts[0].car,
+        currentFloor: 0,
+        targetFloor: 6,
+        direction: 1 as const,
+        velocity: 0,
+        state: "moving" as const,
+        passengerIds: [],
+      },
+    };
+    useGameStore.setState({ lifts: [shaft], speed: 1 });
+
+    // Early acceleration tick should ramp up smoothly below full cruise speed
+    useGameStore.getState().tick(0.1);
+    const v1 = useGameStore.getState().lifts[0].car.velocity ?? 0;
+    expect(v1).toBeGreaterThan(0);
+    expect(v1).toBeLessThan(shaft.speedFloorsPerSec);
+
+    // Mid-flight should accelerate further toward cruise speed
+    for (let i = 0; i < 6; i++) useGameStore.getState().tick(0.1);
+    const vMid = useGameStore.getState().lifts[0].car.velocity ?? 0;
+    expect(vMid).toBeGreaterThan(v1);
+
+    // Brake smoothly into floor 6 and settle to velocity 0
+    for (let i = 0; i < 40; i++) {
+      useGameStore.getState().tick(0.1);
+      if (useGameStore.getState().lifts[0].car.state === "doors_open") break;
+    }
+    const arrived = useGameStore.getState().lifts[0].car;
+    expect(arrived.currentFloor).toBe(6);
+    expect(arrived.velocity).toBe(0);
+  });
 });

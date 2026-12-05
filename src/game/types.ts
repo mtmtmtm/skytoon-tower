@@ -115,6 +115,7 @@ export interface LiftCar {
   currentFloor: number; // continuous float for smooth rendering
   targetFloor: number | null;
   direction: -1 | 0 | 1;
+  velocity?: number; // signed floors/sec for realistic acceleration & braking inertia
   doorTimer: number; // >0 means doors are open at floor
   passengerIds: string[];
   capacity: number;

@@ -973,6 +973,7 @@ export function stepSimulation(
         door = getLiftDoorCell(shaft, floor);
       car.currentFloor = floor;
       car.targetFloor = null;
+      car.velocity = 0;
       car.state = "doors_open";
       car.doorTimer = 1.2;
       shaft.tripsToday++;
@@ -1059,23 +1060,58 @@ export function stepSimulation(
     }
 
     if (car.state === "moving" && car.targetFloor !== null) {
-      car.currentFloor = moveToward(
-        car.currentFloor,
-        car.targetFloor,
-        dt * shaft.speedFloorsPerSec * liftPowerSpeedFactor,
-      );
-      if (car.currentFloor === car.targetFloor) openDoors();
+      const maxSpeed = shaft.speedFloorsPerSec * liftPowerSpeedFactor;
+      const diff = car.targetFloor - car.currentFloor;
+      const dist = Math.abs(diff);
+      const travelSign = Math.sign(diff) as -1 | 0 | 1;
+
+      // Realistic elevator inertia: smooth acceleration ramp + kinematic braking curve into target floor
+      const accel = maxSpeed * 2.1; // ~0.48s smooth ramp up to cruise speed
+      const decel = maxSpeed * 1.95; // smooth deceleration over final ~0.75 floors
+      let vel =
+        car.velocity !== undefined
+          ? car.velocity
+          : (car.direction || travelSign) * maxSpeed;
+
+      // Desired speed respects stopping distance v = sqrt(2 * decel * dist)
+      const brakeSpeed = Math.sqrt(2 * decel * dist);
+      const desiredSpeed = Math.min(maxSpeed, Math.max(0.6, brakeSpeed));
+      const desiredVel = travelSign * desiredSpeed;
+
+      // Apply bounded acceleration/deceleration rate
+      const maxDv = (Math.sign(desiredVel) === Math.sign(vel) && Math.abs(desiredVel) < Math.abs(vel)
+        ? decel
+        : accel) * dt;
+      vel = moveToward(vel, desiredVel, maxDv);
+
+      const stepDist = vel * dt;
+      if (dist <= Math.abs(stepDist) && Math.sign(stepDist) === travelSign) {
+        car.currentFloor = car.targetFloor;
+        car.velocity = 0;
+        openDoors();
+      } else {
+        car.currentFloor += stepDist;
+        car.velocity = vel;
+        if (Math.abs(car.targetFloor - car.currentFloor) < 0.015) {
+          car.currentFloor = car.targetFloor;
+          car.velocity = 0;
+          openDoors();
+        }
+      }
     } else if (car.state === "doors_open") {
+      car.velocity = 0;
       car.doorTimer = Math.max(0, car.doorTimer - dt);
       if (car.doorTimer === 0) car.state = "idle";
     }
     if (car.state === "idle") {
+      car.velocity = 0;
       const target = nextStop();
       if (target !== null) {
         if (Math.abs(target - car.currentFloor) < 0.01) openDoors();
         else {
           car.targetFloor = target;
           car.direction = Math.sign(target - car.currentFloor) as -1 | 1;
+          car.velocity = 0; // Start from rest for smooth elevator launch inertia!
           car.state = "moving";
         }
       } else car.direction = 0;

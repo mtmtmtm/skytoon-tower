@@ -244,7 +244,7 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     type: "stairs",
     width: 1,
     depth: 1,
-    walkable: true,
+    walkable: false,
     cost: 1600,
     dailyUpkeep: 60,
     baseRentOrFee: 0,
@@ -257,8 +257,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     accentColor: "#6366f1",
     labelEn: "Escalator / Stairs",
     labelZh: "手扶梯 / 樓梯",
-    descEn: "Zero-wait 1×1 link to floor above (-1 kW). Relieves short-hop lift queues!",
-    descZh: "連接上下樓層免等電梯（耗電1 kW），有效分流短程排隊人潮！",
+    descEn: "Zero-wait 1×1 link to floor above (-1 kW). Build next to a Corridor or Lobby!",
+    descZh: "連接上下樓層免等電梯（耗電1 kW），必須建造在走廊或大廳旁！",
   },
   utility: {
     type: "utility",
@@ -541,11 +541,24 @@ export function createInitialContracts(): ManagementContract[] {
   ];
 }
 
+export function rotationToDir(rotation: 0 | 1 | 2 | 3): CardinalDir {
+  switch (rotation) {
+    case 0:
+      return "s";
+    case 1:
+      return "e";
+    case 2:
+      return "n";
+    case 3:
+      return "w";
+  }
+}
+
 export function getRotatedDimensions(
   def: Pick<RoomDef, "width" | "depth">,
-  rotation: 0 | 1,
+  rotation: 0 | 1 | 2 | 3,
 ): { width: number; depth: number } {
-  return rotation === 1
+  return rotation % 2 === 1
     ? { width: def.depth, depth: def.width }
     : { width: def.width, depth: def.depth };
 }

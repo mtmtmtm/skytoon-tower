@@ -981,8 +981,16 @@ export function stepSimulation(
         if (p.route[0]?.toFloor === floor) {
           p.route.shift();
           p.floor = floor;
-          p.col = door.col;
-          p.row = door.row;
+          // Start inside the lift cabin and walk smoothly out through the open doors onto the corridor landing!
+          p.col = shaft.col;
+          p.row = shaft.row;
+          p.route.unshift({
+            kind: "walk",
+            fromFloor: floor,
+            toFloor: floor,
+            col: door.col,
+            row: door.row,
+          });
           p.state = "walking";
           p.ridingCarId = null;
           p.waitingShaftId = null;
@@ -1086,8 +1094,13 @@ export function stepSimulation(
     for (const id of car.passengerIds) {
       const p = personMap.get(id)!;
       p.floor = car.currentFloor;
-      p.col = shaft.col;
-      p.row = shaft.row;
+      if (car.state === "doors_open") {
+        // Animate boarding commuters walking smoothly from the corridor doorway into the lift cabin!
+        movePerson(p, shaft.col, shaft.row, dt * 2.8);
+      } else {
+        p.col = shaft.col;
+        p.row = shaft.row;
+      }
     }
 
     for (const floor of new Set(ownWaiters().map((p) => Math.round(p.floor)))) {

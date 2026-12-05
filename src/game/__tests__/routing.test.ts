@@ -140,10 +140,14 @@ describe("2D corridor routes", () => {
     ).toBe(6);
   });
 
-  it("allows stairs only when the floor above has a walkable landing", () => {
-    const rooms = [room("stairs", 0, 2, 2), room("corridor", 1, 2, 2)];
-    expect(computeRoute(0, 2, 2, 1, 2, 2, rooms, [])?.[0].kind).toBe("stairs");
-    expect(computeRoute(0, 2, 2, 1, 2, 2, rooms.slice(0, 1), [])).toBeNull();
+  it("allows stairs beside corridors only when the floor above also has a walkable landing", () => {
+    const rooms = [
+      room("corridor", 0, 2, 3),
+      room("stairs", 0, 2, 2),
+      room("corridor", 1, 2, 3),
+    ];
+    expect(computeRoute(0, 2, 3, 1, 2, 3, rooms, [])?.[0].kind).toBe("stairs");
+    expect(computeRoute(0, 2, 3, 1, 2, 3, rooms.slice(0, 2), [])).toBeNull();
   });
 
   it("keeps distinct queue positions on corridor tiles around a bend", () => {

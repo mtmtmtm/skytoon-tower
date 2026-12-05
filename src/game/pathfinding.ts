@@ -346,10 +346,21 @@ function buildGraph(
   };
   for (const r of rooms)
     if (r.type === "stairs") {
-      const a = { floor: r.floor, col: r.col, row: r.row },
-        b = { ...a, floor: r.floor + 1 };
-      add(a, b, "stairs", 2.05);
-      add(b, a, "stairs", 2.05);
+      // Stairs sit beside a corridor/lobby (not on top of one) and connect adjacent landings between f and f+1
+      const lowerLanding =
+        getRoomDoor(r, rooms, r.facing) ??
+        getRoomDoor(r, rooms, chooseRoomFacing(r, rooms));
+      const upperStub: RoomInstance = { ...r, floor: r.floor + 1 };
+      const upperLanding =
+        getRoomDoor(upperStub, rooms, r.facing) ??
+        getRoomDoor(upperStub, rooms, chooseRoomFacing(upperStub, rooms)) ??
+        (cells.has(cellKey(r.floor + 1, r.col, r.row))
+          ? { floor: r.floor + 1, col: r.col, row: r.row }
+          : null);
+      if (lowerLanding && upperLanding) {
+        add(lowerLanding, upperLanding, "stairs", 2.05);
+        add(upperLanding, lowerLanding, "stairs", 2.05);
+      }
     }
   const skyLobbyFloors = getSkyLobbyFloors(rooms);
   for (const s of lifts) {

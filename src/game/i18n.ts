@@ -98,6 +98,8 @@ const DICT = {
     camIsoLeft: "Iso L",
     camFront: "Front",
     camBirdsEye: "Bird's-Eye",
+    camTop2D: "Top 2D",
+    camFront2D: "Front 2D",
 
     // Inspector Panel
     inspectorTitleRoom: "Room Inspector",
@@ -451,6 +453,8 @@ const DICT = {
     camIsoLeft: "鳥瞰左",
     camFront: "正面剖面",
     camBirdsEye: "高空鳥瞰",
+    camTop2D: "2D 俯視",
+    camFront2D: "2D 正視",
 
     // Inspector Panel
     inspectorTitleRoom: "設施詳情",

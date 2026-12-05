@@ -41,7 +41,13 @@ export type BuildTool =
 
 export type OverlayMode = "none" | "traffic" | "satisfaction" | "zones";
 
-export type CameraPreset = "iso_right" | "iso_left" | "front" | "birds_eye";
+export type CameraPreset =
+  | "iso_right"
+  | "iso_left"
+  | "front"
+  | "birds_eye"
+  | "top_2d"
+  | "front_2d";
 
 export type RushPhase =
   | "late_night"
@@ -346,7 +352,7 @@ export interface GameStoreState {
   // 2D Floor Slice & View
   activeFloor: number;
   cutawayEnabled: boolean;
-  buildRotation: 0 | 1;
+  buildRotation: 0 | 1 | 2 | 3;
 
   // UI & Interaction
   activeTool: BuildTool;

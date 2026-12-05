@@ -127,6 +127,14 @@ describe("SkyToon Tower v3.0 features", () => {
     useGameStore.getState().startFreshTower();
     useGameStore.setState({ funds: 250000, stars: 2, sandboxMode: false });
 
+    // Extend starter 2-floor lift to 2F and build 2F corridor spine
+    const starterLift = useGameStore.getState().lifts[0];
+    expect(useGameStore.getState().extendLiftShaft(starterLift.id, "up")).toBe(true);
+    useGameStore.getState().setTool("corridor");
+    for (let c = 0; c < 10; c++) {
+      useGameStore.getState().placeAt(2, c, 4);
+    }
+
     useGameStore.getState().setTool("commercial");
     expect(useGameStore.getState().placeAt(2, 0, 2)).toBe(true);
 
@@ -309,5 +317,39 @@ describe("SkyToon Tower v3.0 features", () => {
       removeItem: () => {},
     });
     expect(saveTowerSlot("slot-3", demoSnap)).toBe(false);
+  });
+
+  it("5. starts a fresh/initial tower as a clean two-floor building (G and 1F) and supports 2D camera presets", () => {
+    useGameStore.getState().startFreshTower();
+    const state = useGameStore.getState();
+
+    const builtFloors = new Set(state.rooms.map((r) => r.floor));
+    expect([...builtFloors].sort((a, b) => a - b)).toEqual([0, 1]);
+    expect(state.lifts.length).toBe(1);
+    expect(state.lifts[0].minFloor).toBe(0);
+    expect(state.lifts[0].maxFloor).toBe(1);
+
+    // 2D absolute camera presets update state cleanly
+    state.setCameraPreset("top_2d");
+    expect(useGameStore.getState().cameraPreset).toBe("top_2d");
+    state.setCameraPreset("front_2d");
+    expect(useGameStore.getState().cameraPreset).toBe("front_2d");
+
+    // 4-way rotation cycles 0 -> 1 -> 2 -> 3 -> 0 and rotates placed lift doorFacing
+    expect(useGameStore.getState().buildRotation).toBe(0);
+    useGameStore.getState().toggleBuildRotation();
+    expect(useGameStore.getState().buildRotation).toBe(1);
+    useGameStore.getState().toggleBuildRotation();
+    expect(useGameStore.getState().buildRotation).toBe(2);
+    useGameStore.getState().toggleBuildRotation();
+    expect(useGameStore.getState().buildRotation).toBe(3);
+    useGameStore.getState().toggleBuildRotation();
+    expect(useGameStore.getState().buildRotation).toBe(0);
+
+    // Stairs must be built next to a walkable corridor/lobby (not isolated, not on top of a corridor)
+    useGameStore.setState({ funds: 100000 });
+    expect(useGameStore.getState().canPlaceAt("stairs", 0, 0, 0).ok).toBe(false); // isolated
+    expect(useGameStore.getState().canPlaceAt("stairs", 0, 2, 4).ok).toBe(false); // on existing lobby
+    expect(useGameStore.getState().canPlaceAt("stairs", 0, 5, 3).ok).toBe(true); // next to lobby (5,4)
   });
 });

@@ -417,15 +417,42 @@ const RoomMesh = React.memo(function RoomMesh({
         </group>
       )}
 
-      {/* Escalator / Stairs 1x1 */}
+      {/* Escalator / Stairs 1x1 — oriented toward adjacent corridor/lobby & ALWAYS shown across floors! */}
       {room.type === "stairs" && (
-        <group>
+        <group rotation={[0, doorRotY, 0]}>
+          {/* 4 vertical stairwell frame posts connecting floor f to f+1 */}
+          {[
+            [-w * 0.44, -d * 0.44],
+            [w * 0.44, -d * 0.44],
+            [-w * 0.44, d * 0.44],
+            [w * 0.44, d * 0.44],
+          ].map(([px, pz], idx) => (
+            <mesh
+              key={`sp-${idx}`}
+              position={[px, FLOOR_HEIGHT / 2, pz]}
+              material={getToonMaterial("#475569")}
+            >
+              <boxGeometry args={[0.1, FLOOR_HEIGHT, 0.1]} />
+            </mesh>
+          ))}
+          {/* Translucent stairwell side glass panels */}
+          {[-w * 0.44, w * 0.44].map((sx, idx) => (
+            <mesh key={`sg-${idx}`} position={[sx, FLOOR_HEIGHT / 2, 0]}>
+              <boxGeometry args={[0.04, FLOOR_HEIGHT, d - 0.16]} />
+              <meshStandardMaterial
+                color="#a5b4fc"
+                transparent
+                opacity={0.22}
+                depthWrite={false}
+              />
+            </mesh>
+          ))}
           {Array.from({ length: 7 }).map((_, i) => {
             const frac = i / 7;
             return (
               <mesh
                 key={i}
-                position={[0, 0.22 + frac * (FLOOR_HEIGHT - 0.3), -d * 0.38 + frac * (d * 0.76)]}
+                position={[0, 0.22 + frac * (FLOOR_HEIGHT - 0.3), d * 0.36 - frac * (d * 0.72)]}
                 castShadow
                 receiveShadow
                 material={getToonMaterial(i % 2 === 0 ? "#cbd5e1" : "#94a3b8")}
@@ -439,13 +466,26 @@ const RoomMesh = React.memo(function RoomMesh({
             <mesh
               key={idx}
               position={[rx, FLOOR_HEIGHT * 0.5, 0]}
-              rotation={[-Math.atan2(FLOOR_HEIGHT * 0.85, d * 0.78), 0, 0]}
+              rotation={[Math.atan2(FLOOR_HEIGHT * 0.85, d * 0.76), 0, 0]}
               material={getToonMaterial("#6366f1")}
             >
-              <boxGeometry args={[0.08, 0.12, Math.hypot(FLOOR_HEIGHT * 0.85, d * 0.78)]} />
+              <boxGeometry args={[0.08, 0.12, Math.hypot(FLOOR_HEIGHT * 0.85, d * 0.76)]} />
               <Edges color={INK_OUTLINE_COLOR} threshold={15} />
             </mesh>
           ))}
+          {/* Active floor highlight rim on stairwell */}
+          {isActiveSlice && (
+            <mesh position={[0, 0.09, 0]}>
+              <boxGeometry args={[w - 0.04, 0.08, d - 0.04]} />
+              <meshStandardMaterial
+                color="#818cf8"
+                emissive="#6366f1"
+                emissiveIntensity={0.6}
+                transparent
+                opacity={0.7}
+              />
+            </mesh>
+          )}
         </group>
       )}
 
@@ -1251,6 +1291,37 @@ const RoomMesh = React.memo(function RoomMesh({
         </group>
       )}
 
+      {/* Automatic Nighttime Interior Lighting — warm indoor lights switch ON at dusk/night! */}
+      {nightGlow > 0.12 && room.connected && !isHelipad && (
+        <group>
+          {/* Soft warm indoor floor glow wash so interiors look bright & cozy at night */}
+          <mesh position={[0, 0.145, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[w - 0.2, d - 0.2]} />
+            <meshBasicMaterial
+              color={
+                room.type === "commercial" || room.type === "carpark"
+                  ? "#e0f2fe"
+                  : "#fef3c7"
+              }
+              transparent
+              opacity={nightGlow * (isFlat ? 0.2 : 0.28)}
+              depthWrite={false}
+            />
+          </mesh>
+          {/* Glowing interior ceiling light fixture / sconce on enclosed rooms */}
+          {!isFlat && room.type !== "stairs" && (
+            <mesh position={[0, backWallH - 0.08, 0]}>
+              <boxGeometry args={[Math.min(w * 0.55, 2.4), 0.08, 0.24]} />
+              <meshStandardMaterial
+                color="#fffbeb"
+                emissive={room.type === "commercial" ? "#bae6fd" : "#fde047"}
+                emissiveIntensity={0.6 + nightGlow * 1.4}
+              />
+            </mesh>
+          )}
+        </group>
+      )}
+
       {/* Heatmap / Zone Overlay Wash */}
       {overlayColor && (
         <mesh position={[0, isFlat ? 0.16 : wallH * 0.52, 0]}>
@@ -1735,7 +1806,8 @@ export function RoomModels() {
 
   const visibleRooms = useMemo(() => {
     if (!cutawayEnabled) return rooms;
-    return rooms.filter((r) => r.floor <= activeFloor);
+    // Always show all Stairs / Escalators across floors (just like lift wells!)
+    return rooms.filter((r) => r.type === "stairs" || r.floor <= activeFloor);
   }, [rooms, cutawayEnabled, activeFloor]);
 
   const maxBuiltFloor = useMemo(() => {

@@ -10,6 +10,7 @@ import {
   LIFT_DEFS,
   MIN_FLOOR,
   ROOM_DEFS,
+  rotationToDir,
   STAR_REQUIREMENTS,
 } from "@/game/constants";
 import {
@@ -343,13 +344,13 @@ function hydrateTowerState(data: SerializedTowerState) {
   };
 }
 
-const initial = createDemoTowerState();
+const initial = createFreshTowerState();
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
   ...initial,
   speed: 1,
   activeFloor: 0,
-  cutawayEnabled: true,
+  cutawayEnabled: false,
   buildRotation: 0,
   activeTool: "select",
   overlayMode: "none",
@@ -406,7 +407,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   toggleBuildRotation: () =>
     set((s) => ({
-      buildRotation: s.buildRotation === 0 ? 1 : 0,
+      buildRotation: (((s.buildRotation + 1) % 4) as 0 | 1 | 2 | 3),
       lastSoundEvent: createSoundEvent("click"),
     })),
 
@@ -468,6 +469,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           "Another room or lift occupies these tiles.",
           "此位置已有房間或升降機。",
         );
+      if (tool === "stairs") {
+        // Stairs/Escalators must sit NEXT TO a walkable corridor or lobby (never on/replacing one)
+        const walkable = getWalkableCells(s.rooms);
+        const adjacentToWalkable = [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ].some(([dc, dr]) => walkable.has(cellKey(floor, col + dc, row + dr)));
+        if (!adjacentToWalkable) {
+          return fail(
+            "Stairs / Escalator must be built next to a corridor or lobby.",
+            "手扶梯／樓梯必須建在走廊或大廳旁。",
+          );
+        }
+      }
     } else {
       if (tool !== "lift_standard" && tool !== "lift_express")
         return fail("Unknown build tool.", "未知建造工具。");
@@ -545,7 +562,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           LIFT_DEFS[type].defaultSpan,
         ),
         lift = makeLiftShaft(type, col, row, extent.minFloor, extent.maxFloor);
-      lift.doorFacing = chooseLiftFacing(lift, rooms);
+      lift.doorFacing = rotationToDir(s.buildRotation);
       lifts = [...lifts, lift];
     }
     const spent = check.cost ?? 0;

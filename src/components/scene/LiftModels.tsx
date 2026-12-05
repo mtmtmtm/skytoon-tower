@@ -64,12 +64,10 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
   const shaftZ = rowToWorldZ(shaft.row);
   const doorRotY = dirToRotationY(shaft.doorFacing);
 
-  // If cutaway is enabled and shaft starts strictly above activeFloor, hide it
-  const hiddenByCutaway = cutawayEnabled && shaft.minFloor > activeFloor;
-  const visibleMaxFloor = cutawayEnabled
-    ? Math.min(shaft.maxFloor, activeFloor)
-    : shaft.maxFloor;
-  const isSlicedTop = cutawayEnabled && shaft.maxFloor > activeFloor;
+  // ALWAYS show the entire lift well and live lift car position regardless of floor slice!
+  const visibleMaxFloor = shaft.maxFloor;
+  const activeIntersectsShaft =
+    cutawayEnabled && activeFloor >= shaft.minFloor && activeFloor <= shaft.maxFloor;
 
   const spanFloors = Math.max(1, visibleMaxFloor - shaft.minFloor + 1);
   const shaftHeight = spanFloors * FLOOR_HEIGHT;
@@ -117,11 +115,8 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
     }
   });
 
-  if (hiddenByCutaway) return null;
-
   const car = shaft.car;
-  const carAboveSlice = cutawayEnabled && car.currentFloor > activeFloor + 0.45;
-  const capPips = Math.min(car.capacity, 8);
+  const capPips = Math.min(car.capacity, 10);
   const filledPips = Math.round((car.passengerIds.length / Math.max(1, car.capacity)) * capPips);
 
   const servedFloors: number[] = [];
@@ -206,51 +201,43 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
         <boxGeometry args={[wellSize, 0.12, wellSize]} />
       </mesh>
 
-      {/* Top motor penthouse with crisp comic ink outlines (hidden if cutaway sliced mid-shaft) */}
-      {!isSlicedTop ? (
-        <group position={[0, topY, 0]}>
-          <mesh
-            position={[0, 0.34, 0]}
-            castShadow
-            material={getToonMaterial(accentColor)}
-          >
-            <boxGeometry args={[wellSize + 0.12, 0.68, wellSize + 0.12]} />
-            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-          </mesh>
-          <mesh position={[0, 0.72, 0]} material={getToonMaterial("#1e293b")}>
-            <boxGeometry args={[wellSize - 0.25, 0.12, wellSize - 0.25]} />
-            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-          </mesh>
-          {/* Spinning hoist pulley */}
-          <mesh
-            ref={pulleyRef}
-            position={[0, 0.34, halfWell - 0.04]}
-            rotation={[Math.PI / 2, 0, 0]}
-            material={getToonMaterial("#f8fafc")}
-          >
-            <cylinderGeometry args={[0.24, 0.24, 0.12, 12]} />
-          </mesh>
-        </group>
-      ) : (
-        /* Cutaway rim ring showing shaft continues upward */
-        <group position={[0, topY + 0.03, 0]}>
-          <mesh>
-            <boxGeometry args={[wellSize + 0.1, 0.1, wellSize + 0.1]} />
-            <meshStandardMaterial
-              color={accentColor}
-              emissive={accentColor}
-              emissiveIntensity={0.4}
-              transparent
-              opacity={0.75}
-            />
-          </mesh>
-          {carAboveSlice && (
-            <mesh position={[0, 0.22, 0]}>
-              <coneGeometry args={[0.24, 0.36, 4]} />
-              <meshBasicMaterial color={accentColor} />
-            </mesh>
-          )}
-        </group>
+      {/* Top motor penthouse with crisp comic ink outlines — ALWAYS visible */}
+      <group position={[0, topY, 0]}>
+        <mesh
+          position={[0, 0.34, 0]}
+          castShadow
+          material={getToonMaterial(accentColor)}
+        >
+          <boxGeometry args={[wellSize + 0.12, 0.68, wellSize + 0.12]} />
+          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+        </mesh>
+        <mesh position={[0, 0.72, 0]} material={getToonMaterial("#1e293b")}>
+          <boxGeometry args={[wellSize - 0.25, 0.12, wellSize - 0.25]} />
+          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+        </mesh>
+        {/* Spinning hoist pulley */}
+        <mesh
+          ref={pulleyRef}
+          position={[0, 0.34, halfWell - 0.04]}
+          rotation={[Math.PI / 2, 0, 0]}
+          material={getToonMaterial("#f8fafc")}
+        >
+          <cylinderGeometry args={[0.24, 0.24, 0.12, 12]} />
+        </mesh>
+      </group>
+
+      {/* Subtle floor-slice ring where the full shaft intersects activeFloor */}
+      {activeIntersectsShaft && (
+        <mesh position={[0, floorToWorldY(activeFloor) + 0.08, 0]}>
+          <boxGeometry args={[wellSize + 0.14, 0.08, wellSize + 0.14]} />
+          <meshStandardMaterial
+            color={accentColor}
+            emissive={accentColor}
+            emissiveIntensity={0.55}
+            transparent
+            opacity={0.75}
+          />
+        </mesh>
       )}
 
       {/* Per-floor doorway thresholds, directional hall lanterns (▲ / ▼), queue mats & pressure bar */}
@@ -354,17 +341,14 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
         );
       })}
 
-      {/* Tension cable from shaft top to single car */}
-      {!carAboveSlice && (
-        <mesh ref={cableRef} position={[0, baseY + 1, 0]}>
-          <cylinderGeometry args={[0.035, 0.035, 1, 6]} />
-          <meshBasicMaterial color="#94a3b8" />
-        </mesh>
-      )}
+      {/* Tension cable from shaft top to single car — ALWAYS visible */}
+      <mesh ref={cableRef} position={[0, baseY + 1, 0]}>
+        <cylinderGeometry args={[0.035, 0.035, 1, 6]} />
+        <meshBasicMaterial color="#94a3b8" />
+      </mesh>
 
-      {/* Strictly ONE Lift Car per Lift Well */}
-      {!carAboveSlice && (
-        <group ref={carGroupRef} position={[0, floorToWorldY(car.currentFloor) + 0.14, 0]}>
+      {/* Strictly ONE Lift Car per Lift Well — ALWAYS visible at its live floor position */}
+      <group ref={carGroupRef} position={[0, floorToWorldY(car.currentFloor) + 0.14, 0]}>
           {/* Cabin floor */}
           <mesh position={[0, 0.06, 0]} castShadow material={getToonMaterial("#334155")}>
             <boxGeometry args={[carW, 0.12, carD]} />
@@ -470,8 +454,7 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
               )}
             </group>
           )}
-        </group>
-      )}
+      </group>
 
       {/* Pulsing selection highlight */}
       {isSelected && (

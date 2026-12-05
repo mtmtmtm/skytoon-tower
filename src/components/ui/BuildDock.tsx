@@ -224,6 +224,8 @@ const CAMERA_OPTIONS: { preset: CameraPreset; labelKey: Parameters<typeof t>[1] 
   { preset: "iso_left", labelKey: "camIsoLeft" },
   { preset: "front", labelKey: "camFront" },
   { preset: "birds_eye", labelKey: "camBirdsEye" },
+  { preset: "top_2d", labelKey: "camTop2D" },
+  { preset: "front_2d", labelKey: "camFront2D" },
 ];
 
 export function BuildDock() {
@@ -710,8 +712,8 @@ export function BuildDock() {
             {renderGroup("catTools", toolsGroup)}
             {/* Quick Factorio Authoring Controls: Rotate (R) & Undo (Ctrl+Z) */}
             <div className="flex flex-col gap-1">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 px-1">
-                {buildRotation === 1 ? "90°" : "0°"}
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 px-1 tabular-nums">
+                {buildRotation * 90}°
               </div>
               <div className="flex items-center gap-1.5">
                 <button
@@ -719,7 +721,7 @@ export function BuildDock() {
                   onClick={toggleBuildRotation}
                   title={`${t(language, "rotateBtn")} (R)`}
                   className={`toon-btn rounded-xl px-2 py-1.5 flex flex-col items-center justify-center min-w-[48px] text-[10px] font-extrabold ${
-                    buildRotation === 1
+                    buildRotation !== 0
                       ? "bg-indigo-400 text-white"
                       : "bg-white text-slate-800 hover:bg-indigo-50"
                   }`}

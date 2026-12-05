@@ -17,11 +17,13 @@ import {
   floorToWorldY,
   getMaxUnlockedFloor,
   getRotatedDimensions,
+  rotationToDir,
   rowToWorldZ,
   worldToGrid,
 } from "@/game/constants";
 import type { BuildTool, RoomType } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
+import { dirToRotationY } from "./CartoonMaterials";
 
 function isRoomTool(tool: BuildTool): tool is RoomType {
   return tool in ROOM_DEFS;
@@ -270,50 +272,59 @@ export function BuildGhost() {
 
           <GhostOutline width={ghostBox.w} height={ghostBox.h} depth={ghostBox.d} color={ghostBox.color} />
 
-          {/* Glowing emerald/cyan doorway orientation chevron arrow on +Z (front) side */}
-          {ghostBox.showOrientationArrow && (
-            <group position={[0, ghostBox.arrowLocalY, ghostBox.d / 2]}>
-              {/* Front doorway threshold highlight strip */}
-              <mesh position={[0, 0, 0.04]}>
-                <boxGeometry args={[Math.min(ghostBox.w * 0.62, TILE_SIZE * 0.9), 0.07, 0.12]} />
-                <meshStandardMaterial
-                  color={ghostBox.isValid ? "#34d399" : "#fb7185"}
-                  emissive={ghostBox.isValid ? "#10b981" : "#f43f5e"}
-                  emissiveIntensity={1.2}
-                />
-              </mesh>
-              {/* Animated directional chevron arrow pointing along +Z */}
-              <group ref={arrowGroupRef}>
-                {/* Chevron left wing */}
-                <mesh position={[-0.22, 0.04, 0.42]} rotation={[0, Math.PI / 4, 0]}>
-                  <boxGeometry args={[0.14, 0.09, 0.56]} />
-                  <meshStandardMaterial
-                    color={ghostBox.isValid ? "#22d3ee" : "#fb7185"}
-                    emissive={ghostBox.isValid ? "#06b6d4" : "#f43f5e"}
-                    emissiveIntensity={1.5}
-                  />
-                </mesh>
-                {/* Chevron right wing */}
-                <mesh position={[0.22, 0.04, 0.42]} rotation={[0, -Math.PI / 4, 0]}>
-                  <boxGeometry args={[0.14, 0.09, 0.56]} />
-                  <meshStandardMaterial
-                    color={ghostBox.isValid ? "#22d3ee" : "#fb7185"}
-                    emissive={ghostBox.isValid ? "#06b6d4" : "#f43f5e"}
-                    emissiveIntensity={1.5}
-                  />
-                </mesh>
-                {/* Center pointer tip */}
-                <mesh position={[0, 0.04, 0.58]} rotation={[Math.PI / 2, 0, 0]}>
-                  <coneGeometry args={[0.24, 0.36, 4]} />
-                  <meshStandardMaterial
-                    color={ghostBox.isValid ? "#34d399" : "#fda4af"}
-                    emissive={ghostBox.isValid ? "#10b981" : "#f43f5e"}
-                    emissiveIntensity={1.45}
-                  />
-                </mesh>
+          {/* Glowing emerald/cyan doorway orientation chevron arrow pointing in exact buildRotation direction */}
+          {ghostBox.showOrientationArrow && (() => {
+            const dir = rotationToDir(buildRotation);
+            const rotY = dirToRotationY(dir);
+            const isEW = dir === "e" || dir === "w";
+            const edgeDist = isEW ? ghostBox.w / 2 : ghostBox.d / 2;
+            const faceWidth = isEW ? ghostBox.d : ghostBox.w;
+            return (
+              <group position={[0, ghostBox.arrowLocalY, 0]} rotation={[0, rotY, 0]}>
+                <group position={[0, 0, edgeDist]}>
+                  {/* Doorway threshold highlight strip */}
+                  <mesh position={[0, 0, 0.04]}>
+                    <boxGeometry args={[Math.min(faceWidth * 0.62, TILE_SIZE * 0.9), 0.07, 0.12]} />
+                    <meshStandardMaterial
+                      color={ghostBox.isValid ? "#34d399" : "#fb7185"}
+                      emissive={ghostBox.isValid ? "#10b981" : "#f43f5e"}
+                      emissiveIntensity={1.2}
+                    />
+                  </mesh>
+                  {/* Animated directional chevron arrow pointing along rotated facing */}
+                  <group ref={arrowGroupRef}>
+                    {/* Chevron left wing */}
+                    <mesh position={[-0.22, 0.04, 0.42]} rotation={[0, Math.PI / 4, 0]}>
+                      <boxGeometry args={[0.14, 0.09, 0.56]} />
+                      <meshStandardMaterial
+                        color={ghostBox.isValid ? "#22d3ee" : "#fb7185"}
+                        emissive={ghostBox.isValid ? "#06b6d4" : "#f43f5e"}
+                        emissiveIntensity={1.5}
+                      />
+                    </mesh>
+                    {/* Chevron right wing */}
+                    <mesh position={[0.22, 0.04, 0.42]} rotation={[0, -Math.PI / 4, 0]}>
+                      <boxGeometry args={[0.14, 0.09, 0.56]} />
+                      <meshStandardMaterial
+                        color={ghostBox.isValid ? "#22d3ee" : "#fb7185"}
+                        emissive={ghostBox.isValid ? "#06b6d4" : "#f43f5e"}
+                        emissiveIntensity={1.5}
+                      />
+                    </mesh>
+                    {/* Center pointer tip */}
+                    <mesh position={[0, 0.04, 0.58]} rotation={[Math.PI / 2, 0, 0]}>
+                      <coneGeometry args={[0.24, 0.36, 4]} />
+                      <meshStandardMaterial
+                        color={ghostBox.isValid ? "#34d399" : "#fda4af"}
+                        emissive={ghostBox.isValid ? "#10b981" : "#f43f5e"}
+                        emissiveIntensity={1.45}
+                      />
+                    </mesh>
+                  </group>
+                </group>
               </group>
-            </group>
-          )}
+            );
+          })()}
 
           {/* Bold red X cross on demolish tool */}
           {ghostBox.isDemolish && (

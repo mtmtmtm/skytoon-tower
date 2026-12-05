@@ -26,25 +26,29 @@ import { SceneEffects } from "./SceneEffects";
 
 const CAMERA_PRESETS: Record<
   CameraPreset,
-  { pos: [number, number, number]; target: [number, number, number] }
+  { pos: [number, number, number]; target: [number, number, number]; fov: number }
 > = {
-  iso_right: { pos: [28, 28, 30], target: [0, 3.2, 0] },
-  iso_left: { pos: [-28, 28, 30], target: [0, 3.2, 0] },
-  front: { pos: [0, 16, 38], target: [0, 4.5, 0] },
-  birds_eye: { pos: [15, 42, 22], target: [0, 2.0, 0] },
+  iso_right: { pos: [28, 28, 30], target: [0, 3.2, 0], fov: 35 },
+  iso_left: { pos: [-28, 28, 30], target: [0, 3.2, 0], fov: 35 },
+  front: { pos: [0, 16, 38], target: [0, 4.5, 0], fov: 35 },
+  birds_eye: { pos: [15, 42, 22], target: [0, 2.0, 0], fov: 35 },
+  // Absolute 2D-like flat views using narrow telephoto FOV (14 deg) + exact axis alignment
+  top_2d: { pos: [0, 96, 0.01], target: [0, 0, 0], fov: 14 },
+  front_2d: { pos: [0, 0, 96], target: [0, 0, 0], fov: 14 },
 };
 
 function SceneAtmosphere() {
   const { scene } = useThree();
   const dirLightRef = useRef<THREE.DirectionalLight | null>(null);
   const fillLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const indoorNightLightRef = useRef<THREE.PointLight | null>(null);
   const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
 
   const bgColorRef = useRef(new THREE.Color("#82d4ff"));
   const fogRef = useRef<THREE.Fog | null>(null);
 
   useEffect(() => {
-    const fog = new THREE.Fog("#bce8ff", 78, 195);
+    const fog = new THREE.Fog("#bce8ff", 78, 260);
     scene.fog = fog;
     scene.background = bgColorRef.current;
     fogRef.current = fog;
@@ -54,8 +58,9 @@ function SceneAtmosphere() {
   }, [scene]);
 
   useFrame(() => {
-    const timeMinutes = useGameStore.getState().timeMinutes;
-    const sky = getSkyPalette(timeMinutes);
+    const state = useGameStore.getState();
+    const sky = getSkyPalette(state.timeMinutes);
+    const powerFactor = 0.55 + 0.45 * (state.metrics.powerSatisfaction / 100);
 
     bgColorRef.current.set(sky.skyColor);
     scene.background = bgColorRef.current;
@@ -76,12 +81,20 @@ function SceneAtmosphere() {
     if (hemiLightRef.current) {
       hemiLightRef.current.color.set(sky.hemiSkyColor);
       hemiLightRef.current.groundColor.set(sky.hemiGroundColor);
-      hemiLightRef.current.intensity = sky.hemiIntensity;
+      // Keep tower interiors clearly readable even at night
+      hemiLightRef.current.intensity = sky.hemiIntensity + sky.nightGlow * 0.32 * powerFactor;
     }
 
     if (fillLightRef.current) {
-      fillLightRef.current.intensity = 0.45 + (1 - sky.nightGlow) * 0.28;
-      fillLightRef.current.color.set(sky.isNight ? "#93c5fd" : "#fff7ed");
+      // Warm interior dollhouse fill switches on cleanly at night!
+      fillLightRef.current.intensity = 0.55 + sky.nightGlow * 0.85 * powerFactor;
+      fillLightRef.current.color.set(sky.nightGlow > 0.2 ? "#fde68a" : "#fff7ed");
+    }
+
+    if (indoorNightLightRef.current) {
+      const focusY = state.cutawayEnabled ? floorToWorldY(state.activeFloor) + 3.2 : 8.5;
+      indoorNightLightRef.current.position.set(0, focusY, 4.5);
+      indoorNightLightRef.current.intensity = sky.nightGlow * 55 * powerFactor;
     }
   });
 
@@ -107,9 +120,18 @@ function SceneAtmosphere() {
       />
       <directionalLight
         ref={fillLightRef}
-        position={[-20, 22, 30]}
+        position={[-16, 28, 26]}
         intensity={0.65}
         color="#fff7ed"
+      />
+      {/* Warm golden indoor tower lighting that switches on automatically at dusk/night */}
+      <pointLight
+        ref={indoorNightLightRef}
+        position={[0, 6, 4.5]}
+        color="#fef08a"
+        intensity={0}
+        distance={46}
+        decay={1.4}
       />
     </>
   );
@@ -131,6 +153,7 @@ function CameraRig() {
   const isTransitioningRef = useRef(false);
   const desiredPosRef = useRef(new THREE.Vector3(...CAMERA_PRESETS.iso_right.pos));
   const desiredTargetRef = useRef(new THREE.Vector3(...CAMERA_PRESETS.iso_right.target));
+  const desiredFovRef = useRef<number>(CAMERA_PRESETS.iso_right.fov);
   const prevFloorYRef = useRef<number>(floorToWorldY(activeFloor));
   const floorShiftDeltaRef = useRef<number>(0);
 
@@ -150,21 +173,53 @@ function CameraRig() {
   // Trigger camera preset transition (reads maxBuiltFloor on demand so building never hijacks camera!)
   useEffect(() => {
     const { rooms, lifts } = useGameStore.getState();
-    const maxBuiltFloor = Math.max(
+    const minBuiltFloor = Math.min(
       0,
+      ...rooms.map((room) => room.floor),
+      ...lifts.map((lift) => lift.minFloor),
+    );
+    const maxBuiltFloor = Math.max(
+      1,
       ...rooms.map((room) => room.floor),
       ...lifts.map((lift) => lift.maxFloor),
     );
     const preset = CAMERA_PRESETS[cameraPreset] ?? CAMERA_PRESETS.iso_right;
-    const fullHeight = (maxBuiltFloor + 1 - MIN_FLOOR) * FLOOR_HEIGHT + 3;
-    const focusY = cutawayEnabled ? floorToWorldY(activeFloor) + 1.2 : floorToWorldY(MIN_FLOOR) + fullHeight / 2;
-    const verticalFov = camera instanceof THREE.PerspectiveCamera ? THREE.MathUtils.degToRad(camera.fov) : Math.PI / 5;
-    const halfFov = Math.min(verticalFov / 2, Math.atan(Math.tan(verticalFov / 2) * size.width / Math.max(1, size.height)));
-    const radius = Math.hypot(TOWER_WIDTH, TOWER_DEPTH, cutawayEnabled ? FLOOR_HEIGHT : fullHeight) / 2;
-    const offset = new THREE.Vector3(...preset.pos).sub(new THREE.Vector3(...preset.target));
-    offset.setLength(Math.max(offset.length(), radius / Math.sin(halfFov) * 1.04));
-    desiredPosRef.current.copy(offset).add(new THREE.Vector3(0, focusY, 0));
-    desiredTargetRef.current.set(preset.target[0], focusY, preset.target[2]);
+    const fullHeight = (maxBuiltFloor + 1 - minBuiltFloor) * FLOOR_HEIGHT + 2.4;
+    const focusY = cutawayEnabled
+      ? floorToWorldY(activeFloor) + 1.2
+      : floorToWorldY(minBuiltFloor) + fullHeight / 2;
+
+    const targetFovDeg = preset.fov;
+    desiredFovRef.current = targetFovDeg;
+    const verticalFov = THREE.MathUtils.degToRad(targetFovDeg);
+    const aspect = size.width / Math.max(1, size.height);
+    const halfFovV = verticalFov / 2;
+    const halfFovH = Math.atan(Math.tan(halfFovV) * aspect);
+
+    if (cameraPreset === "top_2d") {
+      // Exact overhead 2D blueprint framing fitting the 10x10 floorplate cleanly
+      const distV = (TOWER_DEPTH / 2 + 2.8) / Math.tan(halfFovV);
+      const distH = (TOWER_WIDTH / 2 + 2.8) / Math.tan(halfFovH);
+      const dist = Math.max(distV, distH);
+      desiredPosRef.current.set(0, focusY + dist, 0.01);
+      desiredTargetRef.current.set(0, focusY, 0);
+    } else if (cameraPreset === "front_2d") {
+      // Exact flat 2D front elevation framing the full tower width & height cleanly
+      const elevationHeight = cutawayEnabled ? FLOOR_HEIGHT * 3.5 : fullHeight + 2.5;
+      const distV = (elevationHeight / 2 + 1.8) / Math.tan(halfFovV);
+      const distH = (TOWER_WIDTH / 2 + 3.2) / Math.tan(halfFovH);
+      const dist = Math.max(distV, distH);
+      desiredPosRef.current.set(0, focusY, dist);
+      desiredTargetRef.current.set(0, focusY, 0);
+    } else {
+      const halfFov = Math.min(halfFovV, halfFovH);
+      const radius = Math.hypot(TOWER_WIDTH, TOWER_DEPTH, cutawayEnabled ? FLOOR_HEIGHT : fullHeight) / 2;
+      const offset = new THREE.Vector3(...preset.pos).sub(new THREE.Vector3(...preset.target));
+      offset.setLength(Math.max(offset.length(), (radius / Math.sin(halfFov)) * 1.04));
+      desiredPosRef.current.copy(offset).add(new THREE.Vector3(0, focusY, 0));
+      desiredTargetRef.current.set(preset.target[0], focusY, preset.target[2]);
+    }
+
     prevFloorYRef.current = floorToWorldY(activeFloor);
     floorShiftDeltaRef.current = 0;
     isTransitioningRef.current = true;
@@ -190,6 +245,18 @@ function CameraRig() {
     const controls = controlsRef.current;
     if (!controls) return;
     const step = 1 - Math.exp(-Math.min(delta, 0.1) * 7.5);
+
+    // Smoothly interpolate FOV between 3D (35 deg) and flat 2D views (14 deg)
+    if (camera instanceof THREE.PerspectiveCamera) {
+      const fovDiff = desiredFovRef.current - camera.fov;
+      if (Math.abs(fovDiff) > 0.04) {
+        camera.fov += fovDiff * step;
+        camera.updateProjectionMatrix();
+      } else if (camera.fov !== desiredFovRef.current) {
+        camera.fov = desiredFovRef.current;
+        camera.updateProjectionMatrix();
+      }
+    }
 
     if (isTransitioningRef.current) {
       camera.position.lerp(desiredPosRef.current, step);
@@ -227,9 +294,9 @@ function CameraRig() {
       enablePan={!(shiftHeld && (activeTool === "corridor" || activeTool === "lobby"))}
       target={CAMERA_PRESETS.iso_right.target}
       minDistance={12}
-      maxDistance={220}
-      minPolarAngle={0.22}
-      maxPolarAngle={Math.PI / 2 - 0.04}
+      maxDistance={320}
+      minPolarAngle={0}
+      maxPolarAngle={Math.PI / 2}
       onStart={() => {
         isTransitioningRef.current = false;
         floorShiftDeltaRef.current = 0;
@@ -336,10 +403,40 @@ function FloorplateGridGuides() {
 
 export function TowerScene() {
   const setSelected = useGameStore((s) => s.setSelected);
+  const setTool = useGameStore((s) => s.setTool);
+  const setHoveredCell = useGameStore((s) => s.setHoveredCell);
   const activeTool = useGameStore((s) => s.activeTool);
+  const rightDownPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const handleRightPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button === 2) {
+      rightDownPosRef.current = { x: e.clientX, y: e.clientY };
+    }
+  };
+
+  const handleRightPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 2) return;
+    const start = rightDownPosRef.current;
+    rightDownPosRef.current = null;
+    if (!start) return;
+    // Quick right-click (< 5px drag) cancels active build tool & deselects; right-drag still pans OrbitControls!
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < 5) {
+      const store = useGameStore.getState();
+      if (store.activeTool !== "select") {
+        setTool("select");
+      }
+      setSelected(null);
+      setHoveredCell(null);
+    }
+  };
 
   return (
-    <div className="relative h-full w-full select-none">
+    <div
+      className="relative h-full w-full select-none"
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={handleRightPointerDown}
+      onPointerUp={handleRightPointerUp}
+    >
       <Canvas
         shadows
         dpr={[1, 2]}
@@ -347,7 +444,7 @@ export function TowerScene() {
           position: CAMERA_PRESETS.iso_right.pos,
           fov: 35,
           near: 0.5,
-          far: 340,
+          far: 480,
         }}
         gl={{ antialias: true, powerPreference: "high-performance" }}
         onPointerMissed={() => {

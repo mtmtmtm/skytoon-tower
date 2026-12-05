@@ -1,9 +1,11 @@
 ﻿import {
   createInitialContracts,
   createInitialVipInspection,
+  getRotatedDimensions,
   INITIAL_FUNDS,
   LIFT_DEFS,
   ROOM_DEFS,
+  rotationToDir,
 } from "./constants";
 import { assignLiftBanks, updateRoomConnectivity } from "./pathfinding";
 import {
@@ -53,11 +55,10 @@ export function makeRoom(
   floor: number,
   col: number,
   row: number,
-  rotation: 0 | 1 = 0,
+  rotation: 0 | 1 | 2 | 3 = 0,
 ): RoomInstance {
   const def = ROOM_DEFS[type];
-  const width = rotation === 1 ? def.depth : def.width;
-  const depth = rotation === 1 ? def.width : def.depth;
+  const { width, depth } = getRotatedDimensions(def, rotation);
   return {
     id: nextEntityId("room"),
     type,
@@ -66,7 +67,7 @@ export function makeRoom(
     row,
     width,
     depth,
-    facing: "s",
+    facing: rotationToDir(rotation),
     connected: false,
     occupants: 0,
     capacity: def.capacity,
@@ -123,8 +124,11 @@ export function makeLiftShaft(
 
 function createTower(demo: boolean): PresetTowerState {
   let rooms: RoomInstance[] = [];
+  // Fresh start begins as a crisp 2-floor starter building (G + 1F); Demo tower is B2..7F showcase
+  const minFloor = demo ? -2 : 0;
+  const maxFloor = demo ? 7 : 1;
   let lifts: LiftShaft[] = [
-    makeLiftShaft("standard", 4, 3, -2, demo ? 7 : 3),
+    makeLiftShaft("standard", 4, 3, minFloor, maxFloor),
   ];
   if (demo) {
     const std2 = makeLiftShaft("standard", 5, 3, -2, 7);
@@ -136,25 +140,14 @@ function createTower(demo: boolean): PresetTowerState {
   lifts = assignLiftBanks(lifts);
 
   // Central east-west corridor spine (row 4) and front entrance spine (col 4, rows 5..9)
-  for (let f = -2; f <= (demo ? 7 : 3); f++) {
+  // Stairs sit BESIDE the corridor at (9, 3) facing South into (9, 4) — never replacing walkable corridor tiles!
+  for (let f = minFloor; f <= maxFloor; f++) {
     for (let c = 0; c < 10; c++)
       rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, c, 4));
     for (let r = 5; r < 10; r++)
       rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, 4, r));
-    if (f <= (demo ? 1 : 0)) rooms.push(makeRoom("stairs", f, 8, 4));
+    if (f <= (demo ? 1 : 0)) rooms.push(makeRoom("stairs", f, 9, 3, 0));
   }
-  // Replace overlapping hall tiles with stairs cleanly
-  rooms = rooms.filter(
-    (r) =>
-      r.type === "stairs" ||
-      !rooms.some(
-        (s) =>
-          s.type === "stairs" &&
-          s.floor === r.floor &&
-          s.col === r.col &&
-          s.row === r.row,
-      ),
-  );
 
   if (demo) {
     // Basement Car Parks + 2 Power & HVAC plants to keep the grid green with headroom
@@ -184,8 +177,12 @@ function createTower(demo: boolean): PresetTowerState {
       );
     }
   } else {
-    // Fresh starter gets 1 Power & HVAC plant in B2 + 1 Car Park in B1 so logistics work immediately
-    rooms.push(makeRoom("utility", -2, 1, 2), makeRoom("carpark", -1, 1, 2));
+    // Clean 2-floor starter building (G + 1F): Mall on Ground + Commercial Office & Mall on 1F
+    rooms.push(
+      makeRoom("mall", 0, 1, 2),
+      makeRoom("commercial", 1, 0, 2),
+      makeRoom("mall", 1, 6, 2),
+    );
   }
 
   rooms = updateRoomConnectivity(rooms, lifts);
@@ -240,6 +237,27 @@ function createTower(demo: boolean): PresetTowerState {
         ownerPersonId: null,
         progress: 0.2,
       });
+    }
+  } else {
+    // Give the 2-floor starter tower immediate starter commuters so corridors & lift come alive
+    const lobby = rooms.find(
+      (r) => r.floor === 0 && r.type === "lobby" && r.col === 4,
+    );
+    const destinations = rooms.filter(
+      (r) => r.connected && (r.type === "commercial" || r.type === "mall"),
+    );
+    if (lobby && destinations.length) {
+      for (let i = 0; i < 6; i++) {
+        const dest = destinations[i % destinations.length];
+        const p = makePerson(
+          dest.type === "commercial" ? "worker" : "shopper",
+          lobby,
+          dest,
+          rooms,
+          lifts,
+        );
+        if (p) people.push(p);
+      }
     }
   }
 

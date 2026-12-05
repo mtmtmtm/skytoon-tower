@@ -105,10 +105,16 @@ const PersonMesh = React.memo(function PersonMesh({
     prevPosRef.current.x = wx;
     prevPosRef.current.z = wz;
 
-    // Cute cartoon walk bob, waiting foot-tap, or annoyed FULL hop!
+    // Cute cartoon walk bob, waiting foot-tap, boarding walk-in, or annoyed FULL hop!
+    const isMovingHoriz = Math.hypot(dx, dz) > 0.004;
     let bobY = 0;
     let tiltZ = 0;
-    if (person.state === "walking" || person.state === "leaving" || person.state === "using_stairs") {
+    if (
+      person.state === "walking" ||
+      person.state === "leaving" ||
+      person.state === "using_stairs" ||
+      (person.state === "riding_lift" && isMovingHoriz)
+    ) {
       bobY = Math.abs(Math.sin(t * 11 + phaseSeed)) * 0.11;
       tiltZ = Math.sin(t * 11 + phaseSeed) * 0.08;
     } else if (person.rejectedByFullTimer > 0) {
@@ -466,7 +472,8 @@ export function AgentsRenderer() {
 
   const visiblePeople = useMemo(() => {
     if (!cutawayEnabled) return people;
-    return people.filter((p) => p.floor <= activeFloor + 0.45);
+    // Always keep passengers riding inside lifts visible along the full lift well!
+    return people.filter((p) => p.state === "riding_lift" || p.floor <= activeFloor + 0.45);
   }, [people, cutawayEnabled, activeFloor]);
 
   const visibleCars = useMemo(() => {

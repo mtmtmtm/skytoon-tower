@@ -586,6 +586,8 @@ describe("Classic SimTower Features QA Suite", () => {
 
     const condo = useGameStore.getState().rooms.find((r) => r.type === "residential")!;
     expect(condo.connected).toBe(true);
+    expect(condo.capacity).toBeGreaterThanOrEqual(4);
+    expect(condo.capacity).toBeLessThanOrEqual(6);
     expect(condo.salePrice).toBe(CONDO_SALE_PRICE);
     expect(useGameStore.getState().metrics.dailyIncome).toBeGreaterThan(incomeBeforeCondo);
 

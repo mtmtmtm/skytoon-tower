@@ -206,6 +206,9 @@ export function parseAndMigrateTowerJson(
     const capacityValid =
       isLegacy2x2Carpark ||
       r.capacity === def.capacity ||
+      (r.type === "residential" &&
+        Number.isInteger(r.capacity) &&
+        ((r.capacity >= 4 && r.capacity <= 6) || r.capacity === 8)) ||
       (r.type === "hotel" && r.capacity === 6);
     if (
       ![r.floor, r.col, r.row].every(Number.isInteger) ||
@@ -243,7 +246,10 @@ export function parseAndMigrateTowerJson(
       facing: r.facing,
       connected: Boolean(r.connected),
       occupants: 0,
-      capacity: def.capacity,
+      capacity:
+        r.type === "residential"
+          ? Math.max(4, Math.min(6, Math.round(r.capacity)))
+          : def.capacity,
       satisfaction: r.satisfaction,
       dailyRevenue: r.dailyRevenue,
       variant: r.variant,

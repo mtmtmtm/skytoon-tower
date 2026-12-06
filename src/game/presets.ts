@@ -130,7 +130,7 @@ export function makeRoom(
     facing: rotationToDir(rotation),
     connected: false,
     occupants: 0,
-    capacity: def.capacity,
+    capacity: type === "residential" ? 4 + Math.floor(Math.random() * 3) : def.capacity,
     satisfaction: 88,
     dailyRevenue: 0,
     variant: Math.floor(Math.random() * 4),

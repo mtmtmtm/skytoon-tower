@@ -1821,15 +1821,17 @@ const RoomMesh = React.memo(function RoomMesh({
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
     >
-      {/* Floor slab (seamless flush edge for corridors/lobbies) */}
-      <mesh
-        position={[0, 0.06, 0]}
-        receiveShadow
-        castShadow={!isFlat}
-        material={getSlabMaterial(room.type, shadeHex(slabColor, shade))}
-      >
-        <boxGeometry args={[isFlat ? w - 0.01 : w - 0.04, 0.12, isFlat ? d - 0.01 : d - 0.04]} />
-      </mesh>
+      {/* Floor slab (skip on stairs so the stairwell stays open & see-through to the floor below!) */}
+      {room.type !== "stairs" && (
+        <mesh
+          position={[0, 0.06, 0]}
+          receiveShadow
+          castShadow={!isFlat}
+          material={getSlabMaterial(room.type, shadeHex(slabColor, shade))}
+        >
+          <boxGeometry args={[isFlat ? w - 0.01 : w - 0.04, 0.12, isFlat ? d - 0.01 : d - 0.04]} />
+        </mesh>
+      )}
 
       {/* Auto-tiled Corridor: pale polished terrazzo with a teal terrazzo runner & slim brass inlay trims */}
       {room.type === "corridor" && (
@@ -2075,9 +2077,20 @@ const RoomMesh = React.memo(function RoomMesh({
         </group>
       )}
 
-      {/* Escalator / Stairs 1x1 — oriented toward adjacent corridor/lobby & ALWAYS shown across floors! */}
+      {/* Escalator / Stairs 1x1 — open see-through stairwell oriented toward adjacent corridor/lobby! */}
       {room.type === "stairs" && (
         <group rotation={[0, doorRotY, 0]}>
+          {/* Slim open 4-edge perimeter stairwell curb frame (leaves center 100% open to see the floor below!) */}
+          {[
+            { pos: [0, 0.06, -d * 0.45] as [number, number, number], size: [w - 0.04, 0.1, 0.12] as [number, number, number] },
+            { pos: [0, 0.06, d * 0.45] as [number, number, number], size: [w - 0.04, 0.1, 0.12] as [number, number, number] },
+            { pos: [-w * 0.45, 0.06, 0] as [number, number, number], size: [0.12, 0.1, d - 0.24] as [number, number, number] },
+            { pos: [w * 0.45, 0.06, 0] as [number, number, number], size: [0.12, 0.1, d - 0.24] as [number, number, number] },
+          ].map((beam, idx) => (
+            <mesh key={`scurb-${idx}`} position={beam.pos} receiveShadow material={getToonMaterial("#cbd5e1")}>
+              <boxGeometry args={beam.size} />
+            </mesh>
+          ))}
           {/* 4 vertical stairwell frame posts connecting floor f to f+1 */}
           {[
             [-w * 0.44, -d * 0.44],
@@ -2152,12 +2165,17 @@ const RoomMesh = React.memo(function RoomMesh({
                     <boxGeometry args={[flightW, tread, run + 0.02]} />
                   </mesh>
                 ))}
-                {/* Central spine wall between the two flights */}
+                {/* Slim translucent glass divider between the two flights (keeps sightline clear to lower floor!) */}
                 <mesh
-                  position={[0, landingTop / 2 + FLOOR_HEIGHT * 0.25, (zFront + zBack) / 2 + run / 2]}
-                  material={getToonMaterial("#64748b")}
+                  position={[0, landingTop / 2 + FLOOR_HEIGHT * 0.22, (zFront + zBack) / 2 + run / 2]}
                 >
-                  <boxGeometry args={[0.06, landingTop + FLOOR_HEIGHT * 0.3, zFront - zBack + run]} />
+                  <boxGeometry args={[0.04, landingTop + FLOOR_HEIGHT * 0.24, zFront - zBack + run]} />
+                  <meshStandardMaterial
+                    color="#c7d2fe"
+                    transparent
+                    opacity={0.28}
+                    depthWrite={false}
+                  />
                 </mesh>
                 {/* Sloped handrails: flight A rises toward -Z, flight B rises back toward +Z */}
                 {[

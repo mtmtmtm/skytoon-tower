@@ -215,7 +215,7 @@ const DICT = {
     helpEcoOffice:
       "Commercial Office (3×2, 1F+): High daily rent, triggers heavy Morning (07:30) & Evening (17:00) lift queues.",
     helpEcoCondo:
-      "Residential Condo (3×2, 2F+): Cozy apartments with steady rent and evening shoppers.",
+      "Residential Condo (3×2, 2F+): Houses 4–6 residents with upfront sale income, daily management fees, and evening shoppers.",
     helpEcoTransit:
       "Escalators (1×1) connect adjacent floors with zero wait; Standard & Express Lift Wells (10 pax each, 1 car per well) placed side-by-side auto-group into coordinated Lift Banks!",
     helpTrafficTitle: "10-Pax Lift Banks, Doors & Efficiency",
@@ -752,7 +752,7 @@ const DICT = {
     helpEcoOffice:
       "商業辦公室（3×2，1F 以上）：高租金核心，早尖峰（07:30）與晚尖峰（17:00）會形成壯觀排隊潮。",
     helpEcoCondo:
-      "景觀住宅（3×2，2F 以上）：溫馨室內格局，提供穩定租金並活絡晚間商場買氣。",
+      "景觀住宅（3×2，2F 以上）：每戶容納 4–6 位住戶，完工即獲出售收益與每日管理費，並活絡晚間商場買氣。",
     helpEcoTransit:
       "手扶梯（1×1）連接相鄰樓層零等待；一般與高速電梯井（皆載重 10 人）並排會自動聯動成電梯群組！",
     helpTrafficTitle: "單井單梯、動線與效率物流",

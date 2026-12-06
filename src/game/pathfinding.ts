@@ -180,11 +180,15 @@ function roadGraph(rooms: RoomInstance[]) {
   }
   return {cells,edges};
 }
-function roadRoute(rooms: RoomInstance[], starts: Cell[], goals: Set<string>): Cell[] | null {
-  const {cells,edges}=roadGraph(rooms); const prev=new Map<string,string|null>(); const queue:string[]=[];
-  for (const c of starts) { const k=keyOf(c); if (cells.has(k) && !prev.has(k)) {prev.set(k,null);queue.push(k);} }
-  for (let i=0;i<queue.length;i++) { const k=queue[i]; if (goals.has(k)) { const out:Cell[]=[]; let cur:string|null=k; while(cur !== null) {out.push(cells.get(cur)!);cur=prev.get(cur)!;} return out.reverse(); } for(const n of edges.get(k) ?? []) if(!prev.has(n)){prev.set(n,k);queue.push(n);} }
-  return null;
+function roadRoute(rooms: RoomInstance[], starts: Cell[], goals: Set<string>, avoidKey?: string): Cell[] | null {
+  const {cells,edges}=roadGraph(rooms);
+  const runBfs = (skipKey?: string): Cell[] | null => {
+    const prev=new Map<string,string|null>(); const queue:string[]=[];
+    for (const c of starts) { const k=keyOf(c); if (cells.has(k) && k !== skipKey && !prev.has(k)) {prev.set(k,null);queue.push(k);} }
+    for (let i=0;i<queue.length;i++) { const k=queue[i]; if (goals.has(k)) { const out:Cell[]=[]; let cur:string|null=k; while(cur !== null) {out.push(cells.get(cur)!);cur=prev.get(cur)!;} return out.reverse(); } for(const n of edges.get(k) ?? []) if(n !== skipKey && !prev.has(n)){prev.set(n,k);queue.push(n);} }
+    return null;
+  };
+  return (avoidKey ? runBfs(avoidKey) : null) ?? runBfs();
 }
 function adjacentRoads(room: RoomInstance, rooms: RoomInstance[]): Cell[] {
   const {cells}=roadGraph(rooms); const roads=new Set(rooms.filter(r=>r.type === "road").flatMap(r=>{const a:string[]=[]; for(let c=r.col;c<r.col+r.width;c++) for(let row=r.row;row<r.row+r.depth;row++) a.push(cellKey(r.floor,c,row)); return a;}));
@@ -194,10 +198,10 @@ export function getConnectedRoadCells(rooms: RoomInstance[], plotBounds: PlotBou
   const {cells,edges}=roadGraph(rooms); const start=cellKey(-1,plotBounds.minCol,B1_CAR_IN_ROW); const seen=new Set<string>(); if(!cells.has(start)) return seen; const q=[start];seen.add(start); for(let i=0;i<q.length;i++) for(const n of edges.get(q[i]) ?? []) if(!seen.has(n)){seen.add(n);q.push(n);} return seen;
 }
 export function computeCarRoadPath(targetCarPark: RoomInstance, rooms: RoomInstance[], plotBounds: PlotBounds = INITIAL_PLOT_BOUNDS): Cell[] | null {
-  const path=roadRoute(rooms,[{floor:-1,col:plotBounds.minCol,row:B1_CAR_IN_ROW}],new Set(adjacentRoads(targetCarPark,rooms).map(keyOf))); return path ? [...path,{floor:targetCarPark.floor,col:targetCarPark.col,row:targetCarPark.row}] : null;
+  const path=roadRoute(rooms,[{floor:-1,col:plotBounds.minCol,row:B1_CAR_IN_ROW}],new Set(adjacentRoads(targetCarPark,rooms).map(keyOf)),cellKey(-1,plotBounds.minCol,B1_CAR_OUT_ROW)); return path ? [...path,{floor:targetCarPark.floor,col:targetCarPark.col,row:targetCarPark.row}] : null;
 }
 export function computeCarExitPath(sourceCarPark: RoomInstance, rooms: RoomInstance[], plotBounds: PlotBounds = INITIAL_PLOT_BOUNDS): Cell[] | null {
-  const path=roadRoute(rooms,adjacentRoads(sourceCarPark,rooms),new Set([cellKey(-1,plotBounds.minCol,B1_CAR_OUT_ROW)])); return path ? [{floor:sourceCarPark.floor,col:sourceCarPark.col,row:sourceCarPark.row},...path] : null;
+  const path=roadRoute(rooms,adjacentRoads(sourceCarPark,rooms),new Set([cellKey(-1,plotBounds.minCol,B1_CAR_OUT_ROW)]),cellKey(-1,plotBounds.minCol,B1_CAR_IN_ROW)); return path ? [{floor:sourceCarPark.floor,col:sourceCarPark.col,row:sourceCarPark.row},...path] : null;
 }
 function doorOnSide(room: RoomInstance, rooms: RoomInstance[], side: CardinalDir): Cell | null {
   const cells=getWalkableCells(rooms); const roads=room.type === "carpark" ? new Set(adjacentRoads(room,rooms).map(keyOf)) : null; const candidates:Cell[]=[];

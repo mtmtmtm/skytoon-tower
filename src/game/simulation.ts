@@ -914,12 +914,13 @@ export function stepSimulation(
   const plotBounds = state.plotBounds ?? INITIAL_PLOT_BOUNDS;
   const activeSecurityCount = rooms.filter((r) => r.type === "security" && r.connected).length;
   const activeHousekeepingCount = rooms.filter((r) => r.type === "housekeeping" && r.connected).length;
-  const targetGuards = Math.min(4, 1 + activeSecurityCount);
+  // Security guards only patrol when at least one connected Security Hub exists!
+  const targetGuards = activeSecurityCount > 0 ? Math.min(4, activeSecurityCount) : 0;
   const targetCleaners = Math.min(4, 1 + activeHousekeepingCount);
   const currentGuards = people.filter((p) => p.role === "security_guard").length;
   const currentCleaners = people.filter((p) => p.role === "cleaner").length;
 
-  // Persistent Building Staff (Security Guards & Cleaning Staff patrolling the tower!)
+  // Persistent Building Staff (Security Guards from Security Hubs & Cleaning Staff patrolling the tower!)
   if (people.length < 150 && Math.random() < 0.85 * dt) {
     const patrolSpots = rooms.filter(
       (r) => r.connected && (r.type === "lobby" || r.type === "corridor" || r.type === "toilet" || r.type === "foodcourt" || r.type === "mall"),
@@ -927,20 +928,22 @@ export function stepSimulation(
     const mainLobby = getMainEntranceLobby(rooms);
     if (patrolSpots.length > 0 && mainLobby) {
       if (currentGuards < targetGuards) {
-        const secStation = rooms.find((r) => r.type === "security" && r.connected) ?? mainLobby;
-        const dest = patrolSpots[Math.floor(Math.random() * patrolSpots.length)];
-        const guard = makePerson(
-          "security_guard",
-          { floor: secStation.floor, col: getRoomCenterCol(secStation), row: getRoomCenterRow(secStation) },
-          dest,
-          rooms,
-          lifts,
-          null,
-          queuePressure,
-        );
-        if (guard) {
-          people.push(guard);
-          personMap.set(guard.id, guard);
+        const secStation = rooms.find((r) => r.type === "security" && r.connected);
+        if (secStation) {
+          const dest = patrolSpots[Math.floor(Math.random() * patrolSpots.length)];
+          const guard = makePerson(
+            "security_guard",
+            { floor: secStation.floor, col: getRoomCenterCol(secStation), row: getRoomCenterRow(secStation) },
+            dest,
+            rooms,
+            lifts,
+            null,
+            queuePressure,
+          );
+          if (guard) {
+            people.push(guard);
+            personMap.set(guard.id, guard);
+          }
         }
       } else if (currentCleaners < targetCleaners) {
         const hkStation = rooms.find((r) => r.type === "housekeeping" && r.connected) ?? mainLobby;
@@ -1020,6 +1023,11 @@ export function stepSimulation(
         continue;
       }
       if (p.role === "security_guard" && p.staySeconds <= 0) {
+        // Dismiss security guard if all Security Hubs were demolished/disconnected
+        if (activeSecurityCount === 0) {
+          remove.add(p.id);
+          continue;
+        }
         // Security guards patrol continuously, respond to active fires, and calm commuters!
         const fireTarget = rooms.find((r) => r.onFire && r.connected);
         if (currentRoom?.onFire) {
@@ -1807,15 +1815,37 @@ export function stepSimulation(
     };
 
     if (car.state === "arriving") {
-      const entranceBusy = cars.some(other => other.id !== car.id && other.state !== "parked" && other.state !== "arriving" && Math.abs(other.y - floorToWorldY(-1)) < 1 && Math.hypot(other.x - colToWorldX(plotBounds.minCol), other.z - gateWorldZ) < 1.95);
-      car.progress = Math.min(entranceBusy ? 0.95 : 1, car.progress + dt / 4.2);
+      // Queue cleanly along the street behind any arriving car directly ahead (no stacking!)
+      const streetBlocked = cars.some(
+        (other) =>
+          other.id !== car.id &&
+          other.state === "arriving" &&
+          other.x < car.x &&
+          car.x - other.x < 2.45,
+      );
+      // Hold at top of outdoor IN ramp whenever another car is descending the ramp or near the B1 IN junction
+      const gateWorldX = colToWorldX(plotBounds.minCol);
+      const entranceBusy = cars.some((other) => {
+        if (other.id === car.id || other.state === "parked" || other.state === "arriving") return false;
+        if (other.state === "parking" && other.progress < 0.52) return true;
+        if (Math.abs(other.y - floorToWorldY(-1)) > 1.2) return false;
+        const nearGate = Math.hypot(other.x - gateWorldX, other.z - gateWorldZ) < 2.65;
+        const leavingAcrossJunction =
+          other.state === "leaving" &&
+          Math.hypot(other.x - (gateWorldX + TILE_WIDTH), other.z - gateWorldZ) < 2.1;
+        return nearGate || leavingAcrossJunction;
+      });
+      if (!streetBlocked) {
+        car.progress = Math.min(entranceBusy ? 0.94 : 1, car.progress + dt / 4.2);
+      }
       car.x = lerp(STREET_START_X, rampInX, car.progress);
       car.z = STREET_IN_Z;
       car.y = 0;
       car.rotationY = Math.PI;
-      if (car.progress === 1) {
+      if (car.progress === 1 && !entranceBusy) {
         car.state = "parking";
         car.progress = 0;
+        car.blockedSeconds = 0;
         car.roadPath = roadWaypoints;
       }
     } else if (car.state === "parking") {
@@ -1934,32 +1964,72 @@ export function stepSimulation(
         car.rotationY = 0;
       }
     }
-    // Real car-road collision avoidance: brake before overlapping another car;
-    // exiting ("leaving") cars get right-of-way in head-on contests, with a safe deadlock yield fallback.
+    // Oriented lane-aware collision avoidance:
+    // - Keeps neat spacing behind same-direction cars (NEVER merges/stacks onto the car ahead!)
+    // - Uses lane-width lateral clearance so cars in adjacent parallel lanes don't deadlock each other
+    // - Gives exiting ("leaving") cars immediate uninterrupted right-of-way over arriving ("parking") cars
     if ((old.state === "parking" || old.state === "leaving") && car.state !== "parked") {
-      const dx = car.x - old.x, dz = car.z - old.z;
+      const dx = car.x - old.x;
+      const dz = car.z - old.z;
       const distance = Math.hypot(dx, dz);
-      const blocker = cars.find(other => {
-        if (other.id === car.id || other.state === "parked" || other.state === "arriving" || Math.abs(other.y - car.y) > 1.2) return false;
-        const ox = other.x - old.x, oz = other.z - old.z;
-        const ahead = distance > 0.001 && (ox * dx + oz * dz) / distance > 0;
-        return ahead && Math.hypot(other.x - car.x, other.z - car.z) < 1.95;
-      });
-      if (blocker) {
-        const waited = (car.blockedSeconds ?? 0) + dt;
-        const blockerWaited = blocker.blockedSeconds ?? 0;
-        // Leaving cars win head-on priority against parking cars once contested; prolonged mutual standstill yields deterministically
-        const hasPriority =
-          (old.state === "leaving" && blocker.state === "parking" && waited >= 0.8) ||
-          (waited >= 3.5 && (blockerWaited >= 2.5 || car.id < blocker.id));
-        if (!hasPriority) {
-          car.blockedSeconds = waited;
+      if (distance > 0.001) {
+        const ux = dx / distance;
+        const uz = dz / distance;
+        let sameDirBlocker: CarAgent | undefined;
+        let crossBlocker: CarAgent | undefined;
+
+        for (const other of cars) {
+          if (
+            other.id === car.id ||
+            other.state === "parked" ||
+            other.state === "arriving" ||
+            Math.abs(other.y - car.y) > 1.15
+          ) {
+            continue;
+          }
+          const ox = other.x - old.x;
+          const oz = other.z - old.z;
+          const aheadDist = ox * ux + oz * uz;
+          const sideDist = Math.abs(ox * -uz + oz * ux);
+          const ofwdX = Math.cos(other.rotationY);
+          const ofwdZ = -Math.sin(other.rotationY);
+          const headingDot = ux * ofwdX + uz * ofwdZ;
+
+          if (headingDot > 0.45) {
+            // Same-direction queue following: always maintain clean bumper spacing!
+            if (aheadDist > 0.02 && aheadDist < 2.15 && sideDist < 0.95) {
+              sameDirBlocker = other;
+              break;
+            }
+          } else {
+            // Opposing or perpendicular cross-traffic at a junction or 1-lane aisle
+            if (aheadDist > -0.15 && aheadDist < 1.95 && sideDist < 1.05) {
+              crossBlocker = other;
+            }
+          }
+        }
+
+        if (sameDirBlocker) {
+          // Never drive through a car directly ahead in the same lane!
+          car.blockedSeconds = (car.blockedSeconds ?? 0) + dt;
           Object.assign(car, old);
+        } else if (crossBlocker) {
+          const waited = (car.blockedSeconds ?? 0) + dt;
+          // Exiting cars always get uninterrupted right-of-way over arriving cars so the garage drains cleanly!
+          const leavingOverParking = old.state === "leaving" && crossBlocker.state === "parking";
+          // Same-state head-on/cross tie-breaker (keep blockedSeconds >= threshold until clear so car never stutters!)
+          const tieBreakWinner =
+            waited >= 0.6 &&
+            ((crossBlocker.blockedSeconds ?? 0) >= 0.4 || car.id < crossBlocker.id);
+          if (leavingOverParking || tieBreakWinner) {
+            car.blockedSeconds = waited;
+          } else {
+            car.blockedSeconds = waited;
+            Object.assign(car, old);
+          }
         } else {
           car.blockedSeconds = 0;
         }
-      } else {
-        car.blockedSeconds = 0;
       }
     }
   }

@@ -124,10 +124,14 @@ describe("SimTower realism & iconic example towers", () => {
     expect(isStaffRole("cleaner")).toBe(true);
     expect(isStaffRole("worker")).toBe(false);
 
-    for (const tower of [createFreshTowerState(), createDemoTowerState()]) {
-      expect(tower.people.some((p) => p.role === "security_guard")).toBe(true);
-      expect(tower.people.some((p) => p.role === "cleaner")).toBe(true);
-    }
+    const freshTower = createFreshTowerState();
+    const demoTower = createDemoTowerState();
+    // Fresh starter tower has no Security Hub yet -> zero security guards!
+    expect(freshTower.people.some((p) => p.role === "security_guard")).toBe(false);
+    expect(freshTower.people.some((p) => p.role === "cleaner")).toBe(true);
+    // Demo tower has connected Security Hubs -> spawns security guards & cleaners!
+    expect(demoTower.people.some((p) => p.role === "security_guard")).toBe(true);
+    expect(demoTower.people.some((p) => p.role === "cleaner")).toBe(true);
 
     const service = makeLiftShaft("service", 5, 4, 0, 3);
     service.doorFacing = "s";
@@ -671,5 +675,103 @@ describe("SimTower realism & iconic example towers", () => {
     expect(
       diagnoseCarParkConnection(park, [lobby, park, r1, rIn, rOut, ...linkRoads], [lift], bounds),
     ).toBe("ok");
+  });
+
+  it("never spawns security guards without a connected Security Hub and drains contested garage junctions without deadlock", () => {
+    // 1) Fresh tower has no Security Hub -> even after ticking, zero security guards spawn
+    const fresh = createFreshTowerState();
+    useGameStore.setState({ ...fresh, speed: 1 });
+    for (let i = 0; i < 40; i++) useGameStore.getState().tick(0.25);
+    expect(useGameStore.getState().people.filter((p) => p.role === "security_guard")).toHaveLength(0);
+
+    // 2) Narrow 1-lane B1 garage with 2 arriving cars + 2 leaving cars contesting (0,5)/(1,5) junction
+    const demo = createDemoTowerState();
+    const b1Parks = demo.rooms.filter((r) => r.floor === -1 && r.type === "carpark" && r.connected);
+    expect(b1Parks.length).toBeGreaterThanOrEqual(4);
+    const leaveA = b1Parks[0];
+    const leaveB = b1Parks[1];
+    const arriveA = b1Parks[2];
+    const arriveB = b1Parks[3];
+    const testCars = [
+      {
+        id: "car-leave-1",
+        color: "#ec4899",
+        style: "sedan" as const,
+        state: "leaving" as const,
+        x: 0,
+        y: -3.2,
+        z: 0,
+        rotationY: 0,
+        parkedRoomId: leaveA.id,
+        parkedFloor: leaveA.floor,
+        parkedCol: leaveA.col,
+        parkedRow: leaveA.row,
+        slotIndex: 0,
+        ownerPersonId: null,
+        progress: 0.05,
+      },
+      {
+        id: "car-leave-2",
+        color: "#a855f7",
+        style: "sedan" as const,
+        state: "leaving" as const,
+        x: 0,
+        y: -3.2,
+        z: 0,
+        rotationY: 0,
+        parkedRoomId: leaveB.id,
+        parkedFloor: leaveB.floor,
+        parkedCol: leaveB.col,
+        parkedRow: leaveB.row,
+        slotIndex: 0,
+        ownerPersonId: null,
+        progress: 0.02,
+      },
+      {
+        id: "car-arr-1",
+        color: "#facc15",
+        style: "taxi" as const,
+        state: "arriving" as const,
+        x: 16,
+        y: 0,
+        z: 14,
+        rotationY: Math.PI,
+        parkedRoomId: arriveA.id,
+        parkedFloor: arriveA.floor,
+        parkedCol: arriveA.col,
+        parkedRow: arriveA.row,
+        slotIndex: 0,
+        ownerPersonId: null,
+        progress: 0.9,
+      },
+      {
+        id: "car-arr-2",
+        color: "#ef4444",
+        style: "hatch" as const,
+        state: "arriving" as const,
+        x: 19,
+        y: 0,
+        z: 14,
+        rotationY: Math.PI,
+        parkedRoomId: arriveB.id,
+        parkedFloor: arriveB.floor,
+        parkedCol: arriveB.col,
+        parkedRow: arriveB.row,
+        slotIndex: 0,
+        ownerPersonId: null,
+        progress: 0.82,
+      },
+    ];
+    useGameStore.setState({ ...demo, cars: testCars, people: [], speed: 1 });
+    for (let i = 0; i < 160; i++) useGameStore.getState().tick(0.2);
+    const remaining = useGameStore.getState().cars;
+    // Both leaving cars must have cleanly exited the garage without deadlock!
+    expect(remaining.some((c) => c.id === "car-leave-1")).toBe(false);
+    expect(remaining.some((c) => c.id === "car-leave-2")).toBe(false);
+    // Both arriving cars must have smoothly entered & parked (or finished) without getting stuck!
+    for (const id of ["car-arr-1", "car-arr-2"]) {
+      const c = remaining.find((x) => x.id === id);
+      if (c) expect(c.state).toBe("parked");
+    }
   });
 });

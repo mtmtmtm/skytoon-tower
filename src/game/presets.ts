@@ -339,10 +339,13 @@ function createTower(demo: boolean): PresetTowerState {
         );
       if (p) people.push(p);
     }
-    // Spawn active Security Guard & Cleaning Staff patrolling Demo Tower!
+    // Spawn active Security Guard (only if a connected Security Hub exists) & Cleaning Staff patrolling Demo Tower!
     const patrolDest = destinations[0] ?? lobby;
-    const guard = makePerson("security_guard", lobby, patrolDest, rooms, lifts);
-    if (guard) people.push(guard);
+    const securityStation = rooms.find((r) => r.type === "security" && r.connected);
+    if (securityStation) {
+      const guard = makePerson("security_guard", securityStation, patrolDest, rooms, lifts);
+      if (guard) people.push(guard);
+    }
     const cleaner = makePerson("cleaner", lobby, destinations[1] ?? patrolDest, rooms, lifts);
     if (cleaner) people.push(cleaner);
 
@@ -392,8 +395,11 @@ function createTower(demo: boolean): PresetTowerState {
         );
         if (p) people.push(p);
       }
-      const guard = makePerson("security_guard", lobby, destinations[0], rooms, lifts);
-      if (guard) people.push(guard);
+      const securityStation = rooms.find((r) => r.type === "security" && r.connected);
+      if (securityStation) {
+        const guard = makePerson("security_guard", securityStation, destinations[0], rooms, lifts);
+        if (guard) people.push(guard);
+      }
       const cleaner = makePerson("cleaner", lobby, destinations[destinations.length - 1], rooms, lifts);
       if (cleaner) people.push(cleaner);
     }

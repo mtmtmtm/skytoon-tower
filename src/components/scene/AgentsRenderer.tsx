@@ -146,6 +146,11 @@ const HEADLIGHT_MAT = new THREE.MeshStandardMaterial({
   emissiveIntensity: 1.1,
   toneMapped: false,
 });
+const HEADLIGHT_OFF_MAT = new THREE.MeshStandardMaterial({
+  color: "#94a3b8",
+  metalness: 0.45,
+  roughness: 0.25,
+});
 const BEAM_MAT = new THREE.MeshBasicMaterial({
   color: "#fff7d6",
   transparent: true,
@@ -1070,6 +1075,8 @@ const CarMesh = React.memo(function CarMesh({
   nightGlow: number;
 }) {
   const carRef = useRef<THREE.Group | null>(null);
+  const headlightRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const beamRefs = useRef<Array<THREE.Mesh | null>>([]);
 
   const dims = useMemo(() => {
     switch (car.style) {
@@ -1091,11 +1098,25 @@ const CarMesh = React.memo(function CarMesh({
     const bounce = driving ? Math.abs(Math.sin(clock.getElapsedTime() * 14)) * 0.035 : 0;
     carRef.current.position.set(live.x, live.y + 0.24 + bounce, live.z);
     carRef.current.rotation.y = live.rotationY;
+
+    const targetLensMat = driving ? HEADLIGHT_MAT : HEADLIGHT_OFF_MAT;
+    const showBeam = driving && nightGlow > 0.2;
+    for (let i = 0; i < 2; i++) {
+      const lens = headlightRefs.current[i];
+      if (lens && lens.material !== targetLensMat) {
+        lens.material = targetLensMat;
+      }
+      const beam = beamRefs.current[i];
+      if (beam) {
+        beam.visible = showBeam;
+      }
+    }
   });
 
-  const beamsOn = nightGlow > 0.2;
+  const isParked = car.state === "parked";
+  const beamsOn = !isParked && nightGlow > 0.2;
   HEADLIGHT_MAT.emissiveIntensity = 0.35 + nightGlow * 1.7;
-  BEAM_MAT.opacity = beamsOn ? 0.1 + nightGlow * 0.32 : 0;
+  BEAM_MAT.opacity = nightGlow > 0.2 ? 0.1 + nightGlow * 0.32 : 0;
   const bodyMat = getToonMaterial(car.color);
   const glassTilt = car.style === "van" ? -0.28 : car.style === "hatch" ? -0.62 : -0.48;
   const checkerA = getToonMaterial("#0f172a");
@@ -1222,15 +1243,24 @@ const CarMesh = React.memo(function CarMesh({
 
       {[-dims.w * 0.28, dims.w * 0.28].map((hz, idx) => (
         <group key={`hl-${idx}`}>
-          <mesh geometry={HEADLIGHT_GEOM} position={[dims.len / 2 + 0.04, dims.h * 0.42, hz]} material={HEADLIGHT_MAT} />
-          {beamsOn && (
-            <mesh
-              geometry={BEAM_GEOM}
-              material={BEAM_MAT}
-              position={[dims.len / 2 + 0.48, dims.h * 0.4, hz]}
-              rotation={[0, 0, -Math.PI / 2]}
-            />
-          )}
+          <mesh
+            ref={(el) => {
+              headlightRefs.current[idx] = el;
+            }}
+            geometry={HEADLIGHT_GEOM}
+            position={[dims.len / 2 + 0.04, dims.h * 0.42, hz]}
+            material={isParked ? HEADLIGHT_OFF_MAT : HEADLIGHT_MAT}
+          />
+          <mesh
+            ref={(el) => {
+              beamRefs.current[idx] = el;
+            }}
+            visible={beamsOn}
+            geometry={BEAM_GEOM}
+            material={BEAM_MAT}
+            position={[dims.len / 2 + 0.48, dims.h * 0.4, hz]}
+            rotation={[0, 0, -Math.PI / 2]}
+          />
         </group>
       ))}
 
@@ -1246,6 +1276,7 @@ const CarMesh = React.memo(function CarMesh({
   prev.car.id === next.car.id &&
   prev.car.style === next.car.style &&
   prev.car.color === next.car.color &&
+  (prev.car.state === "parked") === (next.car.state === "parked") &&
   prev.nightGlow === next.nightGlow
 ));
 

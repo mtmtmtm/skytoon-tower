@@ -8,7 +8,7 @@ import {
   floorToWorldY,
   rowToWorldZ,
 } from "@/game/constants";
-import { computeRoomActivityPose } from "@/game/roomActivityLayout";
+import { computeRoomActivityPose, type RoomActivityKind } from "@/game/roomActivityLayout";
 import type { CarAgent, LiftShaft, PersonAgent, RoomInstance } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 import {
@@ -81,6 +81,18 @@ const REFLECTIVE_BAND_GEOM = new THREE.CylinderGeometry(0.158, 0.163, 0.045, 10)
 const EXTINGUISHER_GEOM = new THREE.CylinderGeometry(0.055, 0.055, 0.24, 10);
 const EXTINGUISHER_CAP_GEOM = new THREE.SphereGeometry(0.055, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2);
 const EXTINGUISHER_NOZZLE_GEOM = new THREE.BoxGeometry(0.03, 0.03, 0.1);
+// Shared geometries for hand-held room activity props (zero per-agent allocations!)
+const DUMBBELL_BAR_GEOM = new THREE.CylinderGeometry(0.016, 0.016, 0.18, 6);
+const DUMBBELL_WEIGHT_GEOM = new THREE.CylinderGeometry(0.044, 0.044, 0.038, 8);
+const MINI_BALL_GEOM = new THREE.SphereGeometry(0.085, 10, 8);
+const CLIPBOARD_GEOM = new THREE.BoxGeometry(0.14, 0.02, 0.19);
+const CLIPBOARD_PAPER_GEOM = new THREE.BoxGeometry(0.11, 0.008, 0.15);
+const SHOP_BAG_GEOM = new THREE.BoxGeometry(0.11, 0.18, 0.16);
+const SKI_PLANK_GEOM = new THREE.BoxGeometry(0.075, 0.018, 0.62);
+const SKI_POLE_GEOM = new THREE.CylinderGeometry(0.01, 0.01, 0.56, 6);
+const POPCORN_TUB_GEOM = new THREE.CylinderGeometry(0.075, 0.055, 0.13, 8);
+const POPCORN_TOP_GEOM = new THREE.SphereGeometry(0.068, 8, 6);
+const MUG_GEOM = new THREE.CylinderGeometry(0.036, 0.03, 0.075, 8);
 
 const WHEEL_GEOM = new THREE.CylinderGeometry(0.2, 0.2, 0.12, 12);
 const HUB_GEOM = new THREE.CylinderGeometry(0.085, 0.085, 0.028, 10);
@@ -149,6 +161,7 @@ interface RoomActivitySlot {
   slotIndex: number;
   totalInRoom: number;
   seated: boolean;
+  kind: RoomActivityKind;
 }
 
 interface PersonMeshProps {
@@ -211,6 +224,8 @@ const PersonMesh = React.memo(function PersonMesh({
   const isSecurityGuard = person.role === "security_guard";
   const isCleaner = person.role === "cleaner";
   const isSeated = Boolean(activitySlot?.seated && person.state === "inside_room");
+  const activeKind: RoomActivityKind | null =
+    person.state === "inside_room" && activitySlot ? activitySlot.kind : null;
   const isAngry =
     ((person.state === "waiting_lift" || person.state === "leaving") &&
       person.stress >= 60) ||
@@ -345,14 +360,9 @@ const PersonMesh = React.memo(function PersonMesh({
         // Subtle impatient foot-tap while standing grounded
         rightLegRotX = -Math.max(0, Math.sin(t * 8 + phaseSeed)) * 0.16;
       } else if (live.state === "inside_room") {
-        // Fallback browsing gesture if destination room lookup is momentarily unavailable
-        const browseWave = Math.sin(t * 2.8 + phaseSeed);
-        const reachWave = Math.sin(t * 5.2 + phaseSeed * 1.7);
-        leftArmRotX = -0.32 + reachWave * 0.34;
-        rightArmRotX = -0.28 - Math.cos(t * 4.4 + phaseSeed) * 0.36;
-        bobY = Math.abs(Math.sin(t * 3.6 + phaseSeed)) * 0.032;
-        tiltZ = browseWave * 0.055;
-        prevPosRef.current.rotY = phaseSeed + browseWave * 0.65;
+        // Calm grounded standing fallback if destination room lookup is momentarily unavailable
+        leftArmRotX = -0.14;
+        rightArmRotX = -0.14;
       }
 
       if (leftLegRef.current) leftLegRef.current.rotation.x = leftLegRotX;
@@ -522,7 +532,25 @@ const PersonMesh = React.memo(function PersonMesh({
                 position={[0, -0.04, 0.25]}
                 material={getToonMaterial(person.skinColor)}
               />
+              {(activeKind === "dining_eat" || activeKind === "home_sofa") && (
+                <mesh
+                  geometry={MUG_GEOM}
+                  position={[0, -0.02, 0.29]}
+                  material={getToonMaterial(activeKind === "dining_eat" ? "#f8fafc" : "#fb923c")}
+                />
+              )}
             </group>
+            {/* Cinema red-and-gold popcorn bucket resting in lap */}
+            {activeKind === "cinema_watch" && (
+              <group position={[0, 0.2, 0.21]}>
+                <mesh geometry={POPCORN_TUB_GEOM} material={getToonMaterial("#ef4444")} />
+                <mesh
+                  geometry={POPCORN_TOP_GEOM}
+                  position={[0, 0.075, 0]}
+                  material={getToonMaterial("#fde047")}
+                />
+              </group>
+            )}
           </group>
         ) : (
           <>
@@ -543,6 +571,13 @@ const PersonMesh = React.memo(function PersonMesh({
                 position={[0, -0.3, 0.1]}
                 material={getToonMaterial("#e2e8f0")}
               />
+              {activeKind === "ski_carve" && (
+                <mesh
+                  geometry={SKI_PLANK_GEOM}
+                  position={[0, -0.33, 0.06]}
+                  material={getToonMaterial("#ef4444")}
+                />
+              )}
             </group>
             <group ref={rightLegRef} position={[0.075, 0.34, 0]}>
               <mesh
@@ -560,8 +595,15 @@ const PersonMesh = React.memo(function PersonMesh({
                 position={[0, -0.3, 0.1]}
                 material={getToonMaterial("#e2e8f0")}
               />
+              {activeKind === "ski_carve" && (
+                <mesh
+                  geometry={SKI_PLANK_GEOM}
+                  position={[0, -0.33, 0.06]}
+                  material={getToonMaterial("#ef4444")}
+                />
+              )}
             </group>
-            {/* Swinging shoulder-pivoted Left & Right Arms with distinct skin-toned cartoon hands! */}
+            {/* Swinging shoulder-pivoted Left & Right Arms with distinct skin-toned cartoon hands & held activity props! */}
             <group ref={leftWalkArmRef} position={[-0.19, 0.64, 0]}>
               <mesh
                 geometry={WALK_ARM_GEOM}
@@ -573,6 +615,34 @@ const PersonMesh = React.memo(function PersonMesh({
                 position={[0, -0.24, 0.01]}
                 material={getToonMaterial(person.skinColor)}
               />
+              {activeKind === "gym_weights" && (
+                <group position={[0, -0.26, 0.04]} rotation={[0, 0, Math.PI / 2]}>
+                  <mesh geometry={DUMBBELL_BAR_GEOM} material={getToonMaterial("#334155")} />
+                  <mesh geometry={DUMBBELL_WEIGHT_GEOM} position={[0, -0.075, 0]} material={getToonMaterial("#06b6d4")} />
+                  <mesh geometry={DUMBBELL_WEIGHT_GEOM} position={[0, 0.075, 0]} material={getToonMaterial("#06b6d4")} />
+                </group>
+              )}
+              {activeKind === "shopping_browse" && (
+                <mesh
+                  geometry={SHOP_BAG_GEOM}
+                  position={[-0.03, -0.34, 0.02]}
+                  material={getToonMaterial("#f472b6")}
+                />
+              )}
+              {(activeKind === "medical_doctor" || activeKind === "conference_present") && (
+                <group position={[0.04, -0.26, 0.08]} rotation={[0.3, 0, 0]}>
+                  <mesh geometry={CLIPBOARD_GEOM} material={getToonMaterial("#78350f")} />
+                  <mesh geometry={CLIPBOARD_PAPER_GEOM} position={[0, 0.014, 0]} material={getToonMaterial("#f8fafc")} />
+                </group>
+              )}
+              {activeKind === "ski_carve" && (
+                <mesh
+                  geometry={SKI_POLE_GEOM}
+                  position={[-0.02, -0.34, -0.14]}
+                  rotation={[0.62, 0, 0]}
+                  material={getToonMaterial("#cbd5e1")}
+                />
+              )}
             </group>
             <group ref={rightWalkArmRef} position={[0.19, 0.64, 0]}>
               <mesh
@@ -585,6 +655,28 @@ const PersonMesh = React.memo(function PersonMesh({
                 position={[0, -0.24, 0.01]}
                 material={getToonMaterial(person.skinColor)}
               />
+              {activeKind === "gym_weights" && (
+                <group position={[0, -0.26, 0.04]} rotation={[0, 0, Math.PI / 2]}>
+                  <mesh geometry={DUMBBELL_BAR_GEOM} material={getToonMaterial("#334155")} />
+                  <mesh geometry={DUMBBELL_WEIGHT_GEOM} position={[0, -0.075, 0]} material={getToonMaterial("#06b6d4")} />
+                  <mesh geometry={DUMBBELL_WEIGHT_GEOM} position={[0, 0.075, 0]} material={getToonMaterial("#06b6d4")} />
+                </group>
+              )}
+              {activeKind === "sport_basketball" && (
+                <mesh
+                  geometry={MINI_BALL_GEOM}
+                  position={[0, -0.3, 0.06]}
+                  material={getToonMaterial("#ea580c")}
+                />
+              )}
+              {activeKind === "ski_carve" && (
+                <mesh
+                  geometry={SKI_POLE_GEOM}
+                  position={[0.02, -0.34, -0.14]}
+                  rotation={[0.62, 0, 0]}
+                  material={getToonMaterial("#cbd5e1")}
+                />
+              )}
             </group>
           </>
         )}
@@ -963,7 +1055,8 @@ const PersonMesh = React.memo(function PersonMesh({
     prev.activitySlot?.room.variant === next.activitySlot?.room.variant &&
     prev.activitySlot?.slotIndex === next.activitySlot?.slotIndex &&
     prev.activitySlot?.totalInRoom === next.activitySlot?.totalInRoom &&
-    prev.activitySlot?.seated === next.activitySlot?.seated
+    prev.activitySlot?.seated === next.activitySlot?.seated &&
+    prev.activitySlot?.kind === next.activitySlot?.kind
   );
 });
 
@@ -1237,6 +1330,7 @@ export function AgentsRenderer() {
           slotIndex: idx,
           totalInRoom,
           seated: probe.seated,
+          kind: probe.kind,
         });
       }
     }

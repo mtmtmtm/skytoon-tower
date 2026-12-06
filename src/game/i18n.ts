@@ -542,6 +542,18 @@ const DICT = {
       "Patrols tower corridors & lobbies to keep lift queues calm and reduce commuter stress!",
     cleanerBadgeNote:
       "Roams public corridors, malls & restrooms to keep floorplates sparkling clean!",
+
+    // Lab, Sky Museum & Room Prestige
+    toolMuseum: "Sky Museum",
+    strategyHubBtn: "Lab & Museum",
+    roomPrestigeTitle: "Room Prestige",
+    upgradeRoomBtn: "Upgrade",
+    maxLevelBadge: "MAX LV.3",
+    museumExhibitTitle: "Curated Exhibit",
+    noExhibitLabel: "No exhibit displayed",
+    openExpeditionsBtn: "Run Expeditions",
+    helpEcoMuseum:
+      "Sky Museum (3×2, 1F+): Display relics found on expeditions to generate Buzz, donation income, and Research Points.",
   },
   zh: {
     // Brand & TopBar
@@ -1084,6 +1096,18 @@ const DICT = {
       "巡邏大樓各樓層走廊與大廳，維持秩序並大幅安撫乘客排隊焦躁！",
     cleanerBadgeNote:
       "巡迴清潔公共走廊、商場與洗手間，維持全棟樓層潔淨亮麗！",
+
+    // Lab, Sky Museum & Room Prestige
+    toolMuseum: "空中博物館",
+    strategyHubBtn: "科技與博物館",
+    roomPrestigeTitle: "空間星級",
+    upgradeRoomBtn: "升級模組",
+    maxLevelBadge: "滿級 LV.3",
+    museumExhibitTitle: "策展珍藏品",
+    noExhibitLabel: "尚未展出文物",
+    openExpeditionsBtn: "派遣探險隊",
+    helpEcoMuseum:
+      "空中博物館（3×2，1F 以上）：展出探險發掘的文物，創造話題熱度、捐款箱收入與科技點數。",
   },
 } as const;
 

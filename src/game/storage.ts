@@ -8,6 +8,7 @@ import {
   SAVE_STORAGE_KEY,
 } from "./constants";
 import { cellKey } from "./pathfinding";
+import { getRoomUpgradeCost, getRoomUpgradeMultiplier, RELIC_CATALOG, TECH_TREE } from "./engagement";
 import type {
   LiftPolicy,
   LiftShaft,
@@ -100,6 +101,9 @@ export function serializeTowerToJson(payload: SerializedTowerState): string {
     stars: payload.stars,
     sandboxMode: payload.sandboxMode,
     treasureFound: payload.treasureFound,
+    researchPoints: payload.researchPoints,
+    unlockedTechs: payload.unlockedTechs,
+    relicInventory: payload.relicInventory,
     ...(payload.plotBounds ? { plotBounds: payload.plotBounds } : {}),
     rooms: payload.rooms,
     lifts: payload.lifts,
@@ -127,6 +131,18 @@ export function parseAndMigrateTowerJson(
 
   if (!data || typeof data !== "object") return null;
   const d = data as SerializedTowerState;
+  const researchPoints = d.researchPoints;
+  const unlockedTechs = d.unlockedTechs;
+  const relicInventory = d.relicInventory;
+  if (researchPoints !== undefined && (!Number.isFinite(researchPoints) || researchPoints < 0)) return null;
+  if (unlockedTechs !== undefined && (!Array.isArray(unlockedTechs) ||
+    unlockedTechs.some((id) => !TECH_TREE.some((tech) => tech.id === id)) ||
+    new Set(unlockedTechs).size !== unlockedTechs.length)) return null;
+  if (relicInventory !== undefined && (!Array.isArray(relicInventory) ||
+    relicInventory.some((relic) => !relic || typeof relic.id !== "string" || !relic.id ||
+      !Object.hasOwn(RELIC_CATALOG, relic.relicId) || !Number.isInteger(relic.foundDay) ||
+      relic.foundDay < 1 || relic.foundDay > d.day) ||
+    new Set(relicInventory.map(({ id }) => id)).size !== relicInventory.length)) return null;
 
   if (
     (d.version !== 2 && d.version !== 3 && d.version !== 4) ||
@@ -179,6 +195,10 @@ export function parseAndMigrateTowerJson(
       : { ...INITIAL_PLOT_BOUNDS };
 
   const migratedRooms: RoomInstance[] = [];
+  const availableRelics = new Map<string, number>();
+  for (const relic of relicInventory ?? []) {
+    availableRelics.set(relic.relicId, (availableRelics.get(relic.relicId) ?? 0) + 1);
+  }
   for (const r of d.rooms) {
     if (r && (r.type as string) === "utility") continue;
     if (
@@ -194,6 +214,18 @@ export function parseAndMigrateTowerJson(
     ids.add(r.id);
 
     const def = ROOM_DEFS[r.type];
+    const level = r.upgradeLevel;
+    if (level !== undefined && level !== 1 && level !== 2 && level !== 3) return null;
+    const upgraded = level === 2 || level === 3;
+    if (upgraded && !getRoomUpgradeCost({ ...r, upgradeLevel: 1 })) return null;
+    if (r.exhibitId !== undefined) {
+      if (r.type !== "museum") return null;
+      if (r.exhibitId !== null) {
+        const remaining = availableRelics.get(r.exhibitId) ?? 0;
+        if (remaining < 1) return null;
+        availableRelics.set(r.exhibitId, remaining - 1);
+      }
+    }
     const isLegacy2x2Carpark =
       r.type === "carpark" && r.width === 2 && r.depth === 2 && r.capacity === 4;
     const resolvedWidth = isLegacy2x2Carpark ? 1 : r.width;
@@ -203,13 +235,12 @@ export function parseAndMigrateTowerJson(
       (resolvedWidth === def.width && resolvedDepth === def.depth) ||
       (resolvedWidth === def.depth && resolvedDepth === def.width);
 
-    const capacityValid =
-      isLegacy2x2Carpark ||
-      r.capacity === def.capacity ||
-      (r.type === "residential" &&
-        Number.isInteger(r.capacity) &&
-        ((r.capacity >= 4 && r.capacity <= 6) || r.capacity === 8)) ||
-      (r.type === "hotel" && r.capacity === 6);
+    const allowedCapacities = r.type === "residential"
+      ? [def.capacity, 4, 5, 6, 8]
+      : r.type === "hotel" ? [def.capacity, 6] : [def.capacity];
+    const capacityValid = isLegacy2x2Carpark || allowedCapacities.some(
+      (base) => r.capacity === Math.round(base * getRoomUpgradeMultiplier(level)),
+    );
     if (
       ![r.floor, r.col, r.row].every(Number.isInteger) ||
       r.floor < def.minFloor ||
@@ -246,10 +277,13 @@ export function parseAndMigrateTowerJson(
       facing: r.facing,
       connected: Boolean(r.connected),
       occupants: 0,
-      capacity:
-        r.type === "residential"
+      capacity: upgraded
+        ? r.capacity
+        : r.type === "residential"
           ? Math.max(4, Math.min(6, Math.round(r.capacity)))
           : def.capacity,
+      ...(level !== undefined ? { upgradeLevel: level } : {}),
+      ...(r.exhibitId !== undefined ? { exhibitId: r.exhibitId } : {}),
       satisfaction: r.satisfaction,
       dailyRevenue: r.dailyRevenue,
       variant: r.variant,
@@ -364,7 +398,7 @@ export function parseAndMigrateTowerJson(
         direction: 0,
         doorTimer: 0,
         passengerIds: [],
-        capacity: def.carCapacity,
+        capacity: def.carCapacity + (unlockedTechs?.includes("smart_dispatch") ? 2 : 0),
         state: "idle",
         isFull: false,
       },
@@ -393,6 +427,9 @@ export function parseAndMigrateTowerJson(
     plotBounds,
     rooms: migratedRooms,
     lifts: migratedLifts,
+    ...(researchPoints !== undefined ? { researchPoints } : {}),
+    ...(unlockedTechs !== undefined ? { unlockedTechs: [...unlockedTechs] } : {}),
+    ...(relicInventory !== undefined ? { relicInventory: relicInventory.map(({ id, relicId, foundDay }) => ({ id, relicId, foundDay })) } : {}),
     ...(contracts ? { contracts } : {}),
   };
 }

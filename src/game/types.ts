@@ -42,6 +42,7 @@ export type RoomType =
   | "hotel_restaurant"
   | "medical"
   | "cinema"
+  | "museum"
   | "ski"
   | "arcade"
   | "sport_center"
@@ -141,7 +142,42 @@ export interface RoomDef {
   descZh: string;
 }
 
+export type TechId = "maglev_drives" | "smart_dispatch" | "acoustic_dampening" | "luxury_hospitality" | "expedition_radar" | "architectural_prestige";
+export type RelicId = "t_rex_skull" | "golden_pharaoh" | "star_meteor" | "apollo_capsule" | "jade_dragon" | "cyber_prism" | "royal_crown" | "ammonite_shell";
+export type RelicRarity = "common" | "rare" | "legendary";
+export type ExpeditionSiteId = "fossil_canyon" | "sunken_atlantis" | "orbital_wreckage" | "dynasty_vault";
+export type MarketingCampaignId = "office_drive" | "mall_frenzy" | "museum_gala" | "luxury_promo";
+
+export interface OwnedRelic {
+  id: string;
+  relicId: RelicId;
+  foundDay: number;
+}
+
+export interface ActiveExpedition {
+  siteId: ExpeditionSiteId;
+  remainingSec: number;
+  totalSec: number;
+  ready: boolean;
+  rewardRelicId: RelicId;
+}
+
+export interface ActiveCampaign {
+  id: MarketingCampaignId;
+  remainingSec: number;
+  totalSec: number;
+}
+
+export interface PaBroadcast {
+  id: number;
+  category: "traffic" | "museum" | "hospitality" | "emergency" | "whimsy";
+  textEn: string;
+  textZh: string;
+}
+
 export interface RoomInstance {
+  upgradeLevel?: 1 | 2 | 3;
+  exhibitId?: RelicId | null;
   id: string;
   type: RoomType;
   rentTier?: RentTier;
@@ -445,6 +481,9 @@ export interface SaveSlotMeta {
 }
 
 export interface SerializedTowerState {
+  researchPoints?: number;
+  unlockedTechs?: TechId[];
+  relicInventory?: OwnedRelic[];
   version: number;
   name?: string;
   savedAt?: number;
@@ -461,6 +500,20 @@ export interface SerializedTowerState {
 }
 
 export interface GameStoreState {
+  researchPoints: number;
+  unlockedTechs: TechId[];
+  relicInventory: OwnedRelic[];
+  activeExpedition: ActiveExpedition | null;
+  activeCampaign: ActiveCampaign | null;
+  paBroadcast: PaBroadcast | null;
+  paElapsedSec?: number;
+  unlockTech: (techId: TechId) => boolean;
+  upgradeRoom: (roomId: string) => boolean;
+  launchExpedition: (siteId: ExpeditionSiteId) => boolean;
+  claimExpedition: () => RelicId | null;
+  assignExhibit: (roomId: string, relicId: RelicId | null) => boolean;
+  launchCampaign: (campaignId: MarketingCampaignId) => boolean;
+  dismissPaBroadcast: () => void;
   quarterlyReport: QuarterlyReport | null;
   treasureFound: boolean;
   plotBounds: PlotBounds;

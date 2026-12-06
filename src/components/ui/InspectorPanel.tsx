@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  ArrowUpCircle,
   ArrowUpDown,
   Ban,
   Briefcase,
@@ -19,6 +20,7 @@ import {
   Footprints,
   HeartPulse,
   Home,
+  Landmark,
   Lightbulb,
   MapPin,
   Route,
@@ -26,6 +28,7 @@ import {
   ShoppingBag,
   Smile,
   Sparkles,
+  Star,
   Tag,
   Trash2,
   TreePine,
@@ -56,6 +59,12 @@ import {
   ROOM_DEFS,
   supportsRentTier,
 } from "@/game/constants";
+import {
+  computeRoomPrestige,
+  getRoomUpgradeCost,
+  getRoomUpgradeMultiplier,
+  RELIC_CATALOG,
+} from "@/game/engagement";
 import { formatDirectionLabel, formatMoney, t } from "@/game/i18n";
 import { diagnoseCarParkConnection } from "@/game/pathfinding";
 import { getRoomActivityLabel } from "@/game/roomActivityLayout";
@@ -67,6 +76,7 @@ import type {
   PersonRole,
   PersonState,
   PlotBounds,
+  RelicId,
   RentTier,
   RoomInstance,
   RoomType,
@@ -87,6 +97,7 @@ const ADVISOR_TENANT_TYPES: ReadonlySet<RoomType> = new Set([
   "mall",
   "foodcourt",
   "cinema",
+  "museum",
   "ski",
   "gym",
   "pool",
@@ -393,13 +404,27 @@ function formatRouteChipLabel(lang: Language, step: RouteStep): string {
   return t(lang, "routeStepWalk");
 }
 
-export function InspectorPanel() {
-  const hasSelection = useGameStore((s) => s.selected !== null);
-  if (!hasSelection) return null;
-  return <InspectorPanelBody />;
+export interface InspectorPanelProps {
+  onOpenStrategyHub?: (tab: "tech" | "museum" | "marketing") => void;
 }
 
-function InspectorPanelBody() {
+const NON_UPGRADEABLE_TYPES: ReadonlySet<RoomType> = new Set([
+  "corridor",
+  "lobby",
+  "road",
+  "car_ramp",
+  "stairs",
+  "door",
+  "carpark",
+]);
+
+export function InspectorPanel({ onOpenStrategyHub }: InspectorPanelProps = {}) {
+  const hasSelection = useGameStore((s) => s.selected !== null);
+  if (!hasSelection) return null;
+  return <InspectorPanelBody onOpenStrategyHub={onOpenStrategyHub} />;
+}
+
+function InspectorPanelBody({ onOpenStrategyHub }: InspectorPanelProps) {
   const selected = useGameStore((s) => s.selected);
   const rooms = useGameStore((s) => s.rooms);
   const lifts = useGameStore((s) => s.lifts);
@@ -411,6 +436,9 @@ function InspectorPanelBody() {
   const sandboxMode = useGameStore((s) => s.sandboxMode);
   const timeMinutes = useGameStore((s) => s.timeMinutes);
   const language = useGameStore((s) => s.language);
+  const researchPoints = useGameStore((s) => s.researchPoints);
+  const unlockedTechs = useGameStore((s) => s.unlockedTechs);
+  const relicInventory = useGameStore((s) => s.relicInventory);
 
   const setSelected = useGameStore((s) => s.setSelected);
   const demolishAt = useGameStore((s) => s.demolishAt);
@@ -423,6 +451,8 @@ function InspectorPanelBody() {
   const setCutawayEnabled = useGameStore((s) => s.setCutawayEnabled);
   const callFireHelicopter = useGameStore((s) => s.callFireHelicopter);
   const setRoomRentTier = useGameStore((s) => s.setRoomRentTier);
+  const upgradeRoom = useGameStore((s) => s.upgradeRoom);
+  const assignExhibit = useGameStore((s) => s.assignExhibit);
 
   if (!selected) return null;
 
@@ -461,6 +491,8 @@ function InspectorPanelBody() {
             >
               {room.type === "carpark" ? (
                 <Car className="w-4 h-4 text-slate-900" />
+              ) : room.type === "museum" ? (
+                <Landmark className="w-4 h-4 text-amber-950" />
               ) : (
                 <Home className="w-4 h-4 text-slate-900/85" />
               )}
@@ -784,6 +816,202 @@ function InspectorPanelBody() {
           )}
 
           <p className="text-[11px] text-slate-600 leading-relaxed">{roomDesc}</p>
+
+          {/* Room Prestige & Module Upgrade Card (non-walkable / upgradeable rooms) */}
+          {!def.walkable && !NON_UPGRADEABLE_TYPES.has(room.type) && (() => {
+            const prestige = computeRoomPrestige(room, rooms, unlockedTechs);
+            const level = room.upgradeLevel ?? 1;
+            const upgradeMult = getRoomUpgradeMultiplier(level);
+            const upgradeCost = getRoomUpgradeCost(room);
+            const canAffordUpgrade =
+              upgradeCost !== null &&
+              (sandboxMode || (funds >= upgradeCost.funds && researchPoints >= upgradeCost.rp));
+
+            return (
+              <div className="bg-gradient-to-br from-amber-50/85 via-white/85 to-indigo-50/65 border border-amber-500/25 rounded-2xl p-3 space-y-2 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-extrabold text-[11px] text-slate-900 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <span>{t(language, "roomPrestigeTitle")}</span>
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <span className="px-2 py-0.5 rounded-full bg-slate-900 text-amber-300 text-[10px] font-black tabular-nums">
+                      Lv.{level}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-500/12 border border-indigo-500/25 text-indigo-900 text-[10px] font-extrabold tabular-nums">
+                      ×{upgradeMult.toFixed(2)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div
+                    className="flex items-center gap-0.5"
+                    aria-label={`${prestige.stars} / 5`}
+                  >
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <Star
+                        key={n}
+                        className={`w-4 h-4 ${
+                          n <= prestige.stars
+                            ? "fill-amber-400 text-amber-600"
+                            : "fill-slate-200/80 text-slate-300"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <span className="text-[10px] font-bold text-slate-500 tabular-nums">
+                    {prestige.score}/100
+                  </span>
+                </div>
+
+                {upgradeCost !== null ? (
+                  <button
+                    type="button"
+                    disabled={!canAffordUpgrade}
+                    onClick={() => upgradeRoom(room.id)}
+                    className={`toon-btn w-full rounded-xl py-1.5 px-2.5 text-[11px] font-extrabold flex items-center justify-between gap-2 transition-all ${
+                      canAffordUpgrade
+                        ? "bg-gradient-to-r from-indigo-600 via-violet-600 to-sky-600 hover:brightness-105 text-white shadow-sm cursor-pointer"
+                        : "bg-slate-200/80 text-slate-500 cursor-not-allowed opacity-75"
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {t(language, "upgradeRoomBtn")} → Lv.{upgradeCost.nextLevel}
+                      </span>
+                    </span>
+                    <span className="tabular-nums text-[10px] font-black px-1.5 py-0.5 rounded-lg bg-slate-950/25">
+                      {formatMoney(upgradeCost.funds)} · {upgradeCost.rp} RP
+                    </span>
+                  </button>
+                ) : (
+                  <div className="w-full rounded-xl py-1.5 px-2.5 bg-emerald-500/15 border border-emerald-500/30 text-emerald-800 text-[11px] font-black flex items-center justify-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>{t(language, "maxLevelBadge")}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Museum Curator Card */}
+          {room.type === "museum" && (() => {
+            const currentRelic = room.exhibitId ? RELIC_CATALOG[room.exhibitId] : null;
+            const ownedCounts = new Map<RelicId, number>();
+            for (const owned of relicInventory) {
+              ownedCounts.set(owned.relicId, (ownedCounts.get(owned.relicId) ?? 0) + 1);
+            }
+            const uniqueRelicIds = Array.from(ownedCounts.keys());
+
+            return (
+              <div className="bg-gradient-to-br from-amber-50/90 via-yellow-50/75 to-white/85 border border-amber-500/30 rounded-2xl p-3 space-y-2.5 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-extrabold text-[11px] text-amber-950 flex items-center gap-1.5">
+                    <Landmark className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>{t(language, "museumExhibitTitle")}</span>
+                  </span>
+                  {currentRelic && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wide border ${
+                        currentRelic.rarity === "legendary"
+                          ? "bg-amber-300/60 text-amber-950 border-amber-600/30"
+                          : currentRelic.rarity === "rare"
+                            ? "bg-sky-200/70 text-sky-950 border-sky-500/30"
+                            : "bg-slate-200/80 text-slate-700 border-slate-400/30"
+                      }`}
+                    >
+                      {currentRelic.rarity}
+                    </span>
+                  )}
+                </div>
+
+                {currentRelic ? (
+                  <div className="bg-white/85 border border-amber-500/20 rounded-xl p-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-extrabold text-xs text-slate-900 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0 border border-slate-900/15"
+                          style={{ backgroundColor: currentRelic.accentColor }}
+                        />
+                        <span className="truncate">
+                          {language === "zh" ? currentRelic.nameZh : currentRelic.nameEn}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-extrabold tabular-nums">
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-900 border border-amber-500/25">
+                        ✨ {language === "zh" ? "熱度" : "Buzz"} +{currentRelic.buzz}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-500/12 text-indigo-900 border border-indigo-500/25">
+                        🧪 {language === "zh" ? "知識" : "Knowledge"} +{currentRelic.knowledge} RP
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-xl bg-amber-950/5 border border-dashed border-amber-500/30 px-2.5 py-2 text-[11px] font-semibold text-amber-900/80 text-center">
+                    {t(language, "noExhibitLabel")}
+                  </div>
+                )}
+
+                {/* Selectable Owned Relics + Clear Pill */}
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => assignExhibit(room.id, null)}
+                    aria-pressed={!room.exhibitId}
+                    className={`rounded-full px-2 py-1 text-[10px] font-bold border transition-all cursor-pointer ${
+                      !room.exhibitId
+                        ? "bg-slate-900 text-white border-slate-900 shadow-xs"
+                        : "bg-white/80 hover:bg-white text-slate-600 border-slate-900/12"
+                    }`}
+                  >
+                    {language === "zh" ? "撤展" : "Clear"}
+                  </button>
+                  {uniqueRelicIds.map((relicId) => {
+                    const relic = RELIC_CATALOG[relicId];
+                    const count = ownedCounts.get(relicId) ?? 1;
+                    const isSelected = room.exhibitId === relicId;
+                    return (
+                      <button
+                        key={relicId}
+                        type="button"
+                        onClick={() => assignExhibit(room.id, relicId)}
+                        aria-pressed={isSelected}
+                        className={`rounded-full px-2 py-1 text-[10px] font-bold border inline-flex items-center gap-1 transition-all cursor-pointer ${
+                          isSelected
+                            ? "bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 border-amber-600/40 shadow-xs"
+                            : "bg-white/85 hover:bg-amber-50 text-slate-800 border-amber-500/25"
+                        }`}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: relic.accentColor }}
+                        />
+                        <span>{language === "zh" ? relic.nameZh : relic.nameEn}</span>
+                        {count > 1 && (
+                          <span className="text-[9px] font-black opacity-75 tabular-nums">
+                            ×{count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Quick Run Expeditions Button */}
+                <button
+                  type="button"
+                  onClick={() => onOpenStrategyHub?.("museum")}
+                  className="toon-btn w-full rounded-xl py-1.5 px-2.5 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 hover:brightness-105 text-slate-950 text-[11px] font-black flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <Compass className="w-3.5 h-3.5 text-amber-950 shrink-0" />
+                  <span>{t(language, "openExpeditionsBtn")}</span>
+                </button>
+              </div>
+            );
+          })()}
 
           {/* Occupancy & Satisfaction Metrics Glass Card */}
           <div className="bg-white/70 border border-slate-900/8 rounded-2xl p-3 space-y-2.5">

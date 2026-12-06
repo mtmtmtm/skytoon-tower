@@ -1336,3 +1336,142 @@ export function playSound(
       break;
   }
 }
+
+function playMasteredCue(
+  muted: boolean,
+  masterVolume: number,
+  render: (ctx: AudioContext, now: number) => void,
+): void {
+  if (muted || masterVolume <= 0.01) return;
+  const previousVolume = currentVolume;
+  currentVolume = Math.max(0, Math.min(1, masterVolume));
+  try {
+    const ctx = getAudioContext();
+    if (!ctx || ctx.state !== "running") return;
+    render(ctx, ctx.currentTime ?? 0);
+  } catch {
+    // Graceful no-op when Web Audio is missing or the mock is incomplete
+  } finally {
+    currentVolume = previousVolume;
+  }
+}
+
+/**
+ * Classic charming Two Point Hospital PA: soft E5 → C5 → G5 ding-dong-ding.
+ * No-ops when muted, near-silent, or Web Audio is unavailable.
+ */
+export function playPaChime(muted: boolean, masterVolume = 1): void {
+  playMasteredCue(muted, masterVolume, (ctx, now) => {
+    const notes = [
+      { freq: 659.25, delay: 0, dur: 0.5 },
+      { freq: 523.25, delay: 0.32, dur: 0.56 },
+      { freq: 783.99, delay: 0.64, dur: 0.92 },
+    ];
+    for (const note of notes) {
+      const t = now + note.delay;
+      playTone(ctx, {
+        type: "triangle",
+        freqStart: note.freq,
+        startTime: t,
+        duration: note.dur,
+        peakGain: 0.09,
+        attack: 0.02,
+        filterFreq: 1680,
+      });
+      playTone(ctx, {
+        type: "sine",
+        freqStart: note.freq,
+        startTime: t,
+        duration: note.dur * 1.2,
+        peakGain: 0.055,
+        attack: 0.016,
+      });
+    }
+  });
+}
+
+/**
+ * Satisfying Factorio-style tech unlock: crisp C5 → E5 → G5 → C6 bell arpeggio.
+ */
+export function playResearchUnlock(muted: boolean, masterVolume = 1): void {
+  playMasteredCue(muted, masterVolume, (ctx, now) => {
+    const notes = [
+      { freq: 523.25, delay: 0, dur: 0.16, gain: 0.12 },
+      { freq: 659.25, delay: 0.075, dur: 0.16, gain: 0.13 },
+      { freq: 783.99, delay: 0.15, dur: 0.18, gain: 0.14 },
+      { freq: 1046.5, delay: 0.225, dur: 0.46, gain: 0.16 },
+    ];
+    for (const note of notes) {
+      const t = now + note.delay;
+      playTone(ctx, {
+        type: "sine",
+        freqStart: note.freq,
+        startTime: t,
+        duration: note.dur,
+        peakGain: note.gain,
+        attack: 0.003,
+      });
+      playTone(ctx, {
+        type: "triangle",
+        freqStart: note.freq * 2,
+        startTime: t,
+        duration: note.dur * 0.62,
+        peakGain: note.gain * 0.34,
+        attack: 0.002,
+      });
+    }
+  });
+}
+
+/**
+ * Celebratory Two Point Museum discovery: warm D5 → F#5 → A5 → D6 shimmer.
+ */
+export function playRelicFanfare(muted: boolean, masterVolume = 1): void {
+  playMasteredCue(muted, masterVolume, (ctx, now) => {
+    const notes = [
+      { freq: 587.33, delay: 0, dur: 0.22, gain: 0.11 },
+      { freq: 739.99, delay: 0.11, dur: 0.24, gain: 0.12 },
+      { freq: 880.0, delay: 0.22, dur: 0.28, gain: 0.13 },
+      { freq: 1174.66, delay: 0.34, dur: 0.72, gain: 0.15 },
+    ];
+    for (const note of notes) {
+      const t = now + note.delay;
+      playTone(ctx, {
+        type: "triangle",
+        freqStart: note.freq,
+        startTime: t,
+        duration: note.dur,
+        peakGain: note.gain,
+        attack: 0.008,
+        filterFreq: 2400,
+      });
+      playTone(ctx, {
+        type: "sine",
+        freqStart: note.freq * 2,
+        startTime: t,
+        duration: note.dur * 0.7,
+        peakGain: note.gain * 0.28,
+        attack: 0.004,
+      });
+    }
+    // Soft D-major shimmer under the final D6
+    for (const freq of [587.33, 739.99, 880.0]) {
+      playTone(ctx, {
+        type: "sine",
+        freqStart: freq,
+        startTime: now + 0.34,
+        duration: 0.7,
+        peakGain: 0.045,
+        attack: 0.02,
+      });
+    }
+    playTone(ctx, {
+      type: "sine",
+      freqStart: 2349.32,
+      startTime: now + 0.34,
+      duration: 0.38,
+      peakGain: 0.03,
+      attack: 0.003,
+    });
+  });
+}

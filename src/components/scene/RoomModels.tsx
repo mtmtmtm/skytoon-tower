@@ -46,6 +46,7 @@ import {
 } from "./CartoonMaterials";
 import { LIVING_PROPS_A_TYPES, RoomLivingPropsA } from "./RoomLivingPropsA";
 import { LIVING_PROPS_B_TYPES, RoomLivingPropsB } from "./RoomLivingPropsB";
+import { MuseumInterior3D, RoomUpgradeBadge3D } from "./MuseumShowcase3D";
 
 // 4-bit cardinal neighbor mask flags for corridor & lobby auto-tiling
 const MASK_N = 1; // row - 1 (-Z)
@@ -173,6 +174,7 @@ const DARKENABLE_TYPES: ReadonlySet<RoomType> = new Set<RoomType>([
   "conference",
   "hotel_restaurant",
   "medical",
+  "museum",
 ]);
 
 const VACANT_SHADE = 0.42;
@@ -268,6 +270,7 @@ const SLAB_TEXTURE: Partial<Record<RoomType, ArchitecturalTextureKind>> = {
   door: "travertine",
   hotel_counter: "travertine",
   cathedral: "travertine",
+  museum: "travertine",
   road: "asphalt",
   car_ramp: "concrete",
   carpark: "concrete",
@@ -1699,7 +1702,9 @@ const RoomMesh = React.memo(function RoomMesh({
                                             ? "#334155"
                                             : room.type === "cathedral"
                                               ? "#fef3c7"
-                                              : "#e2e8f0";
+                                              : room.type === "museum"
+                                                ? "#ede4d3"
+                                                : "#e2e8f0";
 
   const backWallColor =
     room.type === "carpark"
@@ -1736,7 +1741,9 @@ const RoomMesh = React.memo(function RoomMesh({
                                       ? "#1e293b"
                                       : room.type === "cathedral"
                                         ? "#fde68a"
-                                        : "#fed7aa";
+                                        : room.type === "museum"
+                                          ? "#f5efe6"
+                                          : "#fed7aa";
 
   const sideWallColor =
     room.type === "carpark"
@@ -1769,7 +1776,9 @@ const RoomMesh = React.memo(function RoomMesh({
                       ? "#475569"
                       : room.type === "cathedral"
                         ? "#fffbeb"
-                        : "#fff7ed";
+                        : room.type === "museum"
+                          ? "#f5efe6"
+                          : "#fff7ed";
 
   const styleIdx = ((room.variant % 4) + 4) % 4;
   const slabColor =
@@ -2557,6 +2566,21 @@ const RoomMesh = React.memo(function RoomMesh({
                 <boxGeometry args={[0.22, 0.28, 0.22]} />
               </mesh>
             </group>
+          )}
+
+          {/* SKY MUSEUM (3x2): marble gallery, velvet ropes, glass vitrine centerpiece, art wall & donation box */}
+          {room.type === "museum" && (
+            <MuseumInterior3D
+              innerW={innerW}
+              innerD={innerD}
+              wallH={backWallH}
+              exhibitId={room.exhibitId}
+              upgradeLevel={room.upgradeLevel}
+              nightGlow={nightGlow}
+              lit={!lightsOff}
+              shade={shade}
+              phase={(room.col * 5 + room.row * 7 + room.floor * 13) * 0.41}
+            />
           )}
 
           {/* FOOD COURT (2x2): Burger Diner / Ramen Bar / Bakery Café / Taco Plaza by variant */}
@@ -4302,6 +4326,17 @@ const RoomMesh = React.memo(function RoomMesh({
         </group>
       )}
 
+      {/* Floating prestige crest above upgraded (Lv.2 / Lv.3) rooms */}
+      {!isFlat && room.connected && room.upgradeLevel !== undefined && room.upgradeLevel >= 2 && (
+        <group position={[0, 0, d / 2 - 0.12]}>
+          <RoomUpgradeBadge3D
+            level={room.upgradeLevel as 2 | 3}
+            wallH={isHelipad ? 0.45 : wallH}
+            phase={(room.col * 3 + room.row * 11 + room.floor * 7) * 0.37}
+          />
+        </group>
+      )}
+
       {/* Lively Living Room Props (active & open rooms across all venues!) */}
       {!lightsOff && !room.vacant && room.connected && (
         <>
@@ -4489,6 +4524,8 @@ const RoomMesh = React.memo(function RoomMesh({
     Boolean(a.onFire) === Boolean(b.onFire) &&
     a.cleanliness === b.cleanliness &&
     a.rentTier === b.rentTier &&
+    a.upgradeLevel === b.upgradeLevel &&
+    a.exhibitId === b.exhibitId &&
     aLit === bLit &&
     prev.isSelected === next.isSelected &&
     prev.isActiveSlice === next.isActiveSlice &&

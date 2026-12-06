@@ -30,6 +30,7 @@ import {
   Heart,
   HeartPulse,
   Home,
+  Landmark,
   Layers,
   Lock,
   MousePointer2,
@@ -306,6 +307,15 @@ const TOOL_ITEMS: ToolItem[] = [
     icon: <Film className="w-4 h-4 text-rose-950" />,
     cost: ROOM_DEFS.cinema.cost,
     minStars: ROOM_DEFS.cinema.minStars,
+  },
+  {
+    tool: "museum",
+    group: "leisure",
+    labelKey: "toolMuseum",
+    swatch: ROOM_DEFS.museum.color,
+    icon: <Landmark className="w-4 h-4 text-amber-950" />,
+    cost: ROOM_DEFS.museum.cost,
+    minStars: ROOM_DEFS.museum.minStars,
   },
   {
     tool: "ski",

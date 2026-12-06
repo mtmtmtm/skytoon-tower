@@ -45,6 +45,7 @@ import {
   createNotification,
   createSoundEvent,
   createVisualEffect,
+  nextEntityId,
   makePerson,
   stepSimulation,
 } from "@/game/simulation";
@@ -66,7 +67,19 @@ import type {
   VisualEffectEvent,
 } from "@/game/types";
 
+import {
+  createEngagementState,
+  EXPEDITION_SITES,
+  getRoomUpgradeCost,
+  getRoomUpgradeMultiplier,
+  MARKETING_CAMPAIGNS,
+  RELIC_CATALOG,
+  TECH_TREE,
+} from "@/game/engagement";
+
 interface UndoSnapshot {
+  researchRefund: number;
+  upgrade?: { roomId: string; funds: number };
   funds: number;
   rooms: RoomInstance[];
   lifts: LiftShaft[];
@@ -75,10 +88,12 @@ interface UndoSnapshot {
 const MAX_UNDO_HISTORY = 15;
 let undoStack: UndoSnapshot[] = [];
 
-function pushUndoSnapshot(state: GameStoreState) {
+function pushUndoSnapshot(state: GameStoreState, researchRefund = 0, upgrade?: UndoSnapshot["upgrade"]) {
   undoStack = [
     ...undoStack.slice(-(MAX_UNDO_HISTORY - 1)),
     {
+      researchRefund,
+      upgrade,
       funds: state.funds,
       rooms: state.rooms.map((r) => ({ ...r })),
       lifts: state.lifts.map((l) => ({
@@ -87,6 +102,10 @@ function pushUndoSnapshot(state: GameStoreState) {
       })),
     },
   ];
+}
+
+function applyPermanentExpenseToUndoHistory(cost: number) {
+  for (const snapshot of undoStack) snapshot.funds -= cost;
 }
 
 const isRoomTool = (tool: BuildTool): tool is RoomType =>
@@ -179,7 +198,11 @@ function reconcile(
   const lifts = assignLiftBanks(
     rawLifts.map((l) => ({
       ...l,
-      car: { ...l.car, passengerIds: [...l.car.passengerIds] },
+      car: {
+        ...l.car,
+        capacity: LIFT_DEFS[l.type].carCapacity + (state.unlockedTechs.includes("smart_dispatch") ? 2 : 0),
+        passengerIds: [...l.car.passengerIds],
+      },
     })),
   );
   const rooms = updateRoomConnectivity(rawRooms, lifts, state.plotBounds ?? INITIAL_PLOT_BOUNDS),
@@ -301,6 +324,7 @@ function reconcile(
       state.timeMinutes,
       state.day,
       state.stars,
+      state.unlockedTechs,
     ),
   };
 }
@@ -330,6 +354,9 @@ function buildSavePayload(
     rooms: s.rooms,
     lifts: s.lifts,
     contracts: s.contracts,
+    researchPoints: s.researchPoints,
+    unlockedTechs: s.unlockedTechs,
+    relicInventory: s.relicInventory,
   };
 }
 
@@ -344,7 +371,7 @@ function hydrateTowerState(data: SerializedTowerState) {
       utilizationPct: 0,
       car: {
         ...l.car,
-        capacity: LIFT_DEFS[l.type].carCapacity,
+        capacity: LIFT_DEFS[l.type].carCapacity + (data.unlockedTechs?.includes("smart_dispatch") ? 2 : 0),
         currentFloor: Math.round(l.car.currentFloor),
         targetFloor: null,
         direction: 0 as const,
@@ -361,6 +388,10 @@ function hydrateTowerState(data: SerializedTowerState) {
     plotBounds,
   );
   return {
+    ...createEngagementState(),
+    researchPoints: data.researchPoints ?? 25,
+    unlockedTechs: data.unlockedTechs ?? [],
+    relicInventory: data.relicInventory ?? [],
     quarterlyReport: null,
     treasureFound: data.treasureFound ?? false,
     plotBounds,
@@ -377,7 +408,7 @@ function hydrateTowerState(data: SerializedTowerState) {
     telemetryHistory: [],
     vipInspection: createInitialVipInspection(),
     visualEffects: [],
-    metrics: computeMetrics(rooms, lifts, [], [], undefined, data.timeMinutes, data.day, data.stars),
+    metrics: computeMetrics(rooms, lifts, [], [], undefined, data.timeMinutes, data.day, data.stars, data.unlockedTechs),
     activeFloor: 0,
     canUndo: false,
     copiedFloor: null,
@@ -391,6 +422,99 @@ const initial = createFreshTowerState();
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
   ...initial,
+  ...createEngagementState(),
+  unlockTech: (techId) => {
+    const s = get();
+    const tech = TECH_TREE.find(({ id }) => id === techId);
+    if (!tech || s.unlockedTechs.includes(techId) || s.funds < tech.costFunds || s.researchPoints < tech.costRp) return false;
+    applyPermanentExpenseToUndoHistory(tech.costFunds);
+    const unlockedTechs = [...s.unlockedTechs, techId];
+    set({
+      ...reconcile({ ...s, unlockedTechs }, s.rooms, s.lifts),
+      unlockedTechs,
+      funds: s.funds - tech.costFunds,
+      researchPoints: s.researchPoints - tech.costRp,
+    });
+    return true;
+  },
+  upgradeRoom: (roomId) => {
+    const s = get();
+    const room = s.rooms.find(({ id }) => id === roomId);
+    const cost = room && getRoomUpgradeCost(room);
+    if (!room || !cost || s.funds < cost.funds || s.researchPoints < cost.rp) return false;
+    pushUndoSnapshot(s, cost.rp, { roomId, funds: cost.funds });
+    const baseCapacity = Math.round(room.capacity / getRoomUpgradeMultiplier(room.upgradeLevel));
+    const rooms = s.rooms.map((r) => r.id === roomId ? {
+      ...r,
+      upgradeLevel: cost.nextLevel,
+      capacity: Math.round(baseCapacity * getRoomUpgradeMultiplier(cost.nextLevel)),
+    } : r);
+    set({
+      ...reconcile(s, rooms, s.lifts),
+      funds: s.funds - cost.funds,
+      researchPoints: s.researchPoints - cost.rp,
+      canUndo: true,
+      visualEffects: appendVisualEffect(s.visualEffects, createVisualEffect("build", room.floor, room.col, room.row, `Lv. ${cost.nextLevel}`)),
+      lastSoundEvent: createSoundEvent("build"),
+    });
+    return true;
+  },
+  launchExpedition: (siteId) => {
+    const s = get();
+    const site = EXPEDITION_SITES.find(({ id }) => id === siteId);
+    if (!site || s.activeExpedition || s.funds < site.costFunds) return false;
+    applyPermanentExpenseToUndoHistory(site.costFunds);
+    set({
+      funds: s.funds - site.costFunds,
+      activeExpedition: {
+        siteId,
+        remainingSec: site.durationSec,
+        totalSec: site.durationSec,
+        ready: false,
+        rewardRelicId: site.pool[Math.floor(Math.random() * site.pool.length)],
+      },
+    });
+    return true;
+  },
+  claimExpedition: () => {
+    const s = get();
+    if (!s.activeExpedition?.ready) return null;
+    const relicId = s.activeExpedition.rewardRelicId;
+    const relic = RELIC_CATALOG[relicId];
+    const id = nextEntityId("relic");
+    let uniqueId = id;
+    while (s.relicInventory.some((entry) => entry.id === uniqueId)) uniqueId = nextEntityId("relic");
+    set({
+      activeExpedition: null,
+      relicInventory: [...s.relicInventory, { id: uniqueId, relicId, foundDay: s.day }],
+      notifications: [
+        createNotification("success", `Expedition recovered ${relic.nameEn}!`, `探險隊帶回了${relic.nameZh}！`),
+        ...s.notifications,
+      ].slice(0, 12),
+    });
+    return relicId;
+  },
+  assignExhibit: (roomId, relicId) => {
+    const s = get();
+    const room = s.rooms.find(({ id }) => id === roomId);
+    if (room?.type !== "museum") return false;
+    if (relicId !== null && s.relicInventory.filter((entry) => entry.relicId === relicId).length <=
+      s.rooms.filter((r) => r.id !== roomId && r.type === "museum" && r.exhibitId === relicId).length) return false;
+    set({ rooms: s.rooms.map((r) => r.id === roomId ? { ...r, exhibitId: relicId } : r) });
+    return true;
+  },
+  launchCampaign: (campaignId) => {
+    const s = get();
+    const campaign = MARKETING_CAMPAIGNS.find(({ id }) => id === campaignId);
+    if (!campaign || s.activeCampaign || s.funds < campaign.costFunds) return false;
+    applyPermanentExpenseToUndoHistory(campaign.costFunds);
+    set({
+      funds: s.funds - campaign.costFunds,
+      activeCampaign: { id: campaignId, remainingSec: campaign.durationSec, totalSec: campaign.durationSec },
+    });
+    return true;
+  },
+  dismissPaBroadcast: () => set({ paBroadcast: null }),
   plotBounds: initial.plotBounds ?? { ...INITIAL_PLOT_BOUNDS },
   quarterlyReport: null,
   treasureFound: false,
@@ -458,6 +582,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const meta = EXAMPLE_TOWERS.find((e) => e.id === id);
     set((s) => ({
       ...preset,
+      ...createEngagementState(),
       plotBounds: preset.plotBounds ?? { ...INITIAL_PLOT_BOUNDS },
       quarterlyReport: null,
       treasureFound: false,
@@ -1216,9 +1341,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const snap = undoStack.pop();
     if (!snap) return false;
     const s = get();
+    const upgrade = snap.upgrade;
+    const originalRoom = upgrade && snap.rooms.find(({ id }) => id === upgrade.roomId);
+    const rooms = originalRoom
+      ? s.rooms.map((room) => room.id === originalRoom.id
+        ? { ...room, capacity: originalRoom.capacity, upgradeLevel: originalRoom.upgradeLevel }
+        : room)
+      : snap.rooms;
     set({
-      ...reconcile(s, snap.rooms, snap.lifts),
-      funds: snap.funds,
+      ...reconcile(s, rooms, upgrade ? s.lifts : snap.lifts),
+      funds: upgrade ? s.funds + upgrade.funds : snap.funds,
+      researchPoints: s.researchPoints + snap.researchRefund,
       selected: null,
       canUndo: undoStack.length > 0,
       lastSoundEvent: createSoundEvent("click"),
@@ -1539,6 +1672,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const demo = createDemoTowerState();
     set((s) => ({
       ...demo,
+      ...createEngagementState(),
       plotBounds: demo.plotBounds ?? { ...INITIAL_PLOT_BOUNDS },
       quarterlyReport: null, treasureFound: false,
       speed: 1,
@@ -1561,6 +1695,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const fresh = createFreshTowerState();
     set((s) => ({
       ...fresh,
+      ...createEngagementState(),
       plotBounds: fresh.plotBounds ?? { ...INITIAL_PLOT_BOUNDS },
       quarterlyReport: null, treasureFound: false,
       speed: 1,

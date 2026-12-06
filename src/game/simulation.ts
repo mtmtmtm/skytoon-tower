@@ -29,6 +29,13 @@ import {
   TOWER_DEPTH,
 } from "./constants";
 import {
+  EXPEDITION_SITES,
+  getRoomUpgradeMultiplier,
+  MARKETING_CAMPAIGNS,
+  pickTowerPaBroadcast,
+  RELIC_CATALOG,
+} from "./engagement";
+import {
   cellKey,
   computeCarRoadPath,
   computeCarExitPath,
@@ -51,12 +58,14 @@ import type {
   PersonRole,
   PlotBounds,
   RoomInstance,
+  RoomType,
   SoundEvent,
   TelemetrySample,
   VipInspectionState,
   VisualEffectEvent,
   QuarterlyReport,
   Season,
+  TechId,
   WeatherType,
 } from "./types";
 
@@ -85,7 +94,17 @@ export type SimulationInputState = Pick<
   | "visualEffects"
   | "notifications"
   | "lastSoundEvent"
-> & { quarterlyReport?: QuarterlyReport | null; plotBounds?: PlotBounds };
+> & Partial<Pick<GameStoreState,
+  "researchPoints" | "unlockedTechs" | "relicInventory" | "activeExpedition" |
+  "activeCampaign" | "paBroadcast" | "paElapsedSec"
+>> & { quarterlyReport?: QuarterlyReport | null; plotBounds?: PlotBounds };
+
+function roomRevenueMultiplier(room: RoomInstance, techs: TechId[]): number {
+  let multiplier = getRoomUpgradeMultiplier(room.upgradeLevel);
+  if (techs.includes("luxury_hospitality") && (isHotelRoomType(room.type) || room.type === "hotel_restaurant")) multiplier *= 1.2;
+  if (techs.includes("architectural_prestige") && (room.synergyBonus ?? 0) > 0) multiplier *= 1.15;
+  return multiplier;
+}
 
 export type SimulationStepResult = Omit<
   SimulationInputState,
@@ -410,6 +429,7 @@ export function computeMetrics(
   timeMinutes = 480,
   day = 1,
   stars = 1,
+  unlockedTechs: TechId[] = [],
 ): GameMetrics {
   const floorStats: GameMetrics["floorStats"] = {};
   let bottleneckLiftId: string | null = null;
@@ -518,7 +538,7 @@ export function computeMetrics(
         s +
         Math.round(
           ((ROOM_DEFS[r.type].baseRentOrFee * r.satisfaction) / 100) *
-            synergyMult *
+            synergyMult * roomRevenueMultiplier(r, unlockedTechs) *
             powerMultiplier * RENT_TIER_META[r.rentTier ?? "normal"].rentMult,
         )
       );
@@ -669,10 +689,32 @@ export function stepSimulation(
     return unchanged;
 
   const dt = Math.min(dtSeconds, 0.25) * state.speed;
+  const techs = state.unlockedTechs ?? [];
+  const dispatchBonus = techs.includes("smart_dispatch") ? 2 : 0;
+  const luxuryHospitality = techs.includes("luxury_hospitality");
+  const acousticDampening = techs.includes("acoustic_dampening");
+  const architecturalPrestige = techs.includes("architectural_prestige");
+  const relicInventory = state.relicInventory ?? [];
+  let researchPoints = state.researchPoints ?? 25;
+  let activeExpedition = state.activeExpedition ?? null;
+  let activeCampaign = state.activeCampaign ?? null;
+  if (activeCampaign) {
+    const remainingSec = activeCampaign.remainingSec - dt;
+    activeCampaign = remainingSec > 1e-9 ? { ...activeCampaign, remainingSec } : null;
+  }
+  const campaign = MARKETING_CAMPAIGNS.find(({ id }) => id === activeCampaign?.id);
+  const campaignFootfall = (type: RoomType) =>
+    campaign?.targetTypes.includes(type) ? campaign.footfallMult : 1;
+  const campaignRevenue = (type: RoomType) =>
+    campaign?.targetTypes.includes(type) ? campaign.revenueMult : 1;
   const rooms = state.rooms.map((r) => ({ ...r })),
     lifts = state.lifts.map((l) => ({
       ...l,
-      car: { ...l.car, passengerIds: [...l.car.passengerIds] },
+      car: {
+        ...l.car,
+        capacity: dispatchBonus ? LIFT_DEFS[l.type].carCapacity + dispatchBonus : l.car.capacity,
+        passengerIds: [...l.car.passengerIds],
+      },
     })),
     people = state.people.map((p) => ({
       ...p,
@@ -717,11 +759,23 @@ export function stepSimulation(
     lastSoundEvent = state.lastSoundEvent,
     notifications = state.notifications;
   let quarterlyReport = state.quarterlyReport ?? null;
+  if (activeExpedition && !activeExpedition.ready) {
+    const remainingSec = Math.max(0, activeExpedition.remainingSec - dt * (techs.includes("expedition_radar") ? 1.35 : 1));
+    activeExpedition = { ...activeExpedition, remainingSec, ready: remainingSec <= 1e-9 };
+    if (activeExpedition.ready) {
+      activeExpedition.remainingSec = 0;
+      const site = EXPEDITION_SITES.find(({ id }) => id === activeExpedition?.siteId);
+      notifications = [
+        createNotification("success", `The expedition to ${site?.nameEn ?? "the dig site"} has returned. Claim its relic!`, `${site?.nameZh ?? "發掘地點"}的探險隊已返回，快來領取文物！`),
+        ...notifications,
+      ].slice(0, 12);
+    }
+  }
   let servedToday = state.metrics.servedToday,
     angryLeaversToday = state.metrics.angryLeaversToday;
 
   const powerRatio = 1;
-  const liftPowerSpeedFactor = 1;
+  const liftPowerSpeedFactor = techs.includes("maglev_drives") ? 1.25 : 1;
 
   if (timeMinutes >= 1440) {
     timeMinutes -= 1440;
@@ -753,7 +807,8 @@ export function stepSimulation(
             ? Math.round(
                 ((ROOM_DEFS[r.type].baseRentOrFee * r.satisfaction) / 100) *
                   (1 + (r.synergyBonus ?? 0) / 100) *
-                  rentPowerMult * RENT_TIER_META[r.rentTier ?? "normal"].rentMult,
+                  rentPowerMult * RENT_TIER_META[r.rentTier ?? "normal"].rentMult *
+                  roomRevenueMultiplier(r, techs) * campaignRevenue(r.type),
               )
             : 0;
         return sum + rent - ROOM_DEFS[r.type].dailyUpkeep;
@@ -880,7 +935,7 @@ export function stepSimulation(
   // Room lifecycle and dispatch: one staff member per target avoids duplicate jobs.
   for (const room of rooms) {
     if (isHotelRoomType(room.type) && room.cleanliness === "dirty") {
-      room.dirtySeconds = (room.dirtySeconds ?? 0) + dt;
+      room.dirtySeconds = (room.dirtySeconds ?? 0) + dt * (luxuryHospitality ? 0.6 : 1);
       if (room.dirtySeconds >= 60) {
         room.cleanliness = "infested";
         room.satisfaction = Math.max(0, room.satisfaction - 15);
@@ -896,6 +951,7 @@ export function stepSimulation(
     "mall",
     "foodcourt",
     "cinema",
+    "museum",
     "gym",
     "pool",
     "conference",
@@ -976,9 +1032,12 @@ export function stepSimulation(
   }
   for (const metro of rooms.filter((r) => r.type === "metro" && r.connected && r.floor === -2)) {
     if ((metro.metroTrainTimer ?? 0) > 0 || Math.random() >= 0.015 * dt) continue;
-    metro.metroTrainTimer = 6; funds += ROOM_DEFS.metro.baseRentOrFee; metro.dailyRevenue += ROOM_DEFS.metro.baseRentOrFee;
+    metro.metroTrainTimer = 6;
+    const fare = Math.round(ROOM_DEFS.metro.baseRentOrFee * roomRevenueMultiplier(metro, techs));
+    funds += fare;
+    metro.dailyRevenue += fare;
     lastSoundEvent = createSoundEvent("metro_arrive"); pushVisualEffect("metro", metro.floor, metro.col, metro.row, "METRO!");
-    const destinations = rooms.filter((r) => r.connected && !r.vacant && ["mall", "foodcourt", "cinema", "commercial", "hotel_restaurant", "gym", "pool", "conference"].includes(r.type));
+    const destinations = rooms.filter((r) => r.connected && !r.vacant && ["mall", "foodcourt", "cinema", "museum", "commercial", "hotel_restaurant", "gym", "pool", "conference"].includes(r.type));
     const count = 4 + Math.floor(Math.random() * 3);
     for (let i = 0; i < count && destinations.length; i++) {
       const dest = destinations[Math.floor(Math.random() * destinations.length)];
@@ -990,7 +1049,9 @@ export function stepSimulation(
     const cathedral = rooms.find((r) => r.type === "cathedral" && r.connected);
     const lobby = getMainEntranceLobby(rooms);
     if (cathedral && lobby) {
-      funds += ROOM_DEFS.cathedral.baseRentOrFee; cathedral.dailyRevenue += ROOM_DEFS.cathedral.baseRentOrFee;
+      const offerings = Math.round(ROOM_DEFS.cathedral.baseRentOrFee * roomRevenueMultiplier(cathedral, techs));
+      funds += offerings;
+      cathedral.dailyRevenue += offerings;
       lastSoundEvent = createSoundEvent("wedding_bells"); pushVisualEffect("wedding", cathedral.floor, cathedral.col, cathedral.row, "WEDDING!");
       for (let i = 0; i < 5; i++) { const guest = makePerson("shopper", lobby, cathedral, rooms, lifts, null, queuePressure); if (guest) { people.push(guest); personMap.set(guest.id, guest); } }
     }
@@ -1140,7 +1201,8 @@ export function stepSimulation(
             assignTrip(p, targetHotel)
           ) {
             const checkInFee = Math.round(
-              ROOM_DEFS.hotel_counter.baseRentOrFee * (0.65 + 0.35 * powerRatio),
+              ROOM_DEFS.hotel_counter.baseRentOrFee * (0.65 + 0.35 * powerRatio) *
+              roomRevenueMultiplier(currentRoom, techs),
             );
             currentRoom.dailyRevenue += checkInFee;
             funds += checkInFee;
@@ -1289,7 +1351,7 @@ export function stepSimulation(
                     ? 75
                     : room.type === "hotel"
                       ? 85
-                      : room.type === "cinema" || room.type === "conference"
+                      : room.type === "cinema" || room.type === "conference" || room.type === "museum"
                         ? 35
                         : isHotelFacilityType(room.type)
                           ? 24
@@ -1305,20 +1367,26 @@ export function stepSimulation(
           room.type === "hotel_restaurant"
         ) {
           const fee = Math.round(
-            ROOM_DEFS[room.type].baseRentOrFee * (room.vacant ? 0 : RENT_TIER_META[room.rentTier ?? "normal"].rentMult) * (0.65 + 0.35 * powerRatio),
+            ROOM_DEFS[room.type].baseRentOrFee * (room.vacant ? 0 : RENT_TIER_META[room.rentTier ?? "normal"].rentMult) *
+            (0.65 + 0.35 * powerRatio) * roomRevenueMultiplier(room, techs) * campaignRevenue(room.type),
           );
           room.dailyRevenue += fee;
           funds += fee;
         } else if (
           room.type === "cinema" ||
+          room.type === "museum" ||
           room.type === "ski" ||
           room.type === "sport_center" ||
           room.type === "pool" ||
           room.type === "conference"
         ) {
+          const exhibit = room.type === "museum" && !room.vacant && room.exhibitId ? RELIC_CATALOG[room.exhibitId] : null;
+          const donation = exhibit ? exhibit.buzz * 5 : 0;
           const fee = Math.round(
-            ROOM_DEFS[room.type].baseRentOrFee * (room.vacant ? 0 : RENT_TIER_META[room.rentTier ?? "normal"].rentMult) * (0.65 + 0.35 * powerRatio),
+            (ROOM_DEFS[room.type].baseRentOrFee + donation) * (room.vacant ? 0 : RENT_TIER_META[room.rentTier ?? "normal"].rentMult) *
+            (0.65 + 0.35 * powerRatio) * roomRevenueMultiplier(room, techs) * campaignRevenue(room.type),
           );
+          if (exhibit) researchPoints += exhibit.knowledge * 0.25;
           room.dailyRevenue += fee;
           funds += fee;
           pushVisualEffect(
@@ -2113,7 +2181,7 @@ export function stepSimulation(
   const indoorDemand = weather === "rainy" && (preferred === "mall" || preferred === "foodcourt") ? 1.25 : 1;
   const extraDoorCount = rooms.filter((r) => r.type === "door" && r.floor === 0 && r.connected).length;
   const doorFootfallBoost = Math.min(1.35, 1 + extraDoorCount * 0.08);
-  if (people.length < 140 && Math.random() < spawnRate * doorFootfallBoost * (isWeekendDay(day) ? 1.4 : 1) * (weather === "rainy" ? 0.9 : 1) * indoorDemand * dt) {
+  if (people.length < 140 && Math.random() < spawnRate * doorFootfallBoost * (isWeekendDay(day) ? 1.4 : 1) * (weather === "rainy" ? 0.9 : 1) * indoorDemand * campaignFootfall(preferred) * dt) {
     const candidates = rooms.filter(
         (r) =>
           r.connected && !r.vacant &&
@@ -2133,6 +2201,23 @@ export function stepSimulation(
               : "shopper",
         p = makePerson(role, lobby, dest, rooms, lifts, null, queuePressure);
       if (p) people.push(p);
+    }
+  }
+
+  if (people.length < 140 && timeMinutes >= 600 && timeMinutes < 1320) {
+    const museums = rooms.filter((room) => room.type === "museum" && room.connected && !room.onFire && !room.vacant &&
+      people.filter((person) => person.destinationRoomId === room.id).length < room.capacity);
+    if (museums.length) {
+      const dest = museums[Math.floor(Math.random() * museums.length)];
+      const buzz = dest.exhibitId ? RELIC_CATALOG[dest.exhibitId].buzz : 0;
+      const visitorRate = (isWeekendDay(day) ? 1.05 : 0.6) * (1 + buzz / 40) * campaignFootfall("museum");
+      if (Math.random() < visitorRate * dt) {
+        const lobby = pickBuildingEntrance(rooms);
+        if (lobby) {
+          const visitor = makePerson("shopper", lobby, dest, rooms, lifts, null, queuePressure);
+          if (visitor) people.push(visitor);
+        }
+      }
     }
   }
 
@@ -2161,7 +2246,7 @@ export function stepSimulation(
             ? 0.95
             : 0.55
           : 0;
-    if (lobby && checkInRate > 0 && Math.random() < checkInRate * dt) {
+    if (lobby && checkInRate > 0 && Math.random() < checkInRate * campaignFootfall("hotel") * dt) {
       const openHotels = connectedHotels.filter((h) => {
         if (h.cleanliness === "infested" || h.cleanliness === "dirty") return false;
         const booked = people.filter(
@@ -2202,15 +2287,16 @@ export function stepSimulation(
     connectedHotelFacilities.length > 0 &&
     phase !== "late_night" &&
     people.length < 140 &&
-    Math.random() < (isWeekendDay(day) ? 1.15 : 0.72) * (weather === "heatwave" && connectedHotelFacilities.some((r) => r.type === "pool") ? 1.3 : 1) * dt
+    Math.random() < (isWeekendDay(day) ? 1.15 : 0.72) * (weather === "heatwave" && connectedHotelFacilities.some((r) => r.type === "pool") ? 1.3 : 1) *
+      connectedHotelFacilities.reduce((sum, room) => sum + campaignFootfall(room.type), 0) / connectedHotelFacilities.length * dt
   ) {
     const lobby = pickBuildingEntrance(rooms);
     const openFacilities = connectedHotelFacilities.filter(
       (f) => people.filter((p) => p.destinationRoomId === f.id).length < f.capacity,
     );
     if (lobby && openFacilities.length > 0) {
-      const dest =
-        openFacilities[Math.floor(Math.random() * openFacilities.length)];
+      let draw = Math.random() * openFacilities.reduce((sum, room) => sum + campaignFootfall(room.type), 0);
+      const dest = openFacilities.find((room) => (draw -= campaignFootfall(room.type)) < 0) ?? openFacilities[openFacilities.length - 1];
       const visitor = makePerson(
         dest.type === "conference" ? "worker" : "shopper",
         lobby,
@@ -2295,7 +2381,7 @@ export function stepSimulation(
         (r.type === "commercial" ||
           r.type === "hotel" ||
           r.type === "mall" ||
-          r.type === "cinema") &&
+          r.type === "cinema" || r.type === "museum") &&
         r.floor < pad.floor,
     );
     const vipTargets = downwardTargets.length
@@ -2306,7 +2392,7 @@ export function stepSimulation(
             (r.type === "commercial" ||
               r.type === "hotel" ||
               r.type === "mall" ||
-              r.type === "cinema"),
+              r.type === "cinema" || r.type === "museum"),
         );
     if (vipTargets.length > 0) {
       const dest = vipTargets[Math.floor(Math.random() * vipTargets.length)];
@@ -2325,7 +2411,7 @@ export function stepSimulation(
       );
       if (vip) {
         people.push(vip);
-        const fee = ROOM_DEFS.helipad.baseRentOrFee;
+        const fee = Math.round(ROOM_DEFS.helipad.baseRentOrFee * roomRevenueMultiplier(pad, techs));
         funds += fee;
         pad.dailyRevenue += fee;
         pushVisualEffect(
@@ -2415,17 +2501,27 @@ export function stepSimulation(
           ).length;
     const targeting = remaining.filter((p) => p.destinationRoomId === room.id);
     const stress = targeting.reduce((s, p) => s + p.stress, 0);
-    const synergyOffset = (room.synergyBonus ?? 0) * 0.4;
+    const noiseOffset = acousticDampening && room.synergyTags?.includes("noise_penalty") ? 12 : 0;
+    const synergyOffset = ((room.synergyBonus ?? 0) + noiseOffset) * 0.4;
+    const satisfactionMultiplier = architecturalPrestige && (room.synergyBonus ?? 0) > 0 ? 1.15 : 1;
+    if (room.connected && !room.vacant && !room.onFire) {
+      if ((room.type === "commercial" || room.type === "conference") && room.occupants > 0) {
+        researchPoints += room.occupants * 0.04 * dt;
+      } else if (room.type === "museum" && (room.occupants > 0 || room.exhibitId)) {
+        const knowledge = room.exhibitId ? RELIC_CATALOG[room.exhibitId].knowledge : 0;
+        researchPoints += (room.occupants * 0.06 + knowledge * 0.035) * dt;
+      }
+    }
     const brownoutPenalty = powerRatio < 1 ? (1 - powerRatio) * 35 : 0;
     const target = room.connected
       ? Math.max(
           25,
           Math.min(
             100,
-            90 +
+            (90 +
               synergyOffset + (supportsRentTier(room.type) ? RENT_TIER_META[room.rentTier ?? "normal"].satDelta : 0) -
               brownoutPenalty -
-              stress / Math.max(1, targeting.length),
+              stress / Math.max(1, targeting.length)) * satisfactionMultiplier,
           ),
         )
       : 15;
@@ -2489,6 +2585,7 @@ export function stepSimulation(
     timeMinutes,
     day,
     stars,
+    techs,
   );
 
   // Sample rolling 24h telemetry every 15 in-game minutes
@@ -2582,8 +2679,17 @@ export function stepSimulation(
     lastSoundEvent = createSoundEvent("star_up");
   }
 
+  const paElapsedSec = (state.paElapsedSec ?? 0) + dt;
+  const shouldBroadcast = paElapsedSec >= 26;
   return {
     timeMinutes,
+    researchPoints,
+    activeExpedition,
+    activeCampaign,
+    paElapsedSec: shouldBroadcast ? paElapsedSec - 26 : paElapsedSec,
+    paBroadcast: shouldBroadcast
+      ? pickTowerPaBroadcast({ rooms, lifts, metrics, activeCampaign, relicInventory }, ++sequence)
+      : state.paBroadcast ?? null,
     day,
     quarterlyReport,
     funds,

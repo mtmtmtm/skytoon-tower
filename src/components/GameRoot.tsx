@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
 import {
+  playPaChime,
   playSound,
   setAmbientAudio,
   unlockAudio,
@@ -13,9 +14,11 @@ import { useGameStore } from "@/store/useGameStore";
 import { BuildDock } from "@/components/ui/BuildDock";
 import { HelpModal } from "@/components/ui/HelpModal";
 import { InspectorPanel } from "@/components/ui/InspectorPanel";
+import { PaRadioTicker } from "@/components/ui/PaRadioTicker";
 import { QuarterlyReportModal } from "@/components/ui/QuarterlyReportModal";
 import { SaveLoadModal } from "@/components/ui/SaveLoadModal";
 import { ShareTowerModal } from "@/components/ui/ShareTowerModal";
+import { StrategyHubModal } from "@/components/ui/StrategyHubModal";
 import { ToastFeed } from "@/components/ui/ToastFeed";
 import { TopBar } from "@/components/ui/TopBar";
 import { TrafficDashboard } from "@/components/ui/TrafficDashboard";
@@ -191,15 +194,22 @@ function isEditableElement(target: EventTarget | null): boolean {
 
 export function GameRoot() {
   const lastSoundEvent = useGameStore((s) => s.lastSoundEvent);
+  const paBroadcast = useGameStore((s) => s.paBroadcast);
   const muted = useGameStore((s) => s.muted);
   const masterVolume = useGameStore((s) => s.masterVolume);
   const ambientEnabled = useGameStore((s) => s.ambientEnabled);
   const speed = useGameStore((s) => s.speed);
   const language = useGameStore((s) => s.language);
   const lastPlayedSoundIdRef = useRef<number | null>(null);
+  const lastPaIdRef = useRef<number | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
   const showShareModalRef = useRef(false);
   showShareModalRef.current = showShareModal;
+  const [strategyHubTab, setStrategyHubTab] = useState<
+    "tech" | "museum" | "marketing" | null
+  >(null);
+  const strategyHubTabRef = useRef<"tech" | "museum" | "marketing" | null>(null);
+  strategyHubTabRef.current = strategyHubTab;
 
   useEffect(() => {
     document.documentElement.lang = language === "zh" ? "zh-Hant" : "en";
@@ -225,6 +235,17 @@ export function GameRoot() {
     lastPlayedSoundIdRef.current = lastSoundEvent.id;
     playSound(lastSoundEvent.type, muted, masterVolume);
   }, [lastSoundEvent, muted, masterVolume]);
+
+  // Play gentle PA radio chime whenever a new PA broadcast arrives while unpaused
+  useEffect(() => {
+    if (!paBroadcast) return;
+    if (lastPaIdRef.current === paBroadcast.id) return;
+    lastPaIdRef.current = paBroadcast.id;
+    const state = useGameStore.getState();
+    if (state.speed > 0) {
+      playPaChime(state.muted, state.masterVolume);
+    }
+  }, [paBroadcast]);
 
   // Sync gentle procedural tower breeze ambient hum with audio & simulation state
   useEffect(() => {
@@ -331,6 +352,7 @@ export function GameRoot() {
         if (
           !hasTextSelection &&
           !showShareModalRef.current &&
+          strategyHubTabRef.current === null &&
           !st.showSaveModal &&
           !st.showHelp &&
           !st.quarterlyReport
@@ -345,6 +367,7 @@ export function GameRoot() {
         if (
           st.copiedFloor &&
           !showShareModalRef.current &&
+          strategyHubTabRef.current === null &&
           !st.showSaveModal &&
           !st.showHelp &&
           !st.quarterlyReport
@@ -368,6 +391,11 @@ export function GameRoot() {
 
       if (showShareModalRef.current) {
         if (e.key === "Escape") setShowShareModal(false);
+        return;
+      }
+
+      if (strategyHubTabRef.current !== null) {
+        if (e.key === "Escape") setStrategyHubTab(null);
         return;
       }
 
@@ -493,14 +521,25 @@ export function GameRoot() {
       </div>
 
       {/* HUD Overlays */}
-      <TopBar onOpenShare={() => setShowShareModal(true)} />
+      <TopBar
+        onOpenShare={() => setShowShareModal(true)}
+        onOpenStrategyHub={(tab = "tech") => setStrategyHubTab(tab)}
+      />
       <TrafficDashboard />
-      <InspectorPanel />
+      <InspectorPanel
+        onOpenStrategyHub={(tab = "tech") => setStrategyHubTab(tab)}
+      />
+      <PaRadioTicker />
       <ToastFeed />
       <BuildDock />
       <HelpModal />
       <SaveLoadModal />
       <ShareTowerModal open={showShareModal} onClose={() => setShowShareModal(false)} />
+      <StrategyHubModal
+        open={strategyHubTab !== null}
+        initialTab={strategyHubTab ?? "tech"}
+        onClose={() => setStrategyHubTab(null)}
+      />
       <QuarterlyReportModal />
     </div>
   );

@@ -584,6 +584,26 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     descEn: "3★ Unlock (-4 kW). Grants +8% Medical Care synergy within 2 floors & reduces commuter stress buildup by 30%!",
     descZh: "3★ 解鎖（耗電4 kW）。給予鄰近 2 層房間 +8% 醫療保障加成，並降低 30% 候梯壓力累積！",
   },
+  museum: {
+    type: "museum",
+    width: 3,
+    depth: 2,
+    walkable: false,
+    cost: 9500,
+    dailyUpkeep: 340,
+    baseRentOrFee: 320,
+    capacity: 14,
+    powerDrawKw: 4,
+    minFloor: 1,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 1,
+    color: "#fef3c7",
+    accentColor: "#d97706",
+    labelEn: "Sky Museum (3×2)",
+    labelZh: "空中博物館 (3×2)",
+    descEn: "Curate expedition relics to generate Buzz, donation box income, and Research Points!",
+    descZh: "展出探險發掘的珍貴文物，創造話題熱度、捐款箱收入與科技研究點數！",
+  },
   cinema: {
     type: "cinema",
     width: 3,
@@ -1106,7 +1126,7 @@ export function getSeasonForQuarter(quarter: 1 | 2 | 3 | 4): Season {
   return (["spring", "summer", "autumn", "winter"] as const)[quarter - 1];
 }
 export function supportsRentTier(type: RoomType): boolean {
-  return ["commercial", "mall", "foodcourt", "hotel", "hotel_single", "cinema", "ski", "arcade", "sport_center", "kid_center", "gym", "pool", "conference", "hotel_restaurant"].includes(type);
+  return ["commercial", "mall", "foodcourt", "hotel", "hotel_single", "cinema", "museum", "ski", "arcade", "sport_center", "kid_center", "gym", "pool", "conference", "hotel_restaurant"].includes(type);
 }
 
 /** Rooms where prospective tenants decide whether to open shop based on floor footfall & rent. */

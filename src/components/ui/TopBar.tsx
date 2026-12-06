@@ -14,6 +14,7 @@ import {
   Crown,
   FastForward,
   Flame,
+  FlaskConical,
   Frown,
   HelpCircle,
   Infinity as InfinityIcon,
@@ -87,6 +88,7 @@ const WEATHER_PILL_META: Record<
 
 export interface TopBarProps {
   onOpenShare?: () => void;
+  onOpenStrategyHub?: (tab?: "tech" | "museum" | "marketing") => void;
 }
 
 const SEASON_PILL_STYLES: Record<Season, string> = {
@@ -106,13 +108,16 @@ const RUSH_BADGE_STYLES: Record<RushPhase, string> = {
   nightlife: "bg-indigo-600 text-amber-200",
 };
 
-export function TopBar({ onOpenShare }: TopBarProps = {}) {
+export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
   const funds = useGameStore((s) => s.funds);
   const day = useGameStore((s) => s.day);
   const timeMinutes = useGameStore((s) => s.timeMinutes);
   const speed = useGameStore((s) => s.speed);
   const stars = useGameStore((s) => s.stars);
   const sandboxMode = useGameStore((s) => s.sandboxMode);
+  const researchPoints = useGameStore((s) => s.researchPoints);
+  const activeExpedition = useGameStore((s) => s.activeExpedition);
+  const unlockedTechs = useGameStore((s) => s.unlockedTechs);
   const rooms = useGameStore((s) => s.rooms);
   const people = useGameStore((s) => s.people);
   const metrics = useGameStore((s) => s.metrics);
@@ -330,11 +335,20 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label={t(language, "towerMenu")}
             aria-expanded={mobileMenuOpen}
-            className={`toon-btn rounded-xl p-1.5 ${
+            className={`toon-btn rounded-xl p-1.5 relative ${
               mobileMenuOpen ? "bg-amber-300 text-slate-950" : "bg-white text-slate-900"
             }`}
           >
             {mobileMenuOpen ? <X className="w-3.5 h-3.5" /> : <Menu className="w-3.5 h-3.5" />}
+            {activeExpedition?.ready && !mobileMenuOpen && (
+              <span
+                aria-hidden="true"
+                className="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5"
+              >
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 ring-1 ring-white" />
+              </span>
+            )}
           </button>
         </div>
 
@@ -368,6 +382,36 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
                 </div>
               </div>
             </div>
+
+            {/* Lab & Museum Strategy Hub CTA */}
+            <button
+              type="button"
+              onClick={() => {
+                onOpenStrategyHub?.(activeExpedition?.ready ? "museum" : "tech");
+                setMobileMenuOpen(false);
+              }}
+              className={`toon-btn w-full rounded-xl py-2 px-3 text-xs font-extrabold flex items-center justify-between gap-2 relative ${
+                activeExpedition?.ready
+                  ? "bg-gradient-to-r from-amber-300 via-yellow-200 to-emerald-200 text-slate-950"
+                  : "bg-gradient-to-r from-violet-100 via-indigo-100 to-amber-100 text-slate-900"
+              }`}
+            >
+              <span className="flex items-center gap-1.5">
+                <FlaskConical className="w-4 h-4 text-indigo-700 shrink-0" />
+                <span>{t(language, "strategyHubBtn")}</span>
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="px-2 py-0.5 rounded-full bg-slate-900 text-amber-300 text-[10px] font-black tabular-nums">
+                  {Math.floor(researchPoints)} RP
+                </span>
+                {activeExpedition?.ready && (
+                  <span aria-hidden="true" className="relative flex h-2.5 w-2.5">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 ring-1 ring-white" />
+                  </span>
+                )}
+              </span>
+            </button>
 
             {/* Quick Action Grid */}
             <div className="grid grid-cols-3 gap-1.5">
@@ -993,6 +1037,37 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
 
       {/* Right Cluster: Utility Actions */}
       <div className="pointer-events-auto glass-panel rounded-2xl px-2 py-1.5 flex flex-wrap items-center gap-1.5 max-w-full">
+        {/* Strategy Hub (R&D Lab, Sky Museum Expeditions & Marketing) */}
+        <button
+          type="button"
+          onClick={() =>
+            onOpenStrategyHub?.(activeExpedition?.ready ? "museum" : "tech")
+          }
+          title={`${t(language, "strategyHubBtn")} · ${Math.floor(researchPoints)} RP (${unlockedTechs.length})`}
+          className={`toon-btn rounded-xl px-2.5 py-1 text-xs font-extrabold flex items-center gap-1.5 relative whitespace-nowrap cursor-pointer ${
+            activeExpedition?.ready
+              ? "bg-gradient-to-r from-amber-300 via-yellow-200 to-emerald-200 text-slate-950"
+              : "bg-gradient-to-r from-violet-100 via-indigo-100 to-amber-100 hover:brightness-95 text-slate-900"
+          }`}
+        >
+          <FlaskConical className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+          <span className="tabular-nums font-black text-indigo-950">
+            {Math.floor(researchPoints)} RP
+          </span>
+          <span className="hidden 2xl:inline text-[11px] font-extrabold text-slate-700">
+            {t(language, "strategyHubBtn")}
+          </span>
+          {activeExpedition?.ready && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-1 -right-1 flex h-2.5 w-2.5"
+            >
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 ring-1 ring-white" />
+            </span>
+          )}
+        </button>
+
         {/* Traffic Analytics Toggle */}
         <button
           type="button"

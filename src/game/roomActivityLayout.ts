@@ -29,7 +29,8 @@ export type RoomActivityKind =
   | "firefighting"
   | "toilet_sink"
   | "cathedral_pray"
-  | "garden_stroll";
+  | "garden_stroll"
+  | "museum_admire";
 
 export interface RoomActivityPose {
   kind: RoomActivityKind;
@@ -249,6 +250,8 @@ function activity(
       return "toilet_sink";
     case "cathedral":
       return "cathedral_pray";
+    case "museum":
+      return "museum_admire";
     default:
       return "garden_stroll";
   }
@@ -1088,6 +1091,57 @@ export function computeRoomActivityPose(
       }
       break;
     }
+    case "museum_admire": {
+      // Calm gallery circuit around the central glass pedestal (x = 0, z = -0.04*D) in
+      // MuseumShowcase3D.tsx, plus one stop facing the back-wall art canvases.
+      const px = 0;
+      const pz = -innerD * 0.04;
+      const faceTo = (sx: number, sz: number, tx: number, tz: number) => Math.atan2(tx - sx, tz - sz);
+      const rawStops: Array<[number, number, number, number]> = [
+        // [x, z, lookX, lookZ]
+        [-innerW * 0.24, innerD * 0.2, px, pz], // front-left of the velvet ropes, gazing at exhibit
+        [innerW * 0.22, innerD * 0.18, px, pz], // front-right viewpoint
+        [innerW * 0.26, -innerD * 0.2, innerW * 0.24, -innerD * 0.5], // back-right: right art canvas
+        [-innerW * 0.26, -innerD * 0.22, -innerW * 0.24, -innerD * 0.5], // back-left: left art canvas
+      ];
+      const mStops: Waypoint[] = rawStops.map(([sx, sz, tx, tz]) => ({
+        x: clamp(sx, -innerW * 0.36, innerW * 0.36),
+        z: clamp(sz, -innerD * 0.34, innerD * 0.34),
+        lookYaw: faceTo(sx, sz, tx, tz),
+      }));
+      const rotated = mStops.map((_, i) => mStops[(i + slot) % mStops.length]);
+      const ws = evaluateWaypointLoop(rotated, t + slot * 3.1 + phaseSeed * 0.6, 0.46, 5.2);
+      x = ws.x;
+      z = ws.z;
+      yaw = ws.yaw;
+      if (ws.walking) {
+        applyWalkStride(ws.walkPhase * 0.85, 0.34);
+        la = -0.08; // Hands calmly at sides / clasped
+      } else {
+        // Feet COMPLETELY still while studying the exhibit
+        ll = 0;
+        rl = 0;
+        const settle = smoothstep(0.08, 0.3, ws.pauseProgress);
+        const tilt = intermittentPulse(phase + slot * 1.7, 7.4, 0.32);
+        hy = Math.sin(phaseSeed * 3.1 + ws.stopIndex) * 0.12 * settle;
+        hp = (-0.05 + 0.08 * tilt) * settle; // Lean in to read the plaque
+        roll = 0.035 * tilt * (slot % 2 === 0 ? 1 : -1); // Thoughtful head/body tilt
+        if (slot % 3 === 1) {
+          // Visitor raises a phone camera for a quick snapshot
+          const photo = intermittentPulse(phase + 2.3, 9.5, 0.28) * settle;
+          ra = -0.15 - photo * 1.25;
+          la = -0.15 - photo * 1.05;
+          laz = photo * 0.18;
+          raz = -photo * 0.18;
+          hp = -0.04;
+        } else {
+          // Hands clasped behind the back
+          la = 0.22 * settle;
+          ra = 0.22 * settle;
+        }
+      }
+      break;
+    }
   }
 
   x = clamp(x, -w * 0.4, w * 0.4);
@@ -1144,6 +1198,7 @@ const LABELS: Record<RoomActivityKind, [string, string]> = {
   toilet_sink: ["Using restroom", "使用洗手間中"],
   cathedral_pray: ["Praying", "祈禱靜思中"],
   garden_stroll: ["Enjoying the garden", "花園散步中"],
+  museum_admire: ["Admiring exhibits", "欣賞博物館展品"],
 };
 
 export function getRoomActivityLabel(

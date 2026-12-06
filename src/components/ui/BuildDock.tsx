@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -17,6 +17,7 @@ import {
   ChevronUp,
   CopyPlus,
   Crown,
+  DoorOpen,
   Dumbbell,
   Eye,
   Film,
@@ -67,9 +68,11 @@ import { formatCompactMoney, formatMoney, t } from "@/game/i18n";
 import type { BuildTool, CameraPreset, CardinalDir, OverlayMode } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 
+type BuildCategory = "paths" | "transit" | "commercial" | "leisure" | "hotel" | "services";
+
 interface ToolItem {
   tool: BuildTool;
-  group: "tools" | "zones" | "hotel" | "services" | "transit";
+  group: "tools" | BuildCategory;
   labelKey: Parameters<typeof t>[1];
   shortcut?: string;
   swatch: string;
@@ -77,6 +80,19 @@ interface ToolItem {
   cost?: number;
   minStars?: number;
 }
+
+const BUILD_CATEGORIES: Array<{
+  id: BuildCategory;
+  labelKey: Parameters<typeof t>[1];
+  icon: ReactNode;
+}> = [
+  { id: "paths", labelKey: "catPaths", icon: <Route className="w-3.5 h-3.5" /> },
+  { id: "transit", labelKey: "catTransit", icon: <ArrowUpDown className="w-3.5 h-3.5" /> },
+  { id: "commercial", labelKey: "catCommercial", icon: <ShoppingBag className="w-3.5 h-3.5" /> },
+  { id: "leisure", labelKey: "catLeisure", icon: <Gamepad2 className="w-3.5 h-3.5" /> },
+  { id: "hotel", labelKey: "catHotel", icon: <BedDouble className="w-3.5 h-3.5" /> },
+  { id: "services", labelKey: "catServices", icon: <Shield className="w-3.5 h-3.5" /> },
+];
 
 const TOOL_ITEMS: ToolItem[] = [
   {
@@ -97,7 +113,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "corridor",
-    group: "zones",
+    group: "paths",
     labelKey: "toolCorridor",
     shortcut: "2",
     swatch: ROOM_DEFS.corridor.color,
@@ -105,8 +121,16 @@ const TOOL_ITEMS: ToolItem[] = [
     cost: ROOM_DEFS.corridor.cost,
   },
   {
+    tool: "door",
+    group: "paths",
+    labelKey: "toolDoor",
+    swatch: ROOM_DEFS.door.color,
+    icon: <DoorOpen className="w-4 h-4 text-amber-950" />,
+    cost: ROOM_DEFS.door.cost,
+  },
+  {
     tool: "garden",
-    group: "zones",
+    group: "paths",
     labelKey: "toolGarden",
     swatch: ROOM_DEFS.garden.color,
     icon: <TreePine className="w-4 h-4 text-emerald-950" />,
@@ -114,7 +138,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "road",
-    group: "zones",
+    group: "paths",
     labelKey: "toolRoad",
     swatch: ROOM_DEFS.road.color,
     icon: <MoveHorizontal className="w-4 h-4 text-amber-300" />,
@@ -122,7 +146,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "car_ramp",
-    group: "zones",
+    group: "paths",
     labelKey: "toolCarRamp",
     swatch: ROOM_DEFS.car_ramp.color,
     icon: <TrendingUp className="w-4 h-4 text-amber-200" />,
@@ -130,7 +154,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "carpark",
-    group: "zones",
+    group: "paths",
     labelKey: "toolCarpark",
     shortcut: "4",
     swatch: ROOM_DEFS.carpark.color,
@@ -139,7 +163,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "mall",
-    group: "zones",
+    group: "commercial",
     labelKey: "toolMall",
     shortcut: "5",
     swatch: ROOM_DEFS.mall.color,
@@ -148,7 +172,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "foodcourt",
-    group: "zones",
+    group: "commercial",
     labelKey: "toolFoodcourt",
     shortcut: "6",
     swatch: ROOM_DEFS.foodcourt.color,
@@ -157,7 +181,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "commercial",
-    group: "zones",
+    group: "commercial",
     labelKey: "toolCommercial",
     shortcut: "7",
     swatch: ROOM_DEFS.commercial.color,
@@ -166,7 +190,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "residential",
-    group: "zones",
+    group: "commercial",
     labelKey: "toolResidential",
     shortcut: "8",
     swatch: ROOM_DEFS.residential.color,
@@ -284,7 +308,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "cinema",
-    group: "zones",
+    group: "leisure",
     labelKey: "toolCinema",
     swatch: ROOM_DEFS.cinema.color,
     icon: <Film className="w-4 h-4 text-rose-950" />,
@@ -293,7 +317,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "ski",
-    group: "zones",
+    group: "leisure",
     labelKey: "toolSki",
     swatch: ROOM_DEFS.ski.color,
     icon: <Snowflake className="w-4 h-4 text-sky-950" />,
@@ -302,7 +326,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "arcade",
-    group: "zones",
+    group: "leisure",
     labelKey: "toolArcade",
     swatch: ROOM_DEFS.arcade.color,
     icon: <Gamepad2 className="w-4 h-4 text-fuchsia-950" />,
@@ -311,7 +335,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "sport_center",
-    group: "zones",
+    group: "leisure",
     labelKey: "toolSportCenter",
     swatch: ROOM_DEFS.sport_center.color,
     icon: <Trophy className="w-4 h-4 text-orange-950" />,
@@ -320,7 +344,7 @@ const TOOL_ITEMS: ToolItem[] = [
   },
   {
     tool: "kid_center",
-    group: "zones",
+    group: "leisure",
     labelKey: "toolKidCenter",
     swatch: ROOM_DEFS.kid_center.color,
     icon: <Smile className="w-4 h-4 text-amber-950" />,
@@ -452,9 +476,16 @@ export function BuildDock() {
 
   const [hoveredTool, setHoveredTool] = useState<ToolItem | null>(null);
   const [mobilePanel, setMobilePanel] = useState<"none" | "build" | "floor" | "view">("none");
-  const [mobileBuildTab, setMobileBuildTab] = useState<"zones" | "hotel" | "services" | "transit">("zones");
+  const [activeCategory, setActiveCategory] = useState<BuildCategory>("paths");
   const selected = useGameStore((s) => s.selected);
   const activeToolMeta = TOOL_ITEMS.find((i) => i.tool === activeTool) ?? null;
+
+  // Auto-switch the visible build category tab whenever a tool is activated (e.g. via shortcut key)
+  useEffect(() => {
+    if (activeToolMeta && activeToolMeta.group !== "tools") {
+      setActiveCategory(activeToolMeta.group);
+    }
+  }, [activeToolMeta]);
 
   const maxUnlockedFloor = getMaxUnlockedFloor(stars, sandboxMode);
   const builtFloorsSet = new Set<number>();
@@ -557,12 +588,9 @@ export function BuildDock() {
   }
 
   const toolsGroup = TOOL_ITEMS.filter((i) => i.group === "tools");
-  const zonesGroup = TOOL_ITEMS.filter((i) => i.group === "zones");
-  const hotelGroup = TOOL_ITEMS.filter((i) => i.group === "hotel");
-  const servicesGroup = TOOL_ITEMS.filter((i) => i.group === "services");
+  const activeCategoryItems = TOOL_ITEMS.filter((i) => i.group === activeCategory);
   const burningFloors = new Set(rooms.filter((r) => r.onFire).map((r) => r.floor));
   if (metrics.activeFireFloor !== null) burningFloors.add(metrics.activeFireFloor);
-  const transitGroup = TOOL_ITEMS.filter((i) => i.group === "transit");
 
   const getTooltipMeta = (item: ToolItem) => {
     const reqStars = item.minStars ?? 1;
@@ -713,7 +741,7 @@ export function BuildDock() {
           showDashboard ? "left-[22.25rem]" : "left-3"
         }`}
       >
-        <div className="toon-panel bg-[#fffdf7] rounded-2xl p-2 w-[82px] flex flex-col items-center gap-1.5 max-h-[68dvh] overflow-y-auto mobile-scroll">
+        <div className="toon-panel bg-[#fffdf7] rounded-2xl p-2 w-[82px] flex flex-col items-center gap-1.5 max-h-[calc(100dvh-17.5rem)] overflow-y-auto mobile-scroll">
           {/* Slice Cutaway vs Full Tower Toggle */}
           <button
             type="button"
@@ -1077,25 +1105,19 @@ export function BuildDock() {
           <div className="pointer-events-auto w-full toon-panel bg-[#fffdf7] rounded-2xl p-2 space-y-1.5">
             <div className="flex items-center justify-between gap-1">
               <div className="flex items-center gap-1 overflow-x-auto mobile-scroll">
-                {(
-                  [
-                    { id: "zones", key: "catZones" },
-                    { id: "hotel", key: "catHotel" },
-                    { id: "services", key: "catServices" },
-                    { id: "transit", key: "catTransit" },
-                  ] as const
-                ).map((tab) => (
+                {BUILD_CATEGORIES.map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setMobileBuildTab(tab.id)}
-                    className={`rounded-xl px-2 py-1 text-[10px] font-black border whitespace-nowrap ${
-                      mobileBuildTab === tab.id
+                    onClick={() => setActiveCategory(tab.id)}
+                    className={`rounded-xl px-2 py-1 text-[10px] font-black border whitespace-nowrap flex items-center gap-1 ${
+                      activeCategory === tab.id
                         ? "bg-amber-300 border-slate-900 text-slate-950"
                         : "bg-white border-slate-300 text-slate-600"
                     }`}
                   >
-                    {t(language, tab.key)}
+                    {tab.icon}
+                    <span>{t(language, tab.labelKey)}</span>
                   </button>
                 ))}
               </div>
@@ -1109,14 +1131,7 @@ export function BuildDock() {
             </div>
 
             <div className="flex items-center gap-1.5 overflow-x-auto mobile-scroll pb-0.5">
-              {(mobileBuildTab === "zones"
-                ? zonesGroup
-                : mobileBuildTab === "hotel"
-                  ? hotelGroup
-                  : mobileBuildTab === "services"
-                    ? servicesGroup
-                    : transitGroup
-              ).map((item) => {
+              {activeCategoryItems.map((item) => {
                 const isActive = activeTool === item.tool;
                 const reqStars = item.minStars ?? 1;
                 const isStarLocked = !sandboxMode && stars < reqStars;
@@ -1351,53 +1366,83 @@ export function BuildDock() {
           </div>
         </div>
 
-        {/* Main Cartoon Build Dock (smooth touch swipe scrolling on iPhone/mobile!) */}
-        <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2 sm:px-3 py-1.5 sm:py-2 max-w-full overflow-x-auto mobile-scroll">
-          <div className="flex items-end gap-3 w-max">
-            {renderGroup("catTools", toolsGroup)}
-            {/* Quick Factorio Authoring Controls: Rotate (R) & Undo (Ctrl+Z) */}
-            <div className="flex flex-col gap-1">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 px-1 tabular-nums">
-                {buildRotation * 90}°
-              </div>
-              <div className="flex items-center gap-1.5">
+        {/* Main Cartoon Grouped Build Dock — compact categorized tabs (never overflows screen!) */}
+        <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2.5 py-1.5 max-w-full flex flex-col gap-1.5">
+          {/* Category Folder Tabs */}
+          <div className="flex items-center justify-center gap-1 flex-wrap">
+            {BUILD_CATEGORIES.map((cat) => {
+              const isCatActive = activeCategory === cat.id;
+              const hasActiveToolInCat = activeToolMeta?.group === cat.id;
+              const count = TOOL_ITEMS.filter((i) => i.group === cat.id).length;
+              return (
                 <button
+                  key={`dcat-${cat.id}`}
                   type="button"
-                  onClick={toggleBuildRotation}
-                  title={`${t(language, "rotateBtn")} (R)`}
-                  className={`toon-btn rounded-xl px-2 py-1.5 flex flex-col items-center justify-center min-w-[48px] text-[10px] font-extrabold ${
-                    buildRotation !== 0
-                      ? "bg-indigo-400 text-white"
-                      : "bg-white text-slate-800 hover:bg-indigo-50"
+                  onClick={() => setActiveCategory(cat.id)}
+                  aria-pressed={isCatActive}
+                  className={`toon-btn rounded-xl px-2.5 py-1 text-[11px] font-black flex items-center gap-1.5 whitespace-nowrap ${
+                    isCatActive
+                      ? "bg-amber-300 text-slate-950 ring-2 ring-slate-900"
+                      : hasActiveToolInCat
+                        ? "bg-sky-200 text-slate-950"
+                        : "bg-white text-slate-700 hover:bg-amber-50"
                   }`}
                 >
-                  <RotateCw className="w-4 h-4" />
-                  <span className="mt-0.5 leading-none">{t(language, "rotateBtn")}</span>
+                  {cat.icon}
+                  <span>{t(language, cat.labelKey)}</span>
+                  <span className="text-[9px] font-extrabold px-1 rounded-md bg-slate-900/10 text-slate-700 tabular-nums">
+                    {count}
+                  </span>
                 </button>
-                <button
-                  type="button"
-                  disabled={!canUndo}
-                  onClick={() => undo()}
-                  title={`${t(language, "undoBtn")} (Ctrl+Z)`}
-                  className={`toon-btn rounded-xl px-2 py-1.5 flex flex-col items-center justify-center min-w-[48px] text-[10px] font-extrabold ${
-                    canUndo
-                      ? "bg-white text-slate-800 hover:bg-amber-50"
-                      : "bg-slate-100 text-slate-400 cursor-not-allowed opacity-70"
-                  }`}
-                >
-                  <Undo2 className="w-4 h-4" />
-                  <span className="mt-0.5 leading-none">{t(language, "undoBtn")}</span>
-                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Group Tiles + Pinned Core Actions (Select / Demolish / Rotate / Undo) */}
+          <div className="max-w-full overflow-x-auto mobile-scroll">
+            <div className="flex items-end gap-2.5 w-max mx-auto">
+              {renderGroup("catTools", toolsGroup)}
+              {/* Quick Factorio Authoring Controls: Rotate (R) & Undo (Ctrl+Z) */}
+              <div className="flex flex-col gap-1">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 px-1 tabular-nums">
+                  {buildRotation * 90}°
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={toggleBuildRotation}
+                    title={`${t(language, "rotateBtn")} (R)`}
+                    className={`toon-btn rounded-xl px-2 py-1.5 flex flex-col items-center justify-center min-w-[48px] text-[10px] font-extrabold ${
+                      buildRotation !== 0
+                        ? "bg-indigo-400 text-white"
+                        : "bg-white text-slate-800 hover:bg-indigo-50"
+                    }`}
+                  >
+                    <RotateCw className="w-4 h-4" />
+                    <span className="mt-0.5 leading-none">{t(language, "rotateBtn")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canUndo}
+                    onClick={() => undo()}
+                    title={`${t(language, "undoBtn")} (Ctrl+Z)`}
+                    className={`toon-btn rounded-xl px-2 py-1.5 flex flex-col items-center justify-center min-w-[48px] text-[10px] font-extrabold ${
+                      canUndo
+                        ? "bg-white text-slate-800 hover:bg-amber-50"
+                        : "bg-slate-100 text-slate-400 cursor-not-allowed opacity-70"
+                    }`}
+                  >
+                    <Undo2 className="w-4 h-4" />
+                    <span className="mt-0.5 leading-none">{t(language, "undoBtn")}</span>
+                  </button>
+                </div>
               </div>
+              <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
+              {renderGroup(
+                BUILD_CATEGORIES.find((c) => c.id === activeCategory)?.labelKey ?? "catPaths",
+                activeCategoryItems,
+              )}
             </div>
-            <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
-            {renderGroup("catZones", zonesGroup)}
-            <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
-            {renderGroup("catHotel", hotelGroup)}
-            <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
-            {renderGroup("catServices", servicesGroup)}
-            <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
-            {renderGroup("catTransit", transitGroup)}
           </div>
         </div>
       </div>

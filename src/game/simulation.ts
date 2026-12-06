@@ -10,6 +10,7 @@ import {
   supportsRentTier,
   colToWorldX,
   createInitialVipInspection,
+  dirToDelta,
   floorToWorldY,
   formatFloorLabel,
   getDayOfWeek,
@@ -101,17 +102,58 @@ const CAR_STYLES: CarAgent["style"][] = ["sedan", "hatch", "van", "taxi"];
 let sequence = 1000;
 
 /**
+ * Returns all connected Ground Floor building entrance tiles:
+ * every player-built `door` tile on 0F PLUS the primary Ground South `lobby` entrance.
+ */
+export function getBuildingEntrances(rooms: RoomInstance[]): RoomInstance[] {
+  const doors = rooms.filter(
+    (r) => r.type === "door" && r.floor === 0 && r.connected,
+  );
+  const groundLobbies = rooms
+    .filter((r) => r.type === "lobby" && r.floor === 0 && r.connected)
+    .sort((a, b) => b.row - a.row || Math.abs(a.col - 4) - Math.abs(b.col - 4));
+  const primaryLobby = groundLobbies[0];
+  if (!primaryLobby) return doors;
+  return [...doors, primaryLobby];
+}
+
+/**
  * Finds the Ground Floor South Main Entrance Door lobby tile (highest row, closest to col 4)
- * so commuters ALWAYS arrive and leave the tower through the Main Entrance Door!
+ * so commuters ALWAYS arrive and leave the tower through a Building Entrance Door!
  */
 export function getMainEntranceLobby(rooms: RoomInstance[]): RoomInstance | undefined {
   const groundLobbies = rooms.filter(
-    (r) => r.type === "lobby" && r.floor === 0 && r.connected,
+    (r) => (r.type === "lobby" || r.type === "door") && r.floor === 0 && r.connected,
   );
   if (!groundLobbies.length) return undefined;
   return groundLobbies.sort(
     (a, b) => b.row - a.row || Math.abs(a.col - 4) - Math.abs(b.col - 4),
   )[0];
+}
+
+/** Picks an entrance for arriving (random across doors) or departing (nearest door). */
+export function pickBuildingEntrance(
+  rooms: RoomInstance[],
+  nearCol?: number,
+  nearRow?: number,
+): RoomInstance | undefined {
+  const entrances = getBuildingEntrances(rooms);
+  if (entrances.length === 0) return undefined;
+  if (entrances.length === 1) return entrances[0];
+  if (nearCol !== undefined && nearRow !== undefined) {
+    let best = entrances[0];
+    let bestDist = Math.hypot(best.col - nearCol, best.row - nearRow);
+    for (let i = 1; i < entrances.length; i++) {
+      const e = entrances[i];
+      const d = Math.hypot(e.col - nearCol, e.row - nearRow);
+      if (d < bestDist) {
+        best = e;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+  return entrances[Math.floor(Math.random() * entrances.length)];
 }
 const entitySession =
   globalThis.crypto?.randomUUID?.() ??
@@ -813,13 +855,17 @@ export function stepSimulation(
       const parking = car?.parkedRoomId
         ? roomMap.get(car.parkedRoomId)
         : undefined;
-      const lobby = getMainEntranceLobby(rooms);
+      const lobby = pickBuildingEntrance(rooms, p.col, p.row);
       const exit = parking ?? lobby;
       if (!exit) return false;
+      const exitDelta =
+        !parking && exit.type === "door"
+          ? dirToDelta(exit.facing)
+          : { dCol: 0, dRow: parking ? 0 : 1 };
       destination = {
         floor: exit.floor,
-        col: getRoomCenterCol(exit),
-        row: parking ? getRoomCenterRow(exit) : getRoomCenterRow(exit) + 0.42,
+        col: getRoomCenterCol(exit) + exitDelta.dCol * 0.42,
+        row: getRoomCenterRow(exit) + exitDelta.dRow * 0.42,
       };
     }
     const route = computeRoute(
@@ -1915,7 +1961,9 @@ export function stepSimulation(
               ? "mall"
               : "commercial";
   const indoorDemand = weather === "rainy" && (preferred === "mall" || preferred === "foodcourt") ? 1.25 : 1;
-  if (people.length < 140 && Math.random() < spawnRate * (isWeekendDay(day) ? 1.4 : 1) * (weather === "rainy" ? 0.9 : 1) * indoorDemand * dt) {
+  const extraDoorCount = rooms.filter((r) => r.type === "door" && r.floor === 0 && r.connected).length;
+  const doorFootfallBoost = Math.min(1.35, 1 + extraDoorCount * 0.08);
+  if (people.length < 140 && Math.random() < spawnRate * doorFootfallBoost * (isWeekendDay(day) ? 1.4 : 1) * (weather === "rainy" ? 0.9 : 1) * indoorDemand * dt) {
     const candidates = rooms.filter(
         (r) =>
           r.connected && !r.vacant &&
@@ -1924,7 +1972,7 @@ export function stepSimulation(
           people.filter((p) => p.destinationRoomId === r.id).length <
             r.capacity,
       ),
-      lobby = getMainEntranceLobby(rooms);
+      lobby = pickBuildingEntrance(rooms);
     if (candidates.length && lobby) {
       const dest = candidates[Math.floor(Math.random() * candidates.length)],
         role: PersonRole =
@@ -1952,7 +2000,7 @@ export function stepSimulation(
     connectedHotelCounters.length > 0 &&
     people.length < 140
   ) {
-    const lobby = getMainEntranceLobby(rooms);
+    const lobby = pickBuildingEntrance(rooms);
     const checkInRate =
       phase === "evening_rush" || phase === "nightlife"
         ? isWeekendDay(day)
@@ -2006,7 +2054,7 @@ export function stepSimulation(
     people.length < 140 &&
     Math.random() < (isWeekendDay(day) ? 1.15 : 0.72) * (weather === "heatwave" && connectedHotelFacilities.some((r) => r.type === "pool") ? 1.3 : 1) * dt
   ) {
-    const lobby = getMainEntranceLobby(rooms);
+    const lobby = pickBuildingEntrance(rooms);
     const openFacilities = connectedHotelFacilities.filter(
       (f) => people.filter((p) => p.destinationRoomId === f.id).length < f.capacity,
     );
@@ -2038,7 +2086,7 @@ export function stepSimulation(
         r.type === "cinema" &&
         people.filter((p) => p.destinationRoomId === r.id).length < r.capacity,
     );
-    const lobby = getMainEntranceLobby(rooms);
+    const lobby = pickBuildingEntrance(rooms);
     if (cinemaCandidates.length && lobby) {
       const dest =
         cinemaCandidates[Math.floor(Math.random() * cinemaCandidates.length)];
@@ -2068,7 +2116,7 @@ export function stepSimulation(
         !r.onFire &&
         people.filter((p) => p.destinationRoomId === r.id).length < r.capacity,
     );
-    const lobby = getMainEntranceLobby(rooms);
+    const lobby = pickBuildingEntrance(rooms);
     if (lobby && halls.length) {
       const visitor = makePerson("shopper", lobby, halls[Math.floor(Math.random() * halls.length)], rooms, lifts, null, queuePressure);
       if (visitor) people.push(visitor);

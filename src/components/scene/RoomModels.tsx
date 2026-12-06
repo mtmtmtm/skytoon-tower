@@ -278,7 +278,7 @@ function P({
   const material =
     gl > 0.01 ? getGlowMat(c, e ?? c, gl) : getToonMaterial(shadeHex(c, sh));
   return (
-    <mesh geometry={g} material={material} position={p} scale={s} rotation={r} castShadow={cast} />
+    <mesh geometry={g} material={material} position={p} scale={s} rotation={r} />
   );
 }
 
@@ -1543,7 +1543,7 @@ const RoomMesh = React.memo(function RoomMesh({
   const baseY = floorToWorldY(room.floor);
 
   const isOpenTile =
-    room.type === "garden" || room.type === "road" || room.type === "car_ramp" || room.type === "carpark";
+    room.type === "door" || room.type === "garden" || room.type === "road" || room.type === "car_ramp" || room.type === "carpark";
   const isFlat = room.type === "corridor" || room.type === "lobby" || isOpenTile;
   const isHelipad = room.type === "helipad";
   const isDouble = (room.heightFloors ?? 1) >= 2;
@@ -1753,7 +1753,7 @@ const RoomMesh = React.memo(function RoomMesh({
   const floorColor =
     room.type === "corridor"
       ? CARTOON_PALETTE.terrazzoBase
-      : room.type === "lobby"
+      : room.type === "lobby" || room.type === "door"
         ? "#d97706"
         : room.type === "carpark"
           ? "#64748b"
@@ -2173,6 +2173,55 @@ const RoomMesh = React.memo(function RoomMesh({
         );
       })()}
 
+      {/* Extra Buildable Building Entrance Door (1x1 on Ground perimeter, faces outward toward street) */}
+      {room.type === "door" && (
+        <group rotation={[0, doorRotY, 0]}>
+          {/* Warm cream marble entrance foyer floor */}
+          <mesh position={[0, 0.128, 0]} receiveShadow material={getToonMaterial("#fef3c7")}>
+            <boxGeometry args={[w - 0.08, 0.016, d - 0.08]} />
+          </mesh>
+          {/* Welcome red/gold threshold mat extending slightly outward (+Z) */}
+          <mesh position={[0, 0.142, d * 0.32]} material={getToonMaterial("#b45309")}>
+            <boxGeometry args={[w * 0.72, 0.022, d * 0.42]} />
+          </mesh>
+          {/* Brushed-gold entrance doorway arch pillars + top header beam along outward edge (+Z) */}
+          <mesh position={[-w * 0.42, FLOOR_HEIGHT * 0.44, d * 0.46]} material={getToonMaterial("#f59e0b")}>
+            <boxGeometry args={[0.16, FLOOR_HEIGHT * 0.88, 0.2]} />
+          </mesh>
+          <mesh position={[w * 0.42, FLOOR_HEIGHT * 0.44, d * 0.46]} material={getToonMaterial("#f59e0b")}>
+            <boxGeometry args={[0.16, FLOOR_HEIGHT * 0.88, 0.2]} />
+          </mesh>
+          <mesh position={[0, FLOOR_HEIGHT * 0.86, d * 0.46]} material={getToonMaterial("#d97706")}>
+            <boxGeometry args={[w * 0.98, 0.18, 0.24]} />
+          </mesh>
+          {/* Glowing entrance canopy awning projecting outside */}
+          <mesh position={[0, FLOOR_HEIGHT * 0.92, d * 0.72]} material={getToonMaterial("#f59e0b")}>
+            <boxGeometry args={[w * 1.06, 0.14, 0.62]} />
+          </mesh>
+          {/* Open sliding glass entrance door wings */}
+          {[-w * 0.3, w * 0.3].map((dx, idx) => (
+            <mesh key={`bdoor-wing-${idx}`} position={[dx, FLOOR_HEIGHT * 0.4, d * 0.46]}>
+              <boxGeometry args={[0.32, FLOOR_HEIGHT * 0.74, 0.06]} />
+              <meshStandardMaterial
+                color="#7dd3fc"
+                emissive="#38bdf8"
+                emissiveIntensity={0.28 + nightGlow * 0.6}
+                transparent
+                opacity={0.55}
+                depthWrite={false}
+              />
+            </mesh>
+          ))}
+          {/* Illuminated green/gold entrance header strip */}
+          <mesh
+            position={[0, FLOOR_HEIGHT * 0.86, d * 0.59]}
+            geometry={UNIT_BOX_GEOM}
+            scale={[w * 0.58, 0.08, 0.05]}
+            material={getGlowMat("#fef08a", "#facc15", 0.9 + nightGlow * 0.7)}
+          />
+        </group>
+      )}
+
       {/* Escalator / Stairs 1x1 — oriented toward adjacent corridor/lobby & ALWAYS shown across floors! */}
       {room.type === "stairs" && (
         <group rotation={[0, doorRotY, 0]}>
@@ -2225,7 +2274,6 @@ const RoomMesh = React.memo(function RoomMesh({
                   <mesh
                     key={`fa-${i}`}
                     position={[-flightX, (i + 1) * rise - tread / 2, zFront - i * run]}
-                    castShadow
                     receiveShadow
                     material={getToonMaterial(i % 2 === 0 ? "#cbd5e1" : "#94a3b8")}
                   >
@@ -2235,7 +2283,6 @@ const RoomMesh = React.memo(function RoomMesh({
                 {/* Mid-level turning landing spanning both flights at the back of the stairwell */}
                 <mesh
                   position={[0, landingTop - tread / 2, -d * 0.44 + landingDepth / 2]}
-                  castShadow
                   receiveShadow
                   material={getToonMaterial("#e2e8f0")}
                 >
@@ -2246,7 +2293,6 @@ const RoomMesh = React.memo(function RoomMesh({
                   <mesh
                     key={`fb-${i}`}
                     position={[flightX, landingTop + (i + 1) * rise - tread / 2, zBack + i * run]}
-                    castShadow
                     receiveShadow
                     material={getToonMaterial(i % 2 === 0 ? "#cbd5e1" : "#94a3b8")}
                   >
@@ -4510,6 +4556,40 @@ const RoomMesh = React.memo(function RoomMesh({
       )}
     </group>
   );
+}, (prev, next) => {
+  const a = prev.room;
+  const b = next.room;
+  const aLit = a.occupants > 0;
+  const bLit = b.occupants > 0;
+  return (
+    a.id === b.id &&
+    a.type === b.type &&
+    a.floor === b.floor &&
+    a.col === b.col &&
+    a.row === b.row &&
+    a.width === b.width &&
+    a.depth === b.depth &&
+    a.facing === b.facing &&
+    a.variant === b.variant &&
+    a.connected === b.connected &&
+    Boolean(a.vacant) === Boolean(b.vacant) &&
+    Boolean(a.onFire) === Boolean(b.onFire) &&
+    a.cleanliness === b.cleanliness &&
+    a.rentTier === b.rentTier &&
+    aLit === bLit &&
+    prev.isSelected === next.isSelected &&
+    prev.isActiveSlice === next.isActiveSlice &&
+    prev.cutawayEnabled === next.cutawayEnabled &&
+    prev.overlayColor === next.overlayColor &&
+    prev.overlayStrong === next.overlayStrong &&
+    prev.overlayLabel === next.overlayLabel &&
+    prev.overlayRadiant === next.overlayRadiant &&
+    prev.rampFlip === next.rampFlip &&
+    prev.nightGlow === next.nightGlow &&
+    prev.doorOffset === next.doorOffset &&
+    prev.neighborMask === next.neighborMask &&
+    prev.wallMask === next.wallMask
+  );
 });
 
 /**
@@ -5365,12 +5445,38 @@ export function RoomModels() {
     [demolishAt],
   );
 
+  // Cheap structural topology signature: only changes when rooms/lifts are added, removed, or re-oriented
+  // (avoids recomputing 2D adjacency/wall/door maps 60 times per second on live simulation ticks!)
+  const layoutSig = useMemo(() => {
+    let sig = `${rooms.length}|${lifts.length}|${plotBounds.minCol},${plotBounds.maxCol},${plotBounds.minRow},${plotBounds.maxRow}|`;
+    for (let i = 0; i < rooms.length; i++) {
+      const r = rooms[i];
+      sig += `${r.id}:${r.type}:${r.floor}:${r.col}:${r.row}:${r.width}x${r.depth}:${r.facing};`;
+    }
+    for (let i = 0; i < lifts.length; i++) {
+      const l = lifts[i];
+      sig += `L${l.id}:${l.col}:${l.row}:${l.minFloor}-${l.maxFloor}:${l.doorFacing};`;
+    }
+    return sig;
+  }, [rooms, lifts, plotBounds.minCol, plotBounds.maxCol, plotBounds.minRow, plotBounds.maxRow]);
+
+  const layoutSnapshotRef = useRef<{ sig: string; rooms: RoomInstance[]; lifts: LiftShaft[] }>({
+    sig: "",
+    rooms,
+    lifts,
+  });
+  if (layoutSnapshotRef.current.sig !== layoutSig) {
+    layoutSnapshotRef.current = { sig: layoutSig, rooms, lifts };
+  }
+  const structRooms = layoutSnapshotRef.current.rooms;
+  const structLifts = layoutSnapshotRef.current.lifts;
+
   const doorOffsets = useMemo(
     () =>
       new Map(
-        rooms.map((room) => {
+        structRooms.map((room) => {
           if (ROOM_DEFS[room.type].walkable) return [room.id, 0] as const;
-          const door = getRoomDoor(room, rooms);
+          const door = getRoomDoor(room, structRooms);
           if (!door) return [room.id, 0] as const;
           const dx = (door.col - room.col - (room.width - 1) / 2) * TILE_SIZE;
           const dz = (door.row - room.row - (room.depth - 1) / 2) * TILE_SIZE;
@@ -5378,13 +5484,13 @@ export function RoomModels() {
           return [room.id, dx * Math.cos(angle) - dz * Math.sin(angle)] as const;
         }),
       ),
-    [rooms],
+    [structRooms],
   );
 
   // Compute 4-bit cardinal neighbor mask (N/E/S/W) for corridor & lobby auto-tiling
   const neighborMasks = useMemo(() => {
     const walkableSet = new Set<string>();
-    for (const r of rooms) {
+    for (const r of structRooms) {
       if (ROOM_DEFS[r.type].walkable) {
         for (let dc = 0; dc < r.width; dc++) {
           for (let dr = 0; dr < r.depth; dr++) {
@@ -5395,21 +5501,21 @@ export function RoomModels() {
     }
     // Also mark lift door links & stair landing links (both lower stair on f and rising stairwell opening from f-1!)
     const liftDoorLinks = new Set<string>();
-    for (const shaft of lifts) {
+    for (const shaft of structLifts) {
       for (let f = shaft.minFloor; f <= shaft.maxFloor; f++) {
         const door = getLiftDoorCell(shaft, f);
         liftDoorLinks.add(`${f}:${door.col}:${door.row}->${shaft.col}:${shaft.row}`);
       }
     }
-    for (const r of rooms) {
+    for (const r of structRooms) {
       if (r.type !== "stairs") continue;
-      const lowerDoor = getRoomDoor(r, rooms);
+      const lowerDoor = getRoomDoor(r, structRooms);
       if (lowerDoor) {
         liftDoorLinks.add(
           `${r.floor}:${lowerDoor.col}:${lowerDoor.row}->${r.col}:${r.row}`,
         );
       }
-      const upperLanding = getStairUpperLanding(r, rooms);
+      const upperLanding = getStairUpperLanding(r, structRooms);
       if (upperLanding) {
         liftDoorLinks.add(
           `${r.floor + 1}:${upperLanding.cell.col}:${upperLanding.cell.row}->${r.col}:${r.row}`,
@@ -5421,7 +5527,7 @@ export function RoomModels() {
     // Car roads auto-tile against roads, car ramps, the B1 cells a B2 ramp surfaces into, and the
     // B1 West Gate portal just outside the plot so dashed centrelines run seamlessly.
     const roadSet = new Set<string>();
-    for (const r of rooms) {
+    for (const r of structRooms) {
       if (r.type !== "road" && r.type !== "car_ramp") continue;
       for (let dc = 0; dc < r.width; dc++) {
         for (let dr = 0; dr < r.depth; dr++) {
@@ -5431,7 +5537,7 @@ export function RoomModels() {
       }
     }
     roadSet.add(`-1:${plotBounds.minCol - 1}:${B1_CAR_GATE_ROW}`);
-    for (const r of rooms) {
+    for (const r of structRooms) {
       if (r.type !== "road") continue;
       const k = (dc: number, dr: number) => roadSet.has(`${r.floor}:${r.col + dc}:${r.row + dr}`);
       masks.set(
@@ -5439,7 +5545,7 @@ export function RoomModels() {
         (k(0, -1) ? MASK_N : 0) | (k(1, 0) ? MASK_E : 0) | (k(0, 1) ? MASK_S : 0) | (k(-1, 0) ? MASK_W : 0),
       );
     }
-    for (const r of rooms) {
+    for (const r of structRooms) {
       if (r.type !== "corridor" && r.type !== "lobby") continue;
       const f = r.floor;
       const c = r.col;
@@ -5472,14 +5578,14 @@ export function RoomModels() {
       masks.set(r.id, mask);
     }
     return masks;
-  }, [rooms, lifts, plotBounds.minCol]);
+  }, [structRooms, structLifts, plotBounds.minCol]);
 
   // Car ramp climb direction: the low end should meet B2 roads, the high end B1 roads.
   const rampFlips = useMemo(() => {
     const roads = new Set<string>();
-    for (const r of rooms) if (r.type === "road") roads.add(`${r.floor}:${r.col}:${r.row}`);
+    for (const r of structRooms) if (r.type === "road") roads.add(`${r.floor}:${r.col}:${r.row}`);
     const flips = new Map<string, boolean>();
-    for (const r of rooms) {
+    for (const r of structRooms) {
       if (r.type !== "car_ramp") continue;
       const alongX = r.width >= r.depth;
       // "lo" end = min col/row side, "hi" end = max side (outer neighbour cells beyond each end)
@@ -5492,16 +5598,16 @@ export function RoomModels() {
       flips.set(r.id, scoreHiUp >= scoreLoUp);
     }
     return flips;
-  }, [rooms]);
+  }, [structRooms]);
 
-  const entranceCol = useMemo(() => getMainEntranceLobby(rooms)?.col ?? 4, [rooms]);
+  const entranceCol = useMemo(() => getMainEntranceLobby(structRooms)?.col ?? 4, [structRooms]);
 
   // Compute 4-bit corridor/lobby surrounding wall mask: draw walls on any edge bordering empty space!
   // Stay open when bordering another walkable tile, ANY built room, a lift shaft, an upper stairwell opening,
   // or the Ground Floor South street entrance.
   const wallMasks = useMemo(() => {
     const occupiedSet = new Set<string>();
-    for (const r of rooms) {
+    for (const r of structRooms) {
       for (let dc = 0; dc < r.width; dc++) {
         for (let dr = 0; dr < r.depth; dr++) {
           occupiedSet.add(`${r.floor}:${r.col + dc}:${r.row + dr}`);
@@ -5512,14 +5618,14 @@ export function RoomModels() {
         occupiedSet.add(`${r.floor + 1}:${r.col}:${r.row}`);
       }
     }
-    for (const shaft of lifts) {
+    for (const shaft of structLifts) {
       for (let f = shaft.minFloor; f <= shaft.maxFloor; f++) {
         occupiedSet.add(`${f}:${shaft.col}:${shaft.row}`);
       }
     }
 
     const masks = new Map<string, number>();
-    for (const r of rooms) {
+    for (const r of structRooms) {
       if (r.type !== "corridor" && r.type !== "lobby") continue;
       const f = r.floor;
       const c = r.col;
@@ -5536,16 +5642,16 @@ export function RoomModels() {
       masks.set(r.id, mask);
     }
     return masks;
-  }, [rooms, lifts, plotBounds.maxRow, plotBounds.minCol]);
+  }, [structRooms, structLifts, plotBounds.maxRow, plotBounds.minCol]);
 
   const builtFloors = useMemo(() => {
     const set = new Set<number>();
-    for (const r of rooms) set.add(r.floor);
-    for (const l of lifts) {
+    for (const r of structRooms) set.add(r.floor);
+    for (const l of structLifts) {
       for (let f = l.minFloor; f <= l.maxFloor; f++) set.add(f);
     }
     return Array.from(set).sort((a, b) => a - b);
-  }, [rooms, lifts]);
+  }, [structRooms, structLifts]);
 
   const visibleRooms = useMemo(() => {
     if (!cutawayEnabled) return rooms;
@@ -5555,34 +5661,41 @@ export function RoomModels() {
 
   const maxBuiltFloor = useMemo(() => {
     let m = 0;
-    for (const r of rooms) {
+    for (const r of structRooms) {
       if (r.floor > m) m = r.floor;
     }
     return m;
-  }, [rooms]);
+  }, [structRooms]);
 
-  // Compute upper stairwell openings (on stair.floor + 1) visible in current view
+  // Compute upper stairwell openings (on stair.floor + 1) visible in current view.
+  // Skip when another stair is stacked directly above on stair.floor + 1 so stacked stairs form one continuous shaft!
   const stairUpperOpenings = useMemo(() => {
-    return rooms
+    const stairCells = new Set<string>();
+    for (const r of structRooms) {
+      if (r.type === "stairs") stairCells.add(`${r.floor}:${r.col}:${r.row}`);
+    }
+    return structRooms
       .filter(
         (r) =>
-          r.type === "stairs" && (!cutawayEnabled || r.floor + 1 <= activeFloor),
+          r.type === "stairs" &&
+          !stairCells.has(`${r.floor + 1}:${r.col}:${r.row}`) &&
+          (!cutawayEnabled || r.floor + 1 <= activeFloor),
       )
       .map((stair) => ({
         stair,
-        openDir: getStairUpperLanding(stair, rooms)?.dir ?? null,
+        openDir: getStairUpperLanding(stair, structRooms)?.dir ?? null,
       }));
-  }, [rooms, cutawayEnabled, activeFloor]);
+  }, [structRooms, cutawayEnabled, activeFloor]);
 
   // Subtle base concrete slab for built floors under cutaway so empty 10x10 tiles look grounded
   const visibleBuiltFloors = useMemo(() => {
     const set = new Set<number>();
-    for (const r of visibleRooms) {
+    for (const r of structRooms) {
       if (!cutawayEnabled || r.floor <= activeFloor) set.add(r.floor);
     }
     set.add(activeFloor);
     return Array.from(set).sort((a, b) => a - b);
-  }, [visibleRooms, cutawayEnabled, activeFloor]);
+  }, [structRooms, cutawayEnabled, activeFloor]);
 
   return (
     <group>
@@ -5592,8 +5705,8 @@ export function RoomModels() {
           key={`slab-${f}`}
           floor={f}
           activeFloor={activeFloor}
-          lifts={lifts}
-          rooms={rooms}
+          lifts={structLifts}
+          rooms={structRooms}
           plotBounds={plotBounds}
         />
       ))}

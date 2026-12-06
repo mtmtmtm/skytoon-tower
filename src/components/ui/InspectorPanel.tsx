@@ -396,7 +396,7 @@ function InspectorPanelBody() {
     const netDaily = room.dailyRevenue - def.dailyUpkeep;
 
     return (
-      <aside className="fixed bottom-[4.25rem] left-2 right-2 md:top-20 md:right-3 md:left-auto md:bottom-auto z-20 md:w-80 max-w-[calc(100vw-1rem)] max-h-[38dvh] md:max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
+      <aside className="fixed bottom-[4.25rem] left-2 right-2 md:top-[7.25rem] xl:top-[4.75rem] md:right-3 md:left-auto md:bottom-auto z-20 md:w-80 max-w-[calc(100vw-1rem)] max-h-[38dvh] md:max-h-[calc(100dvh-21rem)] xl:max-h-[calc(100dvh-18.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div
           className="px-3.5 py-2.5 border-b-2 border-slate-800 flex items-center justify-between gap-2"
@@ -1036,7 +1036,7 @@ function InspectorPanelBody() {
     }
 
     return (
-      <aside className="fixed bottom-[4.25rem] left-2 right-2 md:top-20 md:right-3 md:left-auto md:bottom-auto z-20 md:w-80 max-w-[calc(100vw-1rem)] max-h-[38dvh] md:max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
+      <aside className="fixed bottom-[4.25rem] left-2 right-2 md:top-[7.25rem] xl:top-[4.75rem] md:right-3 md:left-auto md:bottom-auto z-20 md:w-80 max-w-[calc(100vw-1rem)] max-h-[38dvh] md:max-h-[calc(100dvh-21rem)] xl:max-h-[calc(100dvh-18.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
         {/* Commuter Card Header */}
         <div
           className="px-3.5 py-2.5 border-b-2 border-slate-800 flex items-center justify-between gap-2"
@@ -1369,7 +1369,7 @@ function InspectorPanelBody() {
         : { label: t(language, "stateIdle"), cls: "bg-slate-200 text-slate-700" };
 
   return (
-    <aside className="fixed bottom-[4.25rem] left-2 right-2 md:top-20 md:right-3 md:left-auto md:bottom-auto z-20 md:w-84 max-w-[calc(100vw-1rem)] max-h-[38dvh] md:max-h-[calc(100vh-13.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
+    <aside className="fixed bottom-[4.25rem] left-2 right-2 md:top-[7.25rem] xl:top-[4.75rem] md:right-3 md:left-auto md:bottom-auto z-20 md:w-84 max-w-[calc(100vw-1rem)] max-h-[38dvh] md:max-h-[calc(100dvh-21rem)] xl:max-h-[calc(100dvh-18.5rem)] pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl flex flex-col overflow-hidden">
       {/* Header */}
       <div
         className="px-3.5 py-2.5 border-b-2 border-slate-800 flex items-center justify-between gap-2"

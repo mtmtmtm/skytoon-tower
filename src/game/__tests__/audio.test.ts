@@ -4,6 +4,7 @@ import {
   resetAudioState,
   setAmbientAudio,
   unlockAudio,
+  updateCrowdAudio,
   updateLiftMotorAudio,
 } from "../audio";
 
@@ -419,6 +420,40 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
     expect(() => setAmbientAudio(false, true, 0)).not.toThrow();
     expect(() => updateLiftMotorAudio(2, 0.8, false, 0.85)).not.toThrow();
     expect(() => updateLiftMotorAudio(0, 0, true, 0)).not.toThrow();
+    expect(() => updateCrowdAudio(40, 1.1, false, 0.85)).not.toThrow();
+    expect(() => updateCrowdAudio(0, 1, true, 0)).not.toThrow();
+  });
+
+  it("drives dynamic SimTower crowd murmur scaled by population and stops cleanly when idle or muted", () => {
+    installMockAudioContext();
+
+    // Below threshold or muted -> no crowd audio created
+    updateCrowdAudio(1, 1.0, false, 0.85);
+    updateCrowdAudio(45, 1.0, true, 0.85);
+    expect(activeCtx).toBeNull();
+
+    // Active crowd starts 1 looping pink-noise source, 3 voice-formant filters, and 2 organic LFOs
+    updateCrowdAudio(32, 1.1, false, 0.85);
+    expect(activeCtx).not.toBeNull();
+    expect(activeCtx!.bufferSources.length).toBe(1);
+    expect(activeCtx!.filters.length).toBe(3);
+    expect(activeCtx!.oscillators.length).toBe(2);
+
+    // Scaling up crowd reuses existing nodes without creating duplicates
+    updateCrowdAudio(90, 1.25, false, 0.85);
+    expect(activeCtx!.bufferSources.length).toBe(1);
+    expect(activeCtx!.oscillators.length).toBe(2);
+
+    // Stopping / pausing / muting cleanly fades out and stops all crowd nodes
+    const crowdOscs = [...activeCtx!.oscillators];
+    const crowdSrc = activeCtx!.bufferSources[0];
+    updateCrowdAudio(0, 1.0, false, 0.85);
+    vi.advanceTimersByTime(260);
+    expect(crowdSrc.stop).toHaveBeenCalledTimes(1);
+    for (const osc of crowdOscs) {
+      expect(osc.stop).toHaveBeenCalledTimes(1);
+      expect(osc.disconnect).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("plays quarter_report, treasure, and santa_bells with mute, volume, cooldown, and reset", () => {

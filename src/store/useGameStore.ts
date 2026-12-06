@@ -115,12 +115,13 @@ function isUpperOpeningFromBelow(
   row: number,
   width = 1,
   depth = 1,
+  placingType?: BuildTool,
 ) {
   const rect = { col, row, width, depth };
   return rooms.some(
     (r) =>
       r.floor === floor - 1 &&
-      (r.type === "stairs" ||
+      ((r.type === "stairs" && placingType !== "stairs") ||
         r.type === "car_ramp" ||
         (r.heightFloors ?? ROOM_DEFS[r.type].heightFloors ?? 1) >= 2) &&
       overlaps(rect, r),
@@ -135,11 +136,12 @@ function occupied(
   row: number,
   width = 1,
   depth = 1,
+  placingType?: BuildTool,
 ) {
   const rect = { col, row, width, depth };
   return (
     rooms.some((r) => r.floor === floor && overlaps(rect, r)) ||
-    isUpperOpeningFromBelow(rooms, floor, col, row, width, depth) ||
+    isUpperOpeningFromBelow(rooms, floor, col, row, width, depth, placingType) ||
     lifts.some(
       (l) =>
         floor >= l.minFloor &&
@@ -607,16 +609,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           "The room extends beyond the current land plot (expand land to build further!).",
           "房間超出目前基地範圍（可先擴展基地面積！）。",
         );
-      if (isUpperOpeningFromBelow(s.rooms, floor, col, row, width, depth))
+      if (isUpperOpeningFromBelow(s.rooms, floor, col, row, width, depth, tool))
         return fail(
           "This space is occupied by a stairwell, car ramp, or 2-story hall rising from below.",
           "此空間被下方樓梯、坡道或挑高兩層設施佔用。",
         );
-      if (occupied(s.rooms, s.lifts, floor, col, row, width, depth))
+      if (occupied(s.rooms, s.lifts, floor, col, row, width, depth, tool))
         return fail(
           "Another room or lift occupies these tiles.",
           "此位置已有房間或升降機。",
         );
+      if (tool === "door") {
+        const onPerimeter =
+          col === b.minCol || col === b.maxCol || row === b.minRow || row === b.maxRow;
+        if (!onPerimeter) {
+          return fail(
+            "Building Doors must be placed on the outer edge of Ground Floor (G).",
+            "建築大門必須建於一樓 (G) 的外圍邊界。",
+          );
+        }
+      }
       if ((d.heightFloors ?? 1) >= 2 || tool === "car_ramp") {
         const maxUnlocked = getMaxUnlockedFloor(s.stars, s.sandboxMode);
         if (floor + 1 > maxUnlocked) {
@@ -647,7 +659,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             "手扶梯／樓梯必須建在走廊或大廳旁。",
           );
         }
-        // The matching tile on floor + 1 must remain strictly empty to show the rising stairwell opening!
+        // The matching tile on floor + 1 must be empty OR another vertically stacked stair!
         const maxUnlocked = getMaxUnlockedFloor(s.stars, s.sandboxMode);
         if (floor + 1 > maxUnlocked) {
           return fail(
@@ -655,10 +667,24 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             `無法在已解鎖的 ${maxUnlocked}F 以上開設樓梯口。`,
           );
         }
-        if (occupied(s.rooms, s.lifts, floor + 1, col, row, 1, 1)) {
+        const blockedAbove =
+          s.rooms.some(
+            (r) =>
+              r.floor === floor + 1 &&
+              r.type !== "stairs" &&
+              overlaps({ col, row, width: 1, depth: 1 }, r),
+          ) ||
+          s.lifts.some(
+            (l) =>
+              floor + 1 >= l.minFloor &&
+              floor + 1 <= l.maxFloor &&
+              l.col === col &&
+              l.row === row,
+          );
+        if (blockedAbove) {
           return fail(
-            "The tile on the floor above must be empty to show the rising stair.",
-            "正上方樓層的同格位必須保持空位，才能顯示延伸上來的樓梯。",
+            "The tile on the floor above must be empty (or another stair) for the rising stairwell.",
+            "正上方樓層的同格位必須保持空位或為垂直堆疊的樓梯。",
           );
         }
       }
@@ -745,6 +771,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           ? "lobby"
           : s.activeTool;
       const created = makeRoom(resolvedType, floor, col, row, s.buildRotation);
+      if (resolvedType === "door") {
+        const b = s.plotBounds ?? INITIAL_PLOT_BOUNDS;
+        const rotDir = rotationToDir(s.buildRotation);
+        const outwardDirs: CardinalDir[] = [];
+        if (row === b.maxRow) outwardDirs.push("s");
+        if (row === b.minRow) outwardDirs.push("n");
+        if (col === b.minCol) outwardDirs.push("w");
+        if (col === b.maxCol) outwardDirs.push("e");
+        created.facing = outwardDirs.includes(rotDir) ? rotDir : (outwardDirs[0] ?? "s");
+      }
       // Tenants do not appear immediately: leaseable shops/offices/restaurants start vacant & dark until floor footfall attracts them!
       if (isFootfallLeasedRoom(resolvedType)) {
         created.vacant = true;

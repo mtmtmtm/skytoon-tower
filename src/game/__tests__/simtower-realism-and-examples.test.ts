@@ -67,8 +67,11 @@ function verticalClearanceViolations(rooms: RoomInstance[], lifts: LiftShaft[]):
   const take = (floor: number, col: number, row: number, id: string) => {
     const key = cellKey(floor, col, row);
     const prev = blocked.get(key);
-    if (prev && prev !== id) hits.push(`${key} ${prev} & ${id}`);
-    else blocked.set(key, id);
+    if (prev && prev !== id) {
+      // Vertically stacked stairs in the same (col, row) column are valid continuous stairwells
+      if (prev.startsWith("stairs:") && id.startsWith("stairs:")) return;
+      hits.push(`${key} ${prev} & ${id}`);
+    } else blocked.set(key, id);
   };
   for (const room of rooms) {
     const rises =
@@ -555,5 +558,39 @@ describe("SimTower realism & iconic example towers", () => {
     expect(useGameStore.getState().canPlaceAt("corridor", 2, 6, 5).ok).toBe(false);
     expect(useGameStore.getState().canPlaceAt("corridor", 2, 8, 6).ok).toBe(false);
     expect(useGameStore.getState().canPlaceAt("corridor", 2, 9, 5).ok).toBe(true);
+  });
+
+  it("supports vertically stacked stairs in the same tile and buildable Ground-Floor perimeter Building Doors", () => {
+    useGameStore.getState().startFreshTower();
+    useGameStore.setState({ funds: 250000, stars: 2, speed: 0 });
+
+    // Add 2F corridor on col 4 row 5 (West of the stacked stairwell at (5,5), keeping (2,5,5) open!)
+    useGameStore.getState().setTool("corridor");
+    useGameStore.getState().placeAt(2, 4, 5);
+    useGameStore.getState().placeAt(2, 4, 4);
+
+    // Starter stair is at (0, 5, 5); stacking another stair directly above at (1, 5, 5) MUST succeed!
+    useGameStore.getState().setTool("stairs");
+    expect(useGameStore.getState().canPlaceAt("stairs", 1, 5, 5).ok).toBe(true);
+    expect(useGameStore.getState().placeAt(1, 5, 5)).toBe(true);
+    const stackedStair = useGameStore
+      .getState()
+      .rooms.find((r) => r.type === "stairs" && r.floor === 1 && r.col === 5 && r.row === 5);
+    expect(stackedStair).toBeDefined();
+    expect(stackedStair!.connected).toBe(true);
+
+    // Building Door (1x1): rejected on upper floors and interior Ground tiles, accepted on Ground perimeter!
+    expect(useGameStore.getState().canPlaceAt("door", 1, 0, 9).ok).toBe(false);
+    expect(useGameStore.getState().canPlaceAt("door", 0, 3, 5).ok).toBe(false);
+    expect(useGameStore.getState().canPlaceAt("door", 0, 0, 9).ok).toBe(true);
+
+    useGameStore.getState().setTool("door");
+    expect(useGameStore.getState().placeAt(0, 0, 9)).toBe(true);
+    const newDoor = useGameStore
+      .getState()
+      .rooms.find((r) => r.type === "door" && r.floor === 0 && r.col === 0 && r.row === 9);
+    expect(newDoor).toBeDefined();
+    expect(newDoor!.connected).toBe(true);
+    expect(["s", "w"]).toContain(newDoor!.facing);
   });
 });

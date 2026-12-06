@@ -36,13 +36,41 @@ export function ShareTowerModal({ open, onClose }: ShareTowerModalProps) {
   return <ShareTowerModalBody onClose={onClose} />;
 }
 
+function readFrozenSnapshotStats() {
+  const s = useGameStore.getState();
+  const plotBounds = s.plotBounds ?? INITIAL_PLOT_BOUNDS;
+  const builtFloors = new Set<number>();
+  let maxFloor = 0;
+  for (const r of s.rooms) {
+    builtFloors.add(r.floor);
+    if (r.floor > maxFloor) maxFloor = r.floor;
+  }
+  for (const l of s.lifts) {
+    for (let f = l.minFloor; f <= l.maxFloor; f++) {
+      builtFloors.add(f);
+    }
+    if (l.maxFloor > maxFloor) maxFloor = l.maxFloor;
+  }
+  const aboveGroundFloors = Array.from(builtFloors).filter((f) => f >= 0).length;
+  return {
+    stars: s.stars,
+    towerRating: s.metrics.towerRating,
+    floorsBuilt: Math.max(1, aboveGroundFloors),
+    highestFloorLabel: formatFloorLabel(maxFloor),
+    plotCols: plotBounds.maxCol - plotBounds.minCol + 1,
+    plotRows: plotBounds.maxRow - plotBounds.minRow + 1,
+    population: s.metrics.population,
+    efficiencyGrade: s.metrics.efficiencyGrade,
+    efficiencyScore: s.metrics.efficiencyScore,
+    netCashflow: s.metrics.netCashflow,
+    year: s.metrics.year,
+    quarter: s.metrics.quarter,
+    season: s.metrics.season,
+  };
+}
+
 function ShareTowerModalBody({ onClose }: { onClose: () => void }) {
   const language = useGameStore((s) => s.language);
-  const stars = useGameStore((s) => s.stars);
-  const rooms = useGameStore((s) => s.rooms);
-  const lifts = useGameStore((s) => s.lifts);
-  const metrics = useGameStore((s) => s.metrics);
-  const plotBounds = useGameStore((s) => s.plotBounds ?? INITIAL_PLOT_BOUNDS);
   const muted = useGameStore((s) => s.muted);
   const masterVolume = useGameStore((s) => s.masterVolume);
   const setCutawayEnabled = useGameStore((s) => s.setCutawayEnabled);
@@ -51,6 +79,7 @@ function ShareTowerModalBody({ onClose }: { onClose: () => void }) {
   const [towerName, setTowerName] = useState(() =>
     language === "zh" ? "我的天空卡通大樓" : "My SkyToon Tower",
   );
+  const [snapStats, setSnapStats] = useState(() => readFrozenSnapshotStats());
   const [rawSnapshot, setRawSnapshot] = useState<string | null>(null);
   const [postcardUrl, setPostcardUrl] = useState<string | null>(null);
   const [isCapturing, setIsCapturing] = useState(false);
@@ -81,41 +110,14 @@ function ShareTowerModalBody({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
-  // Derived tower metrics for postcard & caption
-  const towerStats = useMemo(() => {
-    const builtFloors = new Set<number>();
-    let maxFloor = 0;
-    for (const r of rooms) {
-      builtFloors.add(r.floor);
-      if (r.floor > maxFloor) maxFloor = r.floor;
-    }
-    for (const l of lifts) {
-      for (let f = l.minFloor; f <= l.maxFloor; f++) {
-        builtFloors.add(f);
-      }
-      if (l.maxFloor > maxFloor) maxFloor = l.maxFloor;
-    }
-    const aboveGroundFloors = Array.from(builtFloors).filter((f) => f >= 0).length;
-    const floorsBuilt = Math.max(1, aboveGroundFloors);
-    const plotCols = plotBounds.maxCol - plotBounds.minCol + 1;
-    const plotRows = plotBounds.maxRow - plotBounds.minRow + 1;
-    return {
-      floorsBuilt,
-      highestFloorLabel: formatFloorLabel(maxFloor),
-      plotCols,
-      plotRows,
-    };
-  }, [rooms, lifts, plotBounds]);
-
-  // Grab an initial snapshot right after opening
+  // Grab an initial snapshot right after opening (freezes stats so sim ticks never re-render the PNG!)
   const captureNow = useCallback(() => {
     setIsCapturing(true);
     window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        const snap = captureTowerCanvasDataUrl();
-        setRawSnapshot(snap);
-        setIsCapturing(false);
-      });
+      const snap = captureTowerCanvasDataUrl();
+      setSnapStats(readFrozenSnapshotStats());
+      setRawSnapshot(snap);
+      setIsCapturing(false);
     });
   }, []);
 
@@ -123,24 +125,23 @@ function ShareTowerModalBody({ onClose }: { onClose: () => void }) {
     captureNow();
   }, [captureNow]);
 
-  // Full Building Outlook button: disables cutaway, frames iso_right, waits for smooth frame & recaptures
+  // Full Building Outlook button: disables cutaway, frames iso_right, waits briefly & recaptures
   const handleFullBuildingOutlook = () => {
     setIsCapturing(true);
     setCutawayEnabled(false);
     setCameraPreset("iso_right");
     window.setTimeout(() => {
       window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          const snap = captureTowerCanvasDataUrl();
-          setRawSnapshot(snap);
-          setIsCapturing(false);
-          playSound("camera_shutter", muted, masterVolume);
-        });
+        const snap = captureTowerCanvasDataUrl();
+        setSnapStats(readFrozenSnapshotStats());
+        setRawSnapshot(snap);
+        setIsCapturing(false);
+        playSound("camera_shutter", muted, masterVolume);
       });
-    }, 480);
+    }, 260);
   };
 
-  // Re-compose 1200×675 cartoon postcard whenever snapshot or tower name changes
+  // Re-compose 1200×675 cartoon postcard ONLY when snapshot, tower name, or language changes
   useEffect(() => {
     let cancelled = false;
     setIsComposing(true);
@@ -149,71 +150,36 @@ function ShareTowerModalBody({ onClose }: { onClose: () => void }) {
         snapshotDataUrl: rawSnapshot,
         towerName,
         language,
-        stars,
-        towerRating: metrics.towerRating,
-        floorsBuilt: towerStats.floorsBuilt,
-        highestFloorLabel: towerStats.highestFloorLabel,
-        plotCols: towerStats.plotCols,
-        plotRows: towerStats.plotRows,
-        population: metrics.population,
-        efficiencyGrade: metrics.efficiencyGrade,
-        efficiencyScore: metrics.efficiencyScore,
-        netCashflow: metrics.netCashflow,
-        year: metrics.year,
-        quarter: metrics.quarter,
-        season: metrics.season,
+        ...snapStats,
       }).then((url) => {
         if (!cancelled) {
           setPostcardUrl(url || null);
           setIsComposing(false);
         }
       });
-    }, 120);
+    }, 35);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [
-    rawSnapshot,
-    towerName,
-    language,
-    stars,
-    metrics.towerRating,
-    metrics.population,
-    metrics.efficiencyGrade,
-    metrics.efficiencyScore,
-    metrics.netCashflow,
-    metrics.year,
-    metrics.quarter,
-    metrics.season,
-    towerStats,
-  ]);
+  }, [rawSnapshot, towerName, language, snapStats]);
 
   const caption = useMemo(
     () =>
       buildSocialShareText({
         towerName,
         language,
-        stars,
-        towerRating: metrics.towerRating,
-        floorsBuilt: towerStats.floorsBuilt,
-        plotCols: towerStats.plotCols,
-        plotRows: towerStats.plotRows,
-        population: metrics.population,
-        efficiencyGrade: metrics.efficiencyGrade,
-        netCashflow: metrics.netCashflow,
+        stars: snapStats.stars,
+        towerRating: snapStats.towerRating,
+        floorsBuilt: snapStats.floorsBuilt,
+        plotCols: snapStats.plotCols,
+        plotRows: snapStats.plotRows,
+        population: snapStats.population,
+        efficiencyGrade: snapStats.efficiencyGrade,
+        netCashflow: snapStats.netCashflow,
       }),
-    [
-      towerName,
-      language,
-      stars,
-      metrics.towerRating,
-      metrics.population,
-      metrics.efficiencyGrade,
-      metrics.netCashflow,
-      towerStats,
-    ],
+    [towerName, language, snapStats],
   );
 
   // Close on Escape & restore focus

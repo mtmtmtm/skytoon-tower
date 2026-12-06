@@ -179,9 +179,9 @@ function SceneAtmosphere() {
         intensity={1.95}
         color="#fff8e1"
         castShadow
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
-        shadow-bias={-0.0005}
+        shadow-mapSize-width={1024}
+        shadow-mapSize-height={1024}
+        shadow-bias={-0.0006}
         shadow-normalBias={0.04}
         shadow-camera-near={5}
         shadow-camera-far={150}
@@ -713,6 +713,31 @@ function WeatherEffects() {
   return null;
 }
 
+/**
+ * On-demand WebGL frame capture bridge so live rendering avoids the expensive
+ * `preserveDrawingBuffer: true` GPU copy while Share Postcards still capture instantaneously.
+ */
+function CanvasCaptureBridge() {
+  const { gl, scene, camera } = useThree();
+  useEffect(() => {
+    const win = window as unknown as {
+      __skytoonCaptureFrame?: () => string | null;
+    };
+    win.__skytoonCaptureFrame = () => {
+      try {
+        gl.render(scene, camera);
+        return gl.domElement.toDataURL("image/jpeg", 0.92);
+      } catch {
+        return null;
+      }
+    };
+    return () => {
+      delete win.__skytoonCaptureFrame;
+    };
+  }, [gl, scene, camera]);
+  return null;
+}
+
 export function TowerScene() {
   const setSelected = useGameStore((s) => s.setSelected);
   const setTool = useGameStore((s) => s.setTool);
@@ -752,8 +777,8 @@ export function TowerScene() {
       onPointerUp={handleRightPointerUp}
     >
       <Canvas
-        shadows
-        dpr={isCompactMobile ? [1, 1.5] : [1, 2]}
+        shadows={isCompactMobile ? false : "basic"}
+        dpr={isCompactMobile ? [1, 1.25] : [1, 1.5]}
         camera={{
           position: CAMERA_PRESETS.iso_right.pos,
           fov: 35,
@@ -761,9 +786,7 @@ export function TowerScene() {
           far: 480,
         }}
         gl={{
-          // Keep the last frame readable so Social Media PNG snapshots export reliably
-          preserveDrawingBuffer: true,
-          antialias: true,
+          antialias: !isCompactMobile,
           powerPreference: "high-performance",
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.06,
@@ -774,6 +797,7 @@ export function TowerScene() {
           }
         }}
       >
+        <CanvasCaptureBridge />
         <SceneAtmosphere />
         <CameraRig />
 

@@ -55,6 +55,15 @@ const SEASON_SKY_BACKDROPS: Record<Season, [string, string, string]> = {
  * Returns null safely in SSR or when the canvas is unavailable / tainted.
  */
 export function captureTowerCanvasDataUrl(): string | null {
+  if (typeof window !== "undefined") {
+    const capture = (
+      window as unknown as { __skytoonCaptureFrame?: () => string | null }
+    ).__skytoonCaptureFrame;
+    if (typeof capture === "function") {
+      const fast = capture();
+      if (fast && fast.startsWith("data:image/")) return fast;
+    }
+  }
   if (typeof document === "undefined") return null;
   const canvases = Array.from(document.querySelectorAll("canvas"));
   if (canvases.length === 0) return null;
@@ -66,7 +75,7 @@ export function captureTowerCanvasDataUrl(): string | null {
   if (!target || target.width === 0 || target.height === 0) return null;
 
   try {
-    const dataUrl = target.toDataURL("image/png");
+    const dataUrl = target.toDataURL("image/jpeg", 0.92);
     return dataUrl.startsWith("data:image/") ? dataUrl : null;
   } catch {
     return null;

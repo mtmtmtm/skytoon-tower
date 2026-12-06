@@ -79,6 +79,7 @@ interface OfficeSeatTarget {
 
 interface PersonMeshProps {
   person: PersonAgent;
+  peopleByIdRef: React.MutableRefObject<Map<string, PersonAgent>>;
   isSelected: boolean;
   shaftFacingMap: Record<string, LiftShaft["doorFacing"]>;
   seatOffset?: { col: number; row: number };
@@ -88,6 +89,7 @@ interface PersonMeshProps {
 
 const PersonMesh = React.memo(function PersonMesh({
   person,
+  peopleByIdRef,
   isSelected,
   shaftFacingMap,
   seatOffset,
@@ -160,12 +162,13 @@ const PersonMesh = React.memo(function PersonMesh({
 
   useFrame(({ clock }, delta) => {
     if (!rootRef.current) return;
+    const live = peopleByIdRef.current.get(person.id) ?? person;
     const t = clock.getElapsedTime();
     const dt = Math.min(delta, 0.1);
 
-    if (officeSeat && person.state === "inside_room") {
+    if (officeSeat && live.state === "inside_room") {
       // Seated comfortably on swivel office chair facing desk & glowing computer monitor
-      const seatedY = floorToWorldY(person.floor) + 0.3;
+      const seatedY = floorToWorldY(live.floor) + 0.3;
       const subtleNod = Math.sin(t * 3.4 + phaseSeed) * 0.015;
       rootRef.current.position.set(officeSeat.wx, seatedY, officeSeat.wz);
       rootRef.current.rotation.set(subtleNod, officeSeat.rotY, 0);
@@ -181,16 +184,16 @@ const PersonMesh = React.memo(function PersonMesh({
         rightArmRef.current.position.y = 0.32 + Math.sin(t * 14 + phaseSeed + Math.PI) * 0.018;
       }
     } else {
-      const wx = colToWorldX(person.col + (seatOffset?.col ?? 0));
-      const wz = rowToWorldZ(person.row + (seatOffset?.row ?? 0));
+      const wx = colToWorldX(live.col + (seatOffset?.col ?? 0));
+      const wz = rowToWorldZ(live.row + (seatOffset?.row ?? 0));
       // Ground feet firmly onto the floor slab top (0.12) or lift cabin floor (0.21) — zero floating!
-      const baseY = floorToWorldY(person.floor) + (person.state === "riding_lift" ? 0.21 : 0.12);
+      const baseY = floorToWorldY(live.floor) + (live.state === "riding_lift" ? 0.21 : 0.12);
 
       // Determine facing angle
       const dx = wx - prevPosRef.current.x;
       const dz = wz - prevPosRef.current.z;
-      if (person.state === "waiting_lift" && person.waitingShaftId) {
-        const shaftDir = shaftFacingMap[person.waitingShaftId] ?? "s";
+      if (live.state === "waiting_lift" && live.waitingShaftId) {
+        const shaftDir = shaftFacingMap[live.waitingShaftId] ?? "s";
         // Face toward the lift doors (opposite of doorFacing)
         prevPosRef.current.rotY = dirToRotationY(oppositeDir(shaftDir));
       } else if (Math.hypot(dx, dz) > 0.004) {
@@ -202,10 +205,10 @@ const PersonMesh = React.memo(function PersonMesh({
       // Articulated cartoon walking stride (grounded feet + alternating legs & arm swing!)
       const isMovingHoriz = Math.hypot(dx, dz) > 0.004;
       const isWalkingStride =
-        person.state === "walking" ||
-        person.state === "leaving" ||
-        person.state === "using_stairs" ||
-        (person.state === "riding_lift" && isMovingHoriz);
+        live.state === "walking" ||
+        live.state === "leaving" ||
+        live.state === "using_stairs" ||
+        (live.state === "riding_lift" && isMovingHoriz);
 
       let bobY = 0;
       let tiltZ = 0;
@@ -230,10 +233,10 @@ const PersonMesh = React.memo(function PersonMesh({
         leftArmRotX = -0.35 + Math.sin(t * 18 + phaseSeed) * 0.25;
         rightArmRotX = -0.35 - Math.sin(t * 18 + phaseSeed) * 0.25;
         tiltZ = Math.sin(t * 22 + phaseSeed) * 0.1;
-      } else if (person.state === "waiting_lift" && isImpatient) {
+      } else if (live.state === "waiting_lift" && isImpatient) {
         // Subtle impatient foot-tap while standing grounded
         rightLegRotX = -Math.max(0, Math.sin(t * 8 + phaseSeed)) * 0.16;
-      } else if (person.state === "inside_room") {
+      } else if (live.state === "inside_room") {
         // Lively shopping, dining, gaming & chatting gestures inside venues (never frozen!)
         const browseWave = Math.sin(t * 2.8 + phaseSeed);
         const reachWave = Math.sin(t * 5.2 + phaseSeed * 1.7);
@@ -333,65 +336,55 @@ const PersonMesh = React.memo(function PersonMesh({
             geometry={SEATED_THIGH_GEOM}
             position={[-0.075, 0.1, 0.11]}
             rotation={[Math.PI / 2, 0, 0]}
-            castShadow
             material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
           />
           <mesh
             geometry={SEATED_THIGH_GEOM}
             position={[0.075, 0.1, 0.11]}
             rotation={[Math.PI / 2, 0, 0]}
-            castShadow
             material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
           />
           {/* Lower shins + shoes resting toward floor */}
           <mesh
             geometry={SEATED_SHIN_GEOM}
             position={[-0.075, -0.01, 0.21]}
-            castShadow
             material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
           />
           <mesh
             geometry={SHOE_GEOM}
             position={[-0.075, -0.12, 0.24]}
-            castShadow
             material={getToonMaterial("#1e293b")}
           />
           <mesh
             geometry={SEATED_SHIN_GEOM}
             position={[0.075, -0.01, 0.21]}
-            castShadow
             material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
           />
           <mesh
             geometry={SHOE_GEOM}
             position={[0.075, -0.12, 0.24]}
-            castShadow
             material={getToonMaterial("#1e293b")}
           />
           {/* Typing arms + skin-toned cartoon hands reaching forward onto the office keyboard */}
           <group ref={leftArmRef} position={[-0.16, 0.32, 0.16]}>
             <mesh
               geometry={SEATED_ARM_GEOM}
-              castShadow
               material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
             />
             <mesh
               geometry={HAND_GEOM}
               position={[0, -0.01, 0.13]}
-              castShadow
               material={getToonMaterial(person.skinColor)}
             />
           </group>
           <group ref={rightArmRef} position={[0.16, 0.32, 0.16]}>
             <mesh
               geometry={SEATED_ARM_GEOM}
-              castShadow
               material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
             />
             <mesh
               geometry={HAND_GEOM}
               position={[0, -0.01, 0.13]}
-              castShadow
               material={getToonMaterial(person.skinColor)}
             />
           </group>
@@ -403,13 +396,11 @@ const PersonMesh = React.memo(function PersonMesh({
             <mesh
               geometry={LEG_GEOM}
               position={[0, -0.15, 0]}
-              castShadow
               material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
             />
             <mesh
               geometry={SHOE_GEOM}
               position={[0, -0.307, 0.03]}
-              castShadow
               material={getToonMaterial("#1e293b")}
             />
           </group>
@@ -417,13 +408,11 @@ const PersonMesh = React.memo(function PersonMesh({
             <mesh
               geometry={LEG_GEOM}
               position={[0, -0.15, 0]}
-              castShadow
               material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
             />
             <mesh
               geometry={SHOE_GEOM}
               position={[0, -0.307, 0.03]}
-              castShadow
               material={getToonMaterial("#1e293b")}
             />
           </group>
@@ -432,13 +421,11 @@ const PersonMesh = React.memo(function PersonMesh({
             <mesh
               geometry={WALK_ARM_GEOM}
               position={[0, -0.1, 0]}
-              castShadow
               material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
             />
             <mesh
               geometry={HAND_GEOM}
               position={[0, -0.24, 0.01]}
-              castShadow
               material={getToonMaterial(person.skinColor)}
             />
           </group>
@@ -446,13 +433,11 @@ const PersonMesh = React.memo(function PersonMesh({
             <mesh
               geometry={WALK_ARM_GEOM}
               position={[0, -0.1, 0]}
-              castShadow
               material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
             />
             <mesh
               geometry={HAND_GEOM}
               position={[0, -0.24, 0.01]}
-              castShadow
               material={getToonMaterial(person.skinColor)}
             />
           </group>
@@ -461,7 +446,7 @@ const PersonMesh = React.memo(function PersonMesh({
 
       {/* Rounded Cartoon Torso (shimmering gold suit for VIP / VIP Inspector) */}
       {isVip ? (
-        <mesh geometry={TORSO_GEOM} position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]} castShadow>
+        <mesh geometry={TORSO_GEOM} position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]}>
           <meshStandardMaterial
             ref={vipSuitMatRef}
             color="#fde047"
@@ -475,7 +460,6 @@ const PersonMesh = React.memo(function PersonMesh({
         <mesh
           geometry={TORSO_GEOM}
           position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]}
-          castShadow
           material={getToonMaterial(person.shirtColor)}
         />
       )}
@@ -484,7 +468,6 @@ const PersonMesh = React.memo(function PersonMesh({
       <group position={[0, isSeated ? 0.66 : 0.84, isSeated ? 0.0 : 0]}>
         <mesh
           geometry={HEAD_GEOM}
-          castShadow
           material={getToonMaterial(headColor)}
         />
         {/* Expressive front-facing cartoon facial expression (+Z forward) */}
@@ -504,14 +487,13 @@ const PersonMesh = React.memo(function PersonMesh({
             geometry={HAIR_CAP_GEOM}
             position={[0, 0.015, -0.012]}
             rotation={[-0.22, 0, 0]}
-            castShadow
             material={getToonMaterial(hairColor)}
           />
         )}
         {/* Security Guard peaked navy cap + gold emblem */}
         {isSecurityGuard && (
           <group position={[0, 0.13, 0]}>
-            <mesh geometry={CAP_CROWN_GEOM} castShadow material={getToonMaterial("#1e3a8a")} />
+            <mesh geometry={CAP_CROWN_GEOM} material={getToonMaterial("#1e3a8a")} />
             <mesh geometry={CAP_BRIM_GEOM} position={[0, -0.03, 0.12]} material={getToonMaterial("#0f172a")} />
             <mesh geometry={GUARD_BADGE_GEOM} position={[0, 0.01, 0.165]} material={getToonMaterial("#facc15")} />
           </group>
@@ -519,7 +501,7 @@ const PersonMesh = React.memo(function PersonMesh({
         {/* Cleaning Staff crisp teal cap */}
         {isCleaner && (
           <group position={[0, 0.13, 0]}>
-            <mesh geometry={CAP_CROWN_GEOM} castShadow material={getToonMaterial("#0f766e")} />
+            <mesh geometry={CAP_CROWN_GEOM} material={getToonMaterial("#0f766e")} />
             <mesh geometry={CAP_BRIM_GEOM} position={[0, -0.03, 0.12]} material={getToonMaterial("#134e4a")} />
           </group>
         )}
@@ -546,7 +528,6 @@ const PersonMesh = React.memo(function PersonMesh({
         <mesh
           geometry={BRIEFCASE_GEOM}
           position={isSeated ? [0.24, -0.06, -0.02] : [0.21, 0.34, 0.04]}
-          castShadow
           material={getToonMaterial("#78350f")}
         />
       )}
@@ -554,7 +535,6 @@ const PersonMesh = React.memo(function PersonMesh({
         <mesh
           geometry={BAG_GEOM}
           position={[0.21, 0.34, 0.04]}
-          castShadow
           material={getToonMaterial("#f472b6")}
         />
       )}
@@ -601,7 +581,6 @@ const PersonMesh = React.memo(function PersonMesh({
               <mesh
                 geometry={MINI_CART_BODY_GEOM}
                 position={[0, 0.15, 0]}
-                castShadow
                 material={getToonMaterial("#d946ef")}
               />
               <mesh
@@ -633,7 +612,6 @@ const PersonMesh = React.memo(function PersonMesh({
           <mesh
             geometry={RADIO_GEOM}
             position={[0.19, 0.38, 0.06]}
-            castShadow
             material={getToonMaterial("#0f172a")}
           />
         </>
@@ -642,8 +620,8 @@ const PersonMesh = React.memo(function PersonMesh({
       {/* CLEANING STAFF: push-broom sweeping tool carried along patrol */}
       {isCleaner && !isVip && !isSeated && (
         <group position={[0.25, 0.36, 0.12]} rotation={[0.28, 0, -0.14]}>
-          <mesh geometry={MOP_HANDLE_GEOM} castShadow material={getToonMaterial("#b45309")} />
-          <mesh geometry={BROOM_HEAD_GEOM} position={[0, -0.31, 0]} castShadow material={getToonMaterial("#38bdf8")} />
+          <mesh geometry={MOP_HANDLE_GEOM} material={getToonMaterial("#b45309")} />
+          <mesh geometry={BROOM_HEAD_GEOM} position={[0, -0.31, 0]} material={getToonMaterial("#38bdf8")} />
         </group>
       )}
 
@@ -651,7 +629,7 @@ const PersonMesh = React.memo(function PersonMesh({
       {person.role === "firefighter" && !isVip && (
         <>
           <group position={[0, isSeated ? 0.7 : 0.88, 0]}>
-            <mesh geometry={HELMET_DOME_GEOM} castShadow material={getToonMaterial("#dc2626")} />
+            <mesh geometry={HELMET_DOME_GEOM} material={getToonMaterial("#dc2626")} />
             <mesh
               geometry={HELMET_BRIM_GEOM}
               position={[0, 0.005, -0.02]}
@@ -679,7 +657,7 @@ const PersonMesh = React.memo(function PersonMesh({
             <meshStandardMaterial color="#fef08a" emissive="#facc15" emissiveIntensity={0.6} />
           </mesh>
           <group position={isSeated ? [0.25, 0.02, 0.02] : [0.23, 0.3, 0.05]}>
-            <mesh geometry={EXTINGUISHER_GEOM} castShadow material={getToonMaterial("#ef4444")} />
+            <mesh geometry={EXTINGUISHER_GEOM} material={getToonMaterial("#ef4444")} />
             <mesh
               geometry={EXTINGUISHER_CAP_GEOM}
               position={[0, 0.12, 0]}
@@ -767,13 +745,41 @@ const PersonMesh = React.memo(function PersonMesh({
       )}
     </group>
   );
+}, (prev, next) => {
+  const a = prev.person;
+  const b = next.person;
+  const aFull = a.rejectedByFullTimer > 0;
+  const bFull = b.rejectedByFullTimer > 0;
+  const aAngry =
+    ((a.state === "waiting_lift" || a.state === "leaving") && a.stress >= 60) || aFull;
+  const bAngry =
+    ((b.state === "waiting_lift" || b.state === "leaving") && b.stress >= 60) || bFull;
+  const aImp = !aAngry && a.state === "waiting_lift" && a.stress >= 28;
+  const bImp = !bAngry && b.state === "waiting_lift" && b.stress >= 28;
+  return (
+    a.id === b.id &&
+    a.role === b.role &&
+    a.state === b.state &&
+    a.isVipInspector === b.isVipInspector &&
+    aFull === bFull &&
+    aAngry === bAngry &&
+    aImp === bImp &&
+    prev.isSelected === next.isSelected &&
+    prev.seatOffset?.col === next.seatOffset?.col &&
+    prev.seatOffset?.row === next.seatOffset?.row &&
+    prev.officeSeat?.wx === next.officeSeat?.wx &&
+    prev.officeSeat?.wz === next.officeSeat?.wz &&
+    prev.officeSeat?.rotY === next.officeSeat?.rotY
+  );
 });
 
 const CarMesh = React.memo(function CarMesh({
   car,
+  carsByIdRef,
   nightGlow,
 }: {
   car: CarAgent;
+  carsByIdRef: React.MutableRefObject<Map<string, CarAgent>>;
   nightGlow: number;
 }) {
   const carRef = useRef<THREE.Group | null>(null);
@@ -793,10 +799,11 @@ const CarMesh = React.memo(function CarMesh({
 
   useFrame(({ clock }) => {
     if (!carRef.current) return;
-    const driving = car.state !== "parked";
+    const live = carsByIdRef.current.get(car.id) ?? car;
+    const driving = live.state !== "parked";
     const bounce = driving ? Math.abs(Math.sin(clock.getElapsedTime() * 14)) * 0.035 : 0;
-    carRef.current.position.set(car.x, car.y + 0.24 + bounce, car.z);
-    carRef.current.rotation.y = car.rotationY;
+    carRef.current.position.set(live.x, live.y + 0.24 + bounce, live.z);
+    carRef.current.rotation.y = live.rotationY;
   });
 
   const headlightIntensity = 0.4 + nightGlow * 1.4;
@@ -874,7 +881,12 @@ const CarMesh = React.memo(function CarMesh({
       ))}
     </group>
   );
-});
+}, (prev, next) => (
+  prev.car.id === next.car.id &&
+  prev.car.style === next.car.style &&
+  prev.car.color === next.car.color &&
+  prev.nightGlow === next.nightGlow
+));
 
 export function AgentsRenderer() {
   const people = useGameStore((s) => s.people);
@@ -886,6 +898,16 @@ export function AgentsRenderer() {
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
   const timeMinutes = useGameStore((s) => s.timeMinutes);
   const setSelected = useGameStore((s) => s.setSelected);
+
+  // Live lookup maps read inside useFrame so walking/driving causes zero per-tick React re-renders!
+  const peopleByIdRef = useRef<Map<string, PersonAgent>>(new Map());
+  const carsByIdRef = useRef<Map<string, CarAgent>>(new Map());
+  const pMap = peopleByIdRef.current;
+  pMap.clear();
+  for (let i = 0; i < people.length; i++) pMap.set(people[i].id, people[i]);
+  const cMap = carsByIdRef.current;
+  cMap.clear();
+  for (let i = 0; i < cars.length; i++) cMap.set(cars[i].id, cars[i]);
 
   const nightGlow = Math.round(getSkyPalette(timeMinutes).nightGlow * 10) / 10;
 
@@ -974,6 +996,7 @@ export function AgentsRenderer() {
         <PersonMesh
           key={person.id}
           person={person}
+          peopleByIdRef={peopleByIdRef}
           isSelected={selected?.kind === "person" && selected.id === person.id}
           shaftFacingMap={shaftFacingMap}
           seatOffset={passengerSeats.get(person.id)}
@@ -982,7 +1005,7 @@ export function AgentsRenderer() {
         />
       ))}
       {visibleCars.map((car) => (
-        <CarMesh key={car.id} car={car} nightGlow={nightGlow} />
+        <CarMesh key={car.id} car={car} carsByIdRef={carsByIdRef} nightGlow={nightGlow} />
       ))}
     </group>
   );

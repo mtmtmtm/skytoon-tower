@@ -326,6 +326,7 @@ export function chooseRoomFacing(
   room: RoomInstance,
   rooms: RoomInstance[],
 ): CardinalDir {
+  if (room.type === "door") return room.facing;
   const dirs: CardinalDir[] = [room.facing, "s", "n", "e", "w"];
   if (room.type === "stairs") {
     const upperStub: RoomInstance = { ...room, floor: room.floor + 1 };
@@ -668,7 +669,7 @@ export function updateRoomConnectivity(
   const { cells, edges } = buildGraph(oriented, lifts, undefined, false);
   const connectedRoads = getConnectedRoadCells(oriented, plotBounds);
   const seeds = oriented
-    .filter((r) => r.floor === 0 && r.type === "lobby")
+    .filter((r) => r.floor === 0 && (r.type === "lobby" || r.type === "door"))
     .map((r) => cellKey(0, r.col, r.row));
   const seen = new Set(seeds),
     pending = [...seeds];

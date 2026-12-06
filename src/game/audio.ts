@@ -28,6 +28,22 @@ interface LiftMotorNodes {
   cableGain?: GainNode;
 }
 
+interface CrowdAudioNodes {
+  ctx: AudioContext;
+  masterGain: GainNode;
+  noiseSource: AudioBufferSourceNode;
+  lowFilter: BiquadFilterNode;
+  lowGain: GainNode;
+  midFilter: BiquadFilterNode;
+  midGain: GainNode;
+  highFilter: BiquadFilterNode;
+  highGain: GainNode;
+  lfoA: OscillatorNode;
+  lfoAGain: GainNode;
+  lfoB: OscillatorNode;
+  lfoBGain: GainNode;
+}
+
 let audioCtx: AudioContext | null = null;
 let audioCtxCtorUsed: AudioContextCtor | null = null;
 let lastLiftDingMs = -Infinity;
@@ -48,6 +64,10 @@ let liftMotorNodes: LiftMotorNodes | null = null;
 let liftMotorStopTimer: ReturnType<typeof setTimeout> | null = null;
 let desiredLiftMotor = { movingCount: 0, avgNormSpeed: 0, muted: true, volume: 0.85 };
 let wasLiftMotorActive = false;
+
+let crowdNodes: CrowdAudioNodes | null = null;
+let crowdStopTimer: ReturnType<typeof setTimeout> | null = null;
+let desiredCrowd = { crowdCount: 0, busyFactor: 1, muted: true, volume: 0.85 };
 
 const LIFT_DING_COOLDOWN_MS = 1200;
 const LIFT_FULL_COOLDOWN_MS = 1800;
@@ -75,6 +95,7 @@ function getAudioContext(): AudioContext | null {
   if (!audioCtx || audioCtxCtorUsed !== Ctor) {
     teardownAmbientNow();
     teardownLiftMotorNow();
+    teardownCrowdNow();
     try {
       audioCtx = new Ctor();
       audioCtxCtorUsed = Ctor;
@@ -97,6 +118,9 @@ function getAudioContext(): AudioContext | null {
         }
         if (desiredLiftMotor.movingCount > 0 && !desiredLiftMotor.muted) {
           applyLiftMotorAudio();
+        }
+        if (desiredCrowd.crowdCount > 0 && !desiredCrowd.muted) {
+          applyCrowdAudio();
         }
       })
       .catch(() => {
@@ -339,16 +363,16 @@ function playLiftRelayClick(ctx: AudioContext, now: number, engaging: boolean, v
 
   const prevVol = currentVolume;
   currentVolume = volume;
-  // Tactile low mechanical solenoid/brake relay clunk
+  // Classic SimTower subtle mechanical door-latch / brake click (soft & unobtrusive)
   playTone(ctx, {
-    type: "triangle",
-    freqStart: engaging ? 155 : 120,
-    freqEnd: engaging ? 92 : 68,
+    type: "sine",
+    freqStart: engaging ? 190 : 145,
+    freqEnd: engaging ? 115 : 90,
     startTime: now,
-    duration: 0.055,
-    peakGain: 0.048,
-    attack: 0.004,
-    filterFreq: 420,
+    duration: 0.036,
+    peakGain: 0.018,
+    attack: 0.003,
+    filterFreq: 340,
   });
   currentVolume = prevVol;
 }
@@ -398,13 +422,14 @@ function applyLiftMotorAudio(): void {
   if (!ctx || ctx.state !== "running") return;
 
   const now = ctx.currentTime ?? 0;
-  const countBoost = Math.min(1.35, 1 + (movingCount - 1) * 0.14);
-  const speedGainFactor = 0.45 + clampedSpeed * 0.55;
-  const targetGain = Math.max(0.0002, safeVol * 0.042 * speedGainFactor * countBoost);
-  const motorFreq = 58 + clampedSpeed * 56; // 58Hz launch -> 114Hz cruise
-  const gearFreq = 118 + clampedSpeed * 112; // harmonic traction gear whirr
-  const filterFreq = 260 + clampedSpeed * 280;
-  const pulleyRate = 5.5 + clampedSpeed * 8.5;
+  const countBoost = Math.min(1.2, 1 + (movingCount - 1) * 0.08);
+  const speedGainFactor = 0.4 + clampedSpeed * 0.6;
+  // Classic SimTower: ultra-gentle, silky traction whisper (never a harsh sawtooth buzz!)
+  const targetGain = Math.max(0.0002, safeVol * 0.014 * speedGainFactor * countBoost);
+  const motorFreq = 76 + clampedSpeed * 42; // Soft 76Hz -> 118Hz DC hoist glide
+  const gearFreq = 152 + clampedSpeed * 84; // Subtle octave harmonic
+  const filterFreq = 210 + clampedSpeed * 150;
+  const pulleyRate = 3.2 + clampedSpeed * 4.0;
 
   if (liftMotorNodes && liftMotorNodes.ctx === ctx) {
     wasLiftMotorActive = true;
@@ -463,24 +488,24 @@ function applyLiftMotorAudio(): void {
     masterGain.gain.setValueAtTime(0.0001, now);
     masterGain.gain.linearRampToValueAtTime(targetGain, now + 0.14);
 
-    // Warm electric traction hoist hum (tracks elevator inertia velocity!)
+    // Smooth silky electric elevator glide (pure sine — no harsh sawtooth buzz!)
     const motorOsc = ctx.createOscillator();
-    motorOsc.type = "sawtooth";
+    motorOsc.type = "sine";
     motorOsc.frequency.setValueAtTime(motorFreq, now);
 
-    // Subtle harmonic hoist gear / pulley whirr
+    // Subtle soft octave harmonic
     const gearOsc = ctx.createOscillator();
-    gearOsc.type = "triangle";
+    gearOsc.type = "sine";
     gearOsc.frequency.setValueAtTime(gearFreq, now);
     const gearGain = ctx.createGain();
-    gearGain.gain.setValueAtTime(0.45, now);
+    gearGain.gain.setValueAtTime(0.18, now);
 
-    // Rhythmic sheave / pulley modulation LFO
+    // Gentle sheave modulation LFO
     const pulleyLfo = ctx.createOscillator();
     pulleyLfo.type = "sine";
     pulleyLfo.frequency.setValueAtTime(pulleyRate, now);
     const pulleyLfoGain = ctx.createGain();
-    pulleyLfoGain.gain.setValueAtTime(36, now);
+    pulleyLfoGain.gain.setValueAtTime(14, now);
     pulleyLfo.connect(pulleyLfoGain);
     pulleyLfoGain.connect(motorFilter.frequency);
 
@@ -488,7 +513,7 @@ function applyLiftMotorAudio(): void {
     gearOsc.connect(gearGain);
     gearGain.connect(motorFilter);
 
-    // Soft filtered steel cable friction whisper
+    // Soft airy shaft wind / cable whisper (classic SimTower elevator glide)
     let cableSource: AudioBufferSourceNode | undefined;
     let cableFilter: BiquadFilterNode | undefined;
     let cableGain: GainNode | undefined;
@@ -500,8 +525,10 @@ function applyLiftMotorAudio(): void {
       const length = Math.max(1024, Math.floor(sampleRate * 1.5));
       const buffer = ctx.createBuffer(1, length, sampleRate);
       const channel = buffer.getChannelData(0);
+      let prev = 0;
       for (let i = 0; i < length; i++) {
-        channel[i] = Math.random() * 2 - 1;
+        prev = (prev + 0.08 * (Math.random() * 2 - 1)) / 1.08;
+        channel[i] = prev * 2.2;
       }
       cableSource = ctx.createBufferSource();
       cableSource.buffer = buffer;
@@ -509,13 +536,13 @@ function applyLiftMotorAudio(): void {
 
       cableFilter = ctx.createBiquadFilter();
       cableFilter.type = "bandpass";
-      cableFilter.frequency.setValueAtTime(920, now);
+      cableFilter.frequency.setValueAtTime(520, now);
       if (cableFilter.Q?.setValueAtTime) {
-        cableFilter.Q.setValueAtTime(3.0, now);
+        cableFilter.Q.setValueAtTime(1.4, now);
       }
 
       cableGain = ctx.createGain();
-      cableGain.gain.setValueAtTime(0.16, now);
+      cableGain.gain.setValueAtTime(0.1, now);
 
       cableSource.connect(cableFilter);
       cableFilter.connect(cableGain);
@@ -562,6 +589,240 @@ export function updateLiftMotorAudio(
   applyLiftMotorAudio();
 }
 
+function teardownCrowdNow(): void {
+  if (crowdStopTimer !== null) {
+    clearTimeout(crowdStopTimer);
+    crowdStopTimer = null;
+  }
+  const nodes = crowdNodes;
+  crowdNodes = null;
+  if (!nodes) return;
+
+  const stopSafely = (node?: { stop?: () => void; disconnect?: () => void }) => {
+    if (!node) return;
+    try {
+      node.stop?.();
+    } catch {
+      // Ignore already-stopped nodes
+    }
+    try {
+      node.disconnect?.();
+    } catch {
+      // Ignore disconnect errors
+    }
+  };
+
+  stopSafely(nodes.noiseSource);
+  stopSafely(nodes.lfoA);
+  stopSafely(nodes.lfoB);
+  stopSafely(nodes.lfoAGain);
+  stopSafely(nodes.lfoBGain);
+  stopSafely(nodes.lowFilter);
+  stopSafely(nodes.midFilter);
+  stopSafely(nodes.highFilter);
+  stopSafely(nodes.lowGain);
+  stopSafely(nodes.midGain);
+  stopSafely(nodes.highGain);
+  stopSafely(nodes.masterGain);
+}
+
+function applyCrowdAudio(): void {
+  const { crowdCount, busyFactor, muted, volume } = desiredCrowd;
+  const safeVol = Math.max(0, Math.min(1, volume));
+  const shouldPlay = crowdCount >= 2 && !muted && safeVol > 0.01;
+
+  if (!shouldPlay) {
+    if (!crowdNodes) return;
+    const nodes = crowdNodes;
+    try {
+      const now = nodes.ctx.currentTime ?? 0;
+      nodes.masterGain.gain.cancelScheduledValues?.(now);
+      nodes.masterGain.gain.setValueAtTime(
+        Math.max(0.0001, nodes.masterGain.gain.value || 0.0001),
+        now,
+      );
+      nodes.masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.18);
+    } catch {
+      // Ignore gain automation errors on minimal mocks
+    }
+    if (crowdStopTimer !== null) clearTimeout(crowdStopTimer);
+    crowdStopTimer = setTimeout(() => {
+      crowdStopTimer = null;
+      teardownCrowdNow();
+    }, 220);
+    return;
+  }
+
+  if (crowdStopTimer !== null) {
+    clearTimeout(crowdStopTimer);
+    crowdStopTimer = null;
+  }
+
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state !== "running") return;
+  if (
+    typeof ctx.createBuffer !== "function" ||
+    typeof ctx.createBufferSource !== "function"
+  ) {
+    return;
+  }
+
+  const now = ctx.currentTime ?? 0;
+  // Scale crowd murmur smoothly from gentle lobby chatter (2-10 pax) to lively rush bustle (60-140 pax)
+  const crowdNorm = Math.min(1, Math.sqrt(Math.max(0, crowdCount) / 90));
+  const safeBusy = Math.max(0.35, Math.min(1.4, busyFactor));
+  const targetGain = Math.max(0.0002, safeVol * (0.012 + crowdNorm * 0.044) * safeBusy);
+
+  if (crowdNodes && crowdNodes.ctx === ctx) {
+    try {
+      crowdNodes.masterGain.gain.cancelScheduledValues?.(now);
+      crowdNodes.masterGain.gain.setValueAtTime(
+        Math.max(0.0001, crowdNodes.masterGain.gain.value || 0.0001),
+        now,
+      );
+      crowdNodes.masterGain.gain.linearRampToValueAtTime(targetGain, now + 0.25);
+      crowdNodes.midFilter.frequency.setValueAtTime(780 + crowdNorm * 220, now);
+    } catch {
+      // Ignore automation errors on minimal mocks
+    }
+    return;
+  }
+
+  teardownCrowdNow();
+
+  try {
+    const sampleRate = ctx.sampleRate || 44100;
+    const length = Math.max(2048, Math.floor(sampleRate * 4));
+    const buffer = ctx.createBuffer(1, length, sampleRate);
+    const channel = buffer.getChannelData(0);
+
+    // Paul Kellet pink noise approximation with gentle syllabic envelope pockets for natural crowd murmur
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.12;
+      b6 = white * 0.115926;
+      // Organic overlapping syllabic chatter cadence so it reads as people murmuring, not static hiss
+      const t = i / sampleRate;
+      const cadence =
+        0.72 +
+        0.16 * Math.sin(t * Math.PI * 2 * 2.25) +
+        0.12 * Math.sin(t * Math.PI * 2 * 3.75 + 1.3);
+      channel[i] = pink * cadence;
+    }
+    // Seamless crossfade over last 400 samples to prevent loop clicks
+    const fade = Math.min(400, Math.floor(length / 8));
+    for (let i = 0; i < fade; i++) {
+      const a = i / fade;
+      channel[length - fade + i] =
+        channel[length - fade + i] * (1 - a) + channel[i] * a;
+    }
+
+    const noiseSource = ctx.createBufferSource();
+    noiseSource.buffer = buffer;
+    noiseSource.loop = true;
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.0001, now);
+    masterGain.gain.linearRampToValueAtTime(targetGain, now + 0.4);
+
+    // 3 human voice-formant bandpass beds: warm lobby murmur (360Hz), chatter (860Hz), airy bustle (1850Hz)
+    const lowFilter = ctx.createBiquadFilter();
+    lowFilter.type = "bandpass";
+    lowFilter.frequency.setValueAtTime(360, now);
+    lowFilter.Q?.setValueAtTime?.(1.5, now);
+    const lowGain = ctx.createGain();
+    lowGain.gain.setValueAtTime(0.58, now);
+
+    const midFilter = ctx.createBiquadFilter();
+    midFilter.type = "bandpass";
+    midFilter.frequency.setValueAtTime(780 + crowdNorm * 220, now);
+    midFilter.Q?.setValueAtTime?.(2.1, now);
+    const midGain = ctx.createGain();
+    midGain.gain.setValueAtTime(0.5, now);
+
+    const highFilter = ctx.createBiquadFilter();
+    highFilter.type = "bandpass";
+    highFilter.frequency.setValueAtTime(1850, now);
+    highFilter.Q?.setValueAtTime?.(2.5, now);
+    const highGain = ctx.createGain();
+    highGain.gain.setValueAtTime(0.16, now);
+
+    // Slow organic LFO swells on mid & upper voice bands so the crowd feels alive
+    const lfoA = ctx.createOscillator();
+    lfoA.type = "sine";
+    lfoA.frequency.setValueAtTime(0.23, now);
+    const lfoAGain = ctx.createGain();
+    lfoAGain.gain.setValueAtTime(0.16, now);
+    lfoA.connect(lfoAGain);
+    lfoAGain.connect(midGain.gain);
+
+    const lfoB = ctx.createOscillator();
+    lfoB.type = "sine";
+    lfoB.frequency.setValueAtTime(0.37, now);
+    const lfoBGain = ctx.createGain();
+    lfoBGain.gain.setValueAtTime(0.06, now);
+    lfoB.connect(lfoBGain);
+    lfoBGain.connect(highGain.gain);
+
+    noiseSource.connect(lowFilter);
+    lowFilter.connect(lowGain);
+    lowGain.connect(masterGain);
+
+    noiseSource.connect(midFilter);
+    midFilter.connect(midGain);
+    midGain.connect(masterGain);
+
+    noiseSource.connect(highFilter);
+    highFilter.connect(highGain);
+    highGain.connect(masterGain);
+
+    masterGain.connect(ctx.destination);
+
+    noiseSource.start(now);
+    lfoA.start(now);
+    lfoB.start(now);
+
+    crowdNodes = {
+      ctx,
+      masterGain,
+      noiseSource,
+      lowFilter,
+      lowGain,
+      midFilter,
+      midGain,
+      highFilter,
+      highGain,
+      lfoA,
+      lfoAGain,
+      lfoB,
+      lfoBGain,
+    };
+  } catch {
+    teardownCrowdNow();
+  }
+}
+
+/**
+ * Drives classic SimTower background crowd chatter & lobby murmur scaled by live tower population.
+ * Gracefully no-ops in SSR or when Web Audio is unavailable.
+ */
+export function updateCrowdAudio(
+  crowdCount: number,
+  busyFactor: number,
+  muted: boolean,
+  volume: number,
+): void {
+  desiredCrowd = { crowdCount, busyFactor, muted, volume };
+  applyCrowdAudio();
+}
+
 /**
  * Call from a user gesture (pointerdown / keydown) to eagerly unlock Web Audio.
  */
@@ -578,6 +839,9 @@ export function unlockAudio(): void {
         if (desiredLiftMotor.movingCount > 0 && !desiredLiftMotor.muted) {
           applyLiftMotorAudio();
         }
+        if (desiredCrowd.crowdCount >= 2 && !desiredCrowd.muted) {
+          applyCrowdAudio();
+        }
       })
       .catch(() => {});
   } else if (ctx.state === "running") {
@@ -587,15 +851,19 @@ export function unlockAudio(): void {
     if (desiredLiftMotor.movingCount > 0 && !desiredLiftMotor.muted) {
       applyLiftMotorAudio();
     }
+    if (desiredCrowd.crowdCount >= 2 && !desiredCrowd.muted) {
+      applyCrowdAudio();
+    }
   }
 }
 
 /**
- * Resets cached Web Audio context, cooldown timers, and ambient/motor nodes (for tests).
+ * Resets cached Web Audio context, cooldown timers, and ambient/motor/crowd nodes (for tests).
  */
 export function resetAudioState(): void {
   teardownAmbientNow();
   teardownLiftMotorNow();
+  teardownCrowdNow();
   audioCtx = null;
   audioCtxCtorUsed = null;
   lastLiftDingMs = -Infinity;
@@ -609,6 +877,7 @@ export function resetAudioState(): void {
   currentVolume = 0.85;
   desiredAmbient = { enabled: false, muted: true, volume: 0.85 };
   desiredLiftMotor = { movingCount: 0, avgNormSpeed: 0, muted: true, volume: 0.85 };
+  desiredCrowd = { crowdCount: 0, busyFactor: 1, muted: true, volume: 0.85 };
   wasLiftMotorActive = false;
 }
 
@@ -741,31 +1010,35 @@ function playLiftDing(ctx: AudioContext, now: number): void {
   if (perfNow - lastLiftDingMs < LIFT_DING_COOLDOWN_MS) return;
   lastLiftDingMs = perfNow;
 
-  // Classic gentle metallic elevator bell chime: E6 (1318.51Hz) sine + shimmer overtones
+  // Classic 1994 SimTower brass tubular elevator "Ding-Dong" bell + soft pneumatic door slide
+  // Note 1 ("Ding"): crisp B5 (987.77Hz) bell strike + bright octave shimmer
   playTone(ctx, {
     type: "sine",
-    freqStart: 1318.51,
+    freqStart: 987.77,
     startTime: now,
-    duration: 0.55,
-    peakGain: 0.09,
-    attack: 0.004,
+    duration: 0.44,
+    peakGain: 0.11,
+    attack: 0.002,
   });
   playTone(ctx, {
     type: "triangle",
-    freqStart: 2637.02,
+    freqStart: 1975.53,
     startTime: now,
-    duration: 0.28,
-    peakGain: 0.035,
-    attack: 0.003,
-  });
-  playTone(ctx, {
-    type: "sine",
-    freqStart: 3951.07,
-    startTime: now,
-    duration: 0.16,
-    peakGain: 0.015,
+    duration: 0.18,
+    peakGain: 0.032,
     attack: 0.002,
   });
+  // Note 2 ("Dong"): warm G5 (783.99Hz) resonant elevator chime
+  playTone(ctx, {
+    type: "sine",
+    freqStart: 783.99,
+    startTime: now + 0.11,
+    duration: 0.56,
+    peakGain: 0.1,
+    attack: 0.003,
+  });
+  // Soft pneumatic elevator doors sliding open ("shhhk")
+  playNoiseBurst(ctx, now + 0.05, 0.14, 1350, 1.8, 0.026);
 }
 
 function playCash(ctx: AudioContext, now: number): void {
@@ -961,26 +1234,26 @@ function playLiftFull(ctx: AudioContext, now: number): void {
   if (perfNow - lastLiftFullMs < LIFT_FULL_COOLDOWN_MS) return;
   lastLiftFullMs = perfNow;
 
-  // Cartoon full-elevator double beep ("meep-meep!")
+  // Classic gentle muffled SimTower full-car double tone (warm low-passed triangle, non-grating)
   playTone(ctx, {
-    type: "square",
-    freqStart: 440,
-    freqEnd: 410,
+    type: "triangle",
+    freqStart: 523.25,
+    freqEnd: 493.88,
     startTime: now,
-    duration: 0.08,
-    peakGain: 0.075,
-    attack: 0.005,
-    filterFreq: 1100,
+    duration: 0.09,
+    peakGain: 0.055,
+    attack: 0.004,
+    filterFreq: 860,
   });
   playTone(ctx, {
-    type: "square",
-    freqStart: 370,
-    freqEnd: 330,
-    startTime: now + 0.095,
-    duration: 0.11,
-    peakGain: 0.075,
-    attack: 0.005,
-    filterFreq: 950,
+    type: "triangle",
+    freqStart: 440,
+    freqEnd: 415.3,
+    startTime: now + 0.11,
+    duration: 0.12,
+    peakGain: 0.055,
+    attack: 0.004,
+    filterFreq: 760,
   });
 }
 

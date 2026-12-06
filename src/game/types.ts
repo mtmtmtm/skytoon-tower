@@ -20,6 +20,7 @@ export type CardinalDir = "n" | "s" | "e" | "w";
 export type RoomType =
   | "corridor"
   | "lobby"
+  | "door"
   | "garden"
   | "road"
   | "car_ramp"

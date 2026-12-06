@@ -405,8 +405,9 @@ describe("SkyToon Tower v3.0 features", () => {
     expect(useGameStore.getState().canPlaceAt("corridor", 1, 5, 5).ok).toBe(
       false,
     );
+    // Stairs CAN be stacked vertically in the exact same (col, row) stairwell column!
     expect(useGameStore.getState().canPlaceAt("stairs", 1, 5, 5).ok).toBe(
-      false,
+      true,
     );
     expect(useGameStore.getState().canPlaceAt("mall", 1, 5, 5).ok).toBe(false);
 

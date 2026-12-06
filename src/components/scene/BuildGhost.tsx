@@ -229,6 +229,7 @@ export function BuildGhost() {
       const isFlatTile =
         activeTool === "corridor" ||
         activeTool === "lobby" ||
+        activeTool === "door" ||
         activeTool === "garden" ||
         activeTool === "road" ||
         activeTool === "carpark";

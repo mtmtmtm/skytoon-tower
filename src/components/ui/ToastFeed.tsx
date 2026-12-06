@@ -50,15 +50,15 @@ export function ToastFeed() {
 
   const visible = [...notifications]
     .sort((a, b) => b.timestamp - a.timestamp)
-    .slice(0, 4);
+    .slice(0, 3);
 
   return (
     <div
-      className={`fixed top-[17rem] md:top-32 xl:top-20 z-40 pointer-events-none flex flex-col gap-2 w-[calc(100vw-7rem)] sm:w-80 max-h-[30vh] overflow-y-auto transition-all duration-200 ${
-        selected ? "right-3 sm:right-[22rem]" : "right-3"
+      className={`fixed top-14 md:top-32 xl:top-20 z-40 pointer-events-none flex flex-col gap-1.5 md:gap-2 w-[calc(100vw-1.5rem)] md:w-80 max-h-[22vh] md:max-h-[30vh] overflow-y-auto transition-all duration-200 ${
+        selected ? "right-3 md:right-[22rem]" : "right-3"
       }`}
     >
-      {visible.map((item) => {
+      {visible.map((item, idx) => {
         const style = KIND_STYLES[item.kind];
         const msg = language === "zh" ? item.messageZh : item.messageEn;
 
@@ -67,7 +67,7 @@ export function ToastFeed() {
             key={item.id}
             role="status"
             onClick={() => dismissNotification(item.id)}
-            className={`pointer-events-auto cursor-pointer toon-panel rounded-2xl px-3 py-2 flex items-center gap-2.5 hover:brightness-95 transition ${style.bg}`}
+            className={`${idx > 0 ? "hidden md:flex" : "flex"} pointer-events-auto cursor-pointer toon-panel rounded-2xl px-2.5 md:px-3 py-1.5 md:py-2 items-center gap-2 hover:brightness-95 transition ${style.bg}`}
           >
             <div
               className={`w-7 h-7 rounded-xl border-2 border-slate-800 flex items-center justify-center shrink-0 ${style.iconBg}`}

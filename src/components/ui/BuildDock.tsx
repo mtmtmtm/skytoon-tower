@@ -50,6 +50,7 @@ import {
   UtensilsCrossed,
   Waves,
   Wrench,
+  X,
   Zap,
 } from "lucide-react";
 import {
@@ -450,6 +451,10 @@ export function BuildDock() {
   };
 
   const [hoveredTool, setHoveredTool] = useState<ToolItem | null>(null);
+  const [mobilePanel, setMobilePanel] = useState<"none" | "build" | "floor" | "view">("none");
+  const [mobileBuildTab, setMobileBuildTab] = useState<"zones" | "hotel" | "services" | "transit">("zones");
+  const selected = useGameStore((s) => s.selected);
+  const activeToolMeta = TOOL_ITEMS.find((i) => i.tool === activeTool) ?? null;
 
   const maxUnlockedFloor = getMaxUnlockedFloor(stars, sandboxMode);
   const builtFloorsSet = new Set<number>();
@@ -702,13 +707,13 @@ export function BuildDock() {
 
   return (
     <>
-      {/* Floating Vertical Elevator Floor Control Pod */}
+      {/* === DESKTOP ONLY (md+): Floating Vertical Elevator Floor Control Pod === */}
       <aside
-        className={`fixed top-1/2 -translate-y-1/2 z-20 pointer-events-auto transition-all duration-200 ${
-          showDashboard ? "hidden sm:flex left-[22.25rem]" : "flex left-1.5 sm:left-3"
+        className={`hidden md:flex fixed top-1/2 -translate-y-1/2 z-20 pointer-events-auto transition-all duration-200 ${
+          showDashboard ? "left-[22.25rem]" : "left-3"
         }`}
       >
-        <div className="toon-panel bg-[#fffdf7] rounded-2xl p-1.5 sm:p-2 w-[68px] sm:w-[82px] flex flex-col items-center gap-1 sm:gap-1.5 max-h-[62dvh] overflow-y-auto mobile-scroll">
+        <div className="toon-panel bg-[#fffdf7] rounded-2xl p-2 w-[82px] flex flex-col items-center gap-1.5 max-h-[68dvh] overflow-y-auto mobile-scroll">
           {/* Slice Cutaway vs Full Tower Toggle */}
           <button
             type="button"
@@ -899,8 +904,368 @@ export function BuildDock() {
         </div>
       </aside>
 
-      {/* Bottom Dock Container */}
-      <div className="fixed bottom-1.5 sm:bottom-2.5 left-1.5 sm:left-2.5 right-1.5 sm:right-2.5 z-30 pointer-events-none flex flex-col items-center gap-1.5 sm:gap-2 safe-bottom safe-x">
+      {/* === COMPACT IPHONE / MOBILE BOTTOM BAR & POPOVERS (< md) — Zero Overlap! === */}
+      <div className="md:hidden fixed bottom-1.5 left-1.5 right-1.5 z-30 pointer-events-none flex flex-col items-center gap-1.5 safe-bottom safe-x">
+        {/* Active Build Tool Compact Banner (only when placing a room/lift & build tray is closed) */}
+        {mobilePanel === "none" && activeTool !== "select" && !selected && activeToolMeta && (
+          <div className="pointer-events-auto toon-panel bg-amber-100 rounded-2xl px-2.5 py-1 flex items-center gap-2 text-[11px] font-extrabold text-slate-900">
+            <span className="truncate max-w-[140px]">{t(language, activeToolMeta.labelKey)}</span>
+            {activeTool !== "demolish" && (
+              <button
+                type="button"
+                onClick={toggleBuildRotation}
+                className="toon-btn rounded-lg px-1.5 py-0.5 bg-white text-[10px] font-black flex items-center gap-0.5"
+              >
+                <RotateCw className="w-3 h-3" />
+                <span>{buildRotation * 90}°</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setTool("select")}
+              aria-label={t(language, "close")}
+              className="toon-btn rounded-lg p-0.5 bg-rose-400 text-white"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
+        {/* Mobile Floor / Slice / Expand Plot Popover */}
+        {mobilePanel === "floor" && (
+          <div className="pointer-events-auto w-full toon-panel bg-[#fffdf7] rounded-2xl p-2.5 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleCutaway}
+                  className={`toon-btn rounded-xl px-2.5 py-1 text-[11px] font-extrabold flex items-center gap-1 ${
+                    cutawayEnabled ? "bg-sky-300 text-slate-950" : "bg-indigo-500 text-white"
+                  }`}
+                >
+                  {cutawayEnabled ? <Layers className="w-3.5 h-3.5" /> : <Building2 className="w-3.5 h-3.5" />}
+                  <span>{cutawayEnabled ? t(language, "cutawayOn") : t(language, "cutawayOff")}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={activeFloor >= maxUnlockedFloor}
+                  onClick={() => cloneFloorUp()}
+                  className={`toon-btn rounded-xl px-2 py-1 text-[11px] font-extrabold flex items-center gap-1 ${
+                    activeFloor >= maxUnlockedFloor
+                      ? "bg-slate-200 text-slate-400 cursor-not-allowed"
+                      : "bg-emerald-300 text-slate-950"
+                  }`}
+                >
+                  <CopyPlus className="w-3.5 h-3.5" />
+                  <span>{t(language, "cloneFloorUp")}</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobilePanel("none")}
+                className="toon-btn rounded-lg p-1 bg-white text-slate-800"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Horizontal Swipeable Floor Selector */}
+            <div className="flex items-center gap-1 overflow-x-auto mobile-scroll py-0.5">
+              {floorList.map((f) => {
+                const isActive = f === activeFloor;
+                const hasFire = burningFloors.has(f);
+                return (
+                  <button
+                    key={`mfloor-${f}`}
+                    type="button"
+                    onClick={() => {
+                      setActiveFloor(f);
+                    }}
+                    className={`toon-btn shrink-0 rounded-xl px-2.5 py-1 text-[11px] font-black tabular-nums ${
+                      hasFire
+                        ? "bg-rose-600 text-white"
+                        : isActive
+                          ? "bg-amber-300 text-slate-950 ring-2 ring-slate-900"
+                          : "bg-white text-slate-800"
+                    }`}
+                  >
+                    {formatFloorLabel(f)}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Expand Land Complex Row */}
+            <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-200">
+              <span className="text-[10px] font-black text-slate-600 tabular-nums whitespace-nowrap">
+                {t(language, "expandPlotTitle")} {plotCols}×{plotRows} ({sandboxMode ? t(language, "free") : formatCompactMoney(LAND_EXPANSION_COST)})
+              </span>
+              <div className="flex items-center gap-1">
+                {(["n", "s", "w", "e"] as const).map((dir) => {
+                  const ok = canExpandDir(dir) && canAffordExpand;
+                  return (
+                    <button
+                      key={`mexp-${dir}`}
+                      type="button"
+                      disabled={!ok}
+                      onClick={() => expandPlot(dir)}
+                      className={`toon-btn rounded-lg px-2 py-0.5 text-[10px] font-black ${
+                        ok ? "bg-emerald-200 text-emerald-950" : "bg-slate-200 text-slate-400 opacity-60"
+                      }`}
+                    >
+                      +{dir.toUpperCase()}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Mobile Camera & Overlay View Popover */}
+        {mobilePanel === "view" && (
+          <div className="pointer-events-auto w-full toon-panel bg-[#fffdf7] rounded-2xl p-2.5 space-y-2 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                {t(language, "overlayLabel")} &amp; Camera
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobilePanel("none")}
+                className="toon-btn rounded-lg p-1 bg-white text-slate-800"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {OVERLAY_OPTIONS.map((opt) => (
+                <button
+                  key={`mov-${opt.mode}`}
+                  type="button"
+                  onClick={() => setOverlayMode(opt.mode)}
+                  className={`toon-btn rounded-xl py-1.5 px-1 text-[10px] font-extrabold flex flex-col items-center gap-0.5 ${
+                    overlayMode === opt.mode ? "bg-indigo-500 text-white" : "bg-white text-slate-700"
+                  }`}
+                >
+                  {opt.icon}
+                  <span className="truncate max-w-full">{t(language, opt.labelKey)}</span>
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {CAMERA_OPTIONS.map((cam) => (
+                <button
+                  key={`mcam-${cam.preset}`}
+                  type="button"
+                  onClick={() => {
+                    setCameraPreset(cam.preset);
+                    setMobilePanel("none");
+                  }}
+                  className={`toon-btn rounded-xl py-1 px-1.5 text-[10px] font-extrabold ${
+                    cameraPreset === cam.preset ? "bg-sky-400 text-slate-950" : "bg-white text-slate-700"
+                  }`}
+                >
+                  {t(language, cam.labelKey)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Mobile Collapsible Categorized Build Tray */}
+        {mobilePanel === "build" && (
+          <div className="pointer-events-auto w-full toon-panel bg-[#fffdf7] rounded-2xl p-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center gap-1 overflow-x-auto mobile-scroll">
+                {(
+                  [
+                    { id: "zones", key: "catZones" },
+                    { id: "hotel", key: "catHotel" },
+                    { id: "services", key: "catServices" },
+                    { id: "transit", key: "catTransit" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setMobileBuildTab(tab.id)}
+                    className={`rounded-xl px-2 py-1 text-[10px] font-black border whitespace-nowrap ${
+                      mobileBuildTab === tab.id
+                        ? "bg-amber-300 border-slate-900 text-slate-950"
+                        : "bg-white border-slate-300 text-slate-600"
+                    }`}
+                  >
+                    {t(language, tab.key)}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobilePanel("none")}
+                className="toon-btn rounded-lg p-1 bg-white text-slate-800 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto mobile-scroll pb-0.5">
+              {(mobileBuildTab === "zones"
+                ? zonesGroup
+                : mobileBuildTab === "hotel"
+                  ? hotelGroup
+                  : mobileBuildTab === "services"
+                    ? servicesGroup
+                    : transitGroup
+              ).map((item) => {
+                const isActive = activeTool === item.tool;
+                const reqStars = item.minStars ?? 1;
+                const isStarLocked = !sandboxMode && stars < reqStars;
+                return (
+                  <button
+                    key={`mtool-${item.tool}`}
+                    type="button"
+                    onClick={() => {
+                      if (!isStarLocked) {
+                        setTool(item.tool);
+                        setMobilePanel("none");
+                      }
+                    }}
+                    className={`toon-btn shrink-0 rounded-xl px-2 py-1 min-w-[54px] flex flex-col items-center gap-0.5 relative ${
+                      isStarLocked
+                        ? "bg-slate-100 opacity-60"
+                        : isActive
+                          ? "bg-amber-300 ring-2 ring-slate-900"
+                          : "bg-white"
+                    }`}
+                  >
+                    {isStarLocked && (
+                      <span className="absolute -top-1.5 -right-1 px-1 rounded bg-amber-300 border border-slate-900 text-[8px] font-black">
+                        {reqStars}★
+                      </span>
+                    )}
+                    <div
+                      className="w-6 h-6 rounded-lg border-2 border-slate-800 flex items-center justify-center"
+                      style={{ backgroundColor: item.swatch }}
+                    >
+                      {item.icon}
+                    </div>
+                    <span className="text-[10px] font-extrabold text-slate-900 whitespace-nowrap">
+                      {t(language, item.labelKey)}
+                    </span>
+                    {item.cost !== undefined && (
+                      <span className="text-[9px] font-bold text-slate-600 tabular-nums">
+                        {sandboxMode ? t(language, "free") : formatCompactMoney(item.cost)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Always-Visible Slim 46px Mobile Action Dock */}
+        <div className="pointer-events-auto w-full toon-panel bg-[#fffdf7] rounded-2xl px-2 py-1 flex items-center justify-between gap-1">
+          {/* Compact Floor Stepper + Floor/Plot Drawer Trigger */}
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              disabled={activeFloor <= MIN_FLOOR}
+              onClick={() => stepActiveFloor(-1)}
+              className="toon-btn rounded-lg p-1 bg-amber-100 text-slate-900 disabled:opacity-40"
+              aria-label="Floor down"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobilePanel((p) => (p === "floor" ? "none" : "floor"))}
+              className={`toon-btn rounded-xl px-2 py-1 text-[11px] font-black tabular-nums ${
+                mobilePanel === "floor" ? "bg-sky-400 text-slate-950" : "bg-slate-900 text-white"
+              }`}
+            >
+              {formatFloorLabel(activeFloor)}
+            </button>
+            <button
+              type="button"
+              disabled={activeFloor >= maxUnlockedFloor}
+              onClick={() => stepActiveFloor(1)}
+              className="toon-btn rounded-lg p-1 bg-amber-100 text-slate-900 disabled:opacity-40"
+              aria-label="Floor up"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Core Mobile Tools: Select | Build Drawer | Demolish | Undo */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setTool("select");
+                setMobilePanel("none");
+              }}
+              aria-label={t(language, "toolSelect")}
+              className={`toon-btn rounded-xl p-1.5 ${
+                activeTool === "select" ? "bg-amber-300 text-slate-950" : "bg-white text-slate-800"
+              }`}
+            >
+              <MousePointer2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobilePanel((p) => (p === "build" ? "none" : "build"))}
+              className={`toon-btn rounded-xl px-2.5 py-1.5 text-[11px] font-black flex items-center gap-1 ${
+                mobilePanel === "build" || (activeTool !== "select" && activeTool !== "demolish")
+                  ? "bg-amber-300 text-slate-950"
+                  : "bg-emerald-200 text-emerald-950"
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              <span>{language === "zh" ? "建造" : "Build"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTool(activeTool === "demolish" ? "select" : "demolish");
+                setMobilePanel("none");
+              }}
+              aria-label={t(language, "toolDemolish")}
+              className={`toon-btn rounded-xl p-1.5 ${
+                activeTool === "demolish" ? "bg-rose-400 text-white" : "bg-rose-100 text-rose-900"
+              }`}
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              disabled={!canUndo}
+              onClick={() => undo()}
+              aria-label={t(language, "undoBtn")}
+              className="toon-btn rounded-xl p-1.5 bg-white text-slate-800 disabled:opacity-40"
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Camera & Overlay View Popover Trigger */}
+          <button
+            type="button"
+            onClick={() => setMobilePanel((p) => (p === "view" ? "none" : "view"))}
+            aria-label="Camera and overlays"
+            className={`toon-btn rounded-xl px-2 py-1.5 text-[11px] font-black flex items-center gap-1 ${
+              mobilePanel === "view" || overlayMode !== "none"
+                ? "bg-indigo-500 text-white"
+                : "bg-sky-100 text-sky-950"
+            }`}
+          >
+            <Camera className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* === DESKTOP ONLY (md+): Full Bottom Dock Container === */}
+      <div className="hidden md:flex fixed bottom-2.5 left-2.5 right-2.5 z-30 pointer-events-none flex-col items-center gap-2 safe-bottom safe-x">
         {/* Row above dock: Tool Tooltip / Hovered Cell Pill (center) + Overlay & Camera Controls (right) */}
         <div className="w-full flex flex-wrap items-end justify-between gap-1.5 sm:gap-2 px-0.5">
           {/* Left spacer on wide screens to keep hover pill nicely centered */}

@@ -20,6 +20,7 @@ import {
   Languages,
   Layers,
   Meh,
+  Menu,
   Pause,
   Play,
   Radio,
@@ -30,6 +31,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import {
   FIRE_HELICOPTER_COST,
@@ -40,6 +42,7 @@ import {
   STAR_REQUIREMENTS,
 } from "@/game/constants";
 import {
+  formatCompactMoney,
   formatMoney,
   formatYearQuarterLabel,
   getRushPhaseLabel,
@@ -146,12 +149,14 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
   const [starPopoverOpen, setStarPopoverOpen] = useState(false);
   const [towerMenuOpen, setTowerMenuOpen] = useState(false);
   const [audioPopoverOpen, setAudioPopoverOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const starRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLDivElement>(null);
+  const mobileMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!towerMenuOpen && !starPopoverOpen && !audioPopoverOpen) return;
+    if (!towerMenuOpen && !starPopoverOpen && !audioPopoverOpen && !mobileMenuOpen) return;
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (towerMenuOpen && menuRef.current && !menuRef.current.contains(target)) {
@@ -163,12 +168,16 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
       if (audioPopoverOpen && audioRef.current && !audioRef.current.contains(target)) {
         setAudioPopoverOpen(false);
       }
+      if (mobileMenuOpen && mobileMenuRef.current && !mobileMenuRef.current.contains(target)) {
+        setMobileMenuOpen(false);
+      }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setTowerMenuOpen(false);
         setStarPopoverOpen(false);
         setAudioPopoverOpen(false);
+        setMobileMenuOpen(false);
       }
     };
     window.addEventListener("mousedown", onPointerDown);
@@ -177,7 +186,12 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
       window.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [towerMenuOpen, starPopoverOpen, audioPopoverOpen]);
+  }, [towerMenuOpen, starPopoverOpen, audioPopoverOpen, mobileMenuOpen]);
+
+  const cycleMobileSpeed = () => {
+    const next: 0 | 1 | 2 | 4 = speed === 0 ? 1 : speed === 1 ? 2 : speed === 2 ? 4 : 0;
+    setSpeed(next);
+  };
 
   const handleSelectVip = () => {
     const vip =
@@ -254,8 +268,250 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
   const seasonIcon = getSeasonIcon(metrics.season);
 
   return (
-    <header className="fixed top-2 sm:top-2.5 left-2 sm:left-2.5 right-2 sm:right-2.5 z-30 pointer-events-none flex flex-col gap-1.5 sm:gap-2 safe-top safe-x">
-      <div className="w-full flex flex-wrap items-start justify-between gap-1.5 sm:gap-2">
+    <header className="fixed top-1.5 md:top-2.5 left-1.5 md:left-2.5 right-1.5 md:right-2.5 z-30 pointer-events-none flex flex-col gap-1.5 md:gap-2 safe-top safe-x">
+      {/* === COMPACT SINGLE-ROW IPHONE / MOBILE TOPBAR (< md) — leaves 85%+ of 3D tower unobstructed! === */}
+      <div className="flex md:hidden items-center justify-between gap-1 pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2 py-1" ref={mobileMenuRef}>
+        <div className="flex items-center gap-1.5 min-w-0">
+          {/* Compact Star / TOWER pill */}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            className="px-1.5 py-0.5 rounded-xl bg-amber-200 border border-slate-800 text-slate-950 text-[11px] font-black flex items-center gap-0.5 shrink-0"
+          >
+            {metrics.towerRating ? (
+              <span>👑</span>
+            ) : (
+              <>
+                <Star className="w-3 h-3 fill-amber-400 text-slate-900" />
+                <span className="tabular-nums">{stars}</span>
+              </>
+            )}
+          </button>
+
+          {/* Compact Funds */}
+          <span className="px-1.5 py-0.5 rounded-xl bg-emerald-100 border border-slate-800/30 text-emerald-950 text-[11px] font-black tabular-nums whitespace-nowrap">
+            {sandboxMode ? "∞" : formatCompactMoney(funds)}
+          </span>
+
+          {/* Compact Population */}
+          <span className="px-1.5 py-0.5 rounded-xl bg-sky-100 border border-slate-800/30 text-sky-950 text-[11px] font-extrabold tabular-nums flex items-center gap-0.5 whitespace-nowrap">
+            <Users className="w-3 h-3 text-sky-700" />
+            {metrics.population}
+          </span>
+
+          {/* Compact Clock + Weather icon */}
+          <span className="text-[11px] font-extrabold text-slate-700 tabular-nums whitespace-nowrap">
+            {WEATHER_PILL_META[metrics.weather ?? "sunny"].icon} {formatClock(timeMinutes)}
+          </span>
+        </div>
+
+        {/* Right Compact Action Icons: 1-tap Speed Cycle, Share Postcard, Menu Drawer */}
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={cycleMobileSpeed}
+            aria-label={speed === 0 ? t(language, "pause") : `${speed}x`}
+            className={`toon-btn rounded-xl px-2 py-1 text-[11px] font-black tabular-nums ${
+              speed === 0 ? "bg-rose-400 text-white" : "bg-sky-300 text-slate-950"
+            }`}
+          >
+            {speed === 0 ? "⏸" : `${speed}×`}
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenShare?.()}
+            aria-label={t(language, "shareModalTitle")}
+            className="toon-btn rounded-xl p-1.5 bg-pink-200 text-pink-950"
+          >
+            <Camera className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            aria-label={t(language, "towerMenu")}
+            aria-expanded={mobileMenuOpen}
+            className={`toon-btn rounded-xl p-1.5 ${
+              mobileMenuOpen ? "bg-amber-300 text-slate-950" : "bg-white text-slate-900"
+            }`}
+          >
+            {mobileMenuOpen ? <X className="w-3.5 h-3.5" /> : <Menu className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+
+        {/* Compact Mobile Quick Menu Sheet (drops cleanly under the 44px bar) */}
+        {mobileMenuOpen && (
+          <div className="fixed top-14 left-2 right-2 z-50 toon-panel bg-[#fffdf7] rounded-2xl p-3 space-y-2.5 max-h-[72dvh] overflow-y-auto text-xs text-slate-800">
+            {/* Live Status Summary Strip */}
+            <div className="grid grid-cols-3 gap-1.5 text-center">
+              <div className="rounded-xl bg-amber-50 border border-amber-300 py-1 px-1.5">
+                <div className="text-[10px] font-bold text-slate-500">{seasonIcon} {yearQuarterLabel}</div>
+                <div className="font-black text-slate-900 tabular-nums">
+                  {language === "zh" ? `第${day}天` : `Day ${day}`} ({formatDayOfWeek(day, language)})
+                </div>
+              </div>
+              <div className="rounded-xl bg-emerald-50 border border-emerald-300 py-1 px-1.5">
+                <div className="text-[10px] font-bold text-slate-500">{t(language, "happiness")}</div>
+                <div className="font-black text-emerald-800 tabular-nums">
+                  {Math.round(metrics.avgSatisfaction)}% · {metrics.efficiencyGrade}
+                </div>
+              </div>
+              <div className="rounded-xl bg-sky-50 border border-sky-300 py-1 px-1.5">
+                <div className="text-[10px] font-bold text-slate-500">{t(language, "powerGrid")}</div>
+                <div className="font-black text-sky-900 tabular-nums">
+                  ⚡ {metrics.powerSatisfaction}% · {metrics.netCashflow >= 0 ? "+" : ""}{formatCompactMoney(metrics.netCashflow)}
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Action Grid */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  toggleSandbox();
+                  setMobileMenuOpen(false);
+                }}
+                className={`toon-btn rounded-xl py-1.5 px-2 text-[11px] font-extrabold flex items-center justify-center gap-1 ${
+                  sandboxMode ? "bg-violet-500 text-white" : "bg-white text-slate-800"
+                }`}
+              >
+                <InfinityIcon className="w-3.5 h-3.5" />
+                <span>{t(language, "sandbox")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  toggleDashboard();
+                  setMobileMenuOpen(false);
+                }}
+                className={`toon-btn rounded-xl py-1.5 px-2 text-[11px] font-extrabold flex items-center justify-center gap-1 ${
+                  showDashboard ? "bg-indigo-500 text-white" : "bg-white text-slate-800"
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>{t(language, "analytics")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSaveModal(true);
+                  setMobileMenuOpen(false);
+                }}
+                className="toon-btn rounded-xl py-1.5 px-2 text-[11px] font-extrabold bg-emerald-100 text-emerald-950 flex items-center justify-center gap-1"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{t(language, "savesBtn")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleMute()}
+                className={`toon-btn rounded-xl py-1.5 px-2 text-[11px] font-extrabold flex items-center justify-center gap-1 ${
+                  muted ? "bg-rose-100 text-rose-800" : "bg-white text-slate-800"
+                }`}
+              >
+                {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                <span>{muted ? t(language, "unmute") : t(language, "mute")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLanguage(language === "en" ? "zh" : "en")}
+                className="toon-btn rounded-xl py-1.5 px-2 text-[11px] font-extrabold bg-white text-slate-900 flex items-center justify-center gap-1"
+              >
+                <Languages className="w-3.5 h-3.5 text-indigo-600" />
+                <span>{language === "en" ? "繁體中文" : "English"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHelp(true);
+                  setMobileMenuOpen(false);
+                }}
+                className="toon-btn rounded-xl py-1.5 px-2 text-[11px] font-extrabold bg-amber-200 text-slate-950 flex items-center justify-center gap-1"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>{t(language, "help")}</span>
+              </button>
+            </div>
+
+            {/* VIP Star Upgrade Button when eligible */}
+            {nextStarReq && (
+              <button
+                type="button"
+                disabled={vipInspection.active}
+                onClick={() => {
+                  triggerVipInspection();
+                  setMobileMenuOpen(false);
+                }}
+                className="toon-btn w-full rounded-xl py-1.5 px-2.5 bg-gradient-to-r from-amber-300 to-yellow-300 text-slate-950 text-[11px] font-black flex items-center justify-center gap-1.5"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                <span>
+                  {t(language, "callVipBtn")} ({stars}★ → {nextStarReq.star}★)
+                </span>
+              </button>
+            )}
+
+            {/* Iconic 10F Example Towers + Demo / Fresh */}
+            <div className="pt-1.5 border-t border-slate-200 space-y-1.5">
+              <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                🏙️ {t(language, "exampleTowersHeader")}
+              </div>
+              <div className="grid grid-cols-1 gap-1.5">
+                {EXAMPLE_TOWERS.map((ex) => (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    onClick={() => {
+                      loadExampleTower(ex.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className="toon-btn w-full rounded-xl px-2.5 py-1.5 bg-white hover:bg-amber-50 text-left flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-extrabold text-[11px] text-slate-900 truncate">
+                        {language === "zh" ? ex.nameZh : ex.nameEn}
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">
+                        {language === "zh" ? ex.subtitleZh : ex.subtitleEn}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[9px] font-black border shrink-0 ${PROVIDER_BADGE_STYLES[ex.provider]}`}
+                    >
+                      {ex.provider}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    loadDemoTower();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="toon-btn rounded-xl py-1.5 px-2 bg-sky-100 text-sky-950 text-[11px] font-extrabold"
+                >
+                  {t(language, "demoTower")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    startFreshTower();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="toon-btn rounded-xl py-1.5 px-2 bg-slate-100 text-slate-900 text-[11px] font-extrabold"
+                >
+                  {t(language, "newTower")}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* === FULL DESKTOP TOPBAR (md+) — preserved intact! === */}
+      <div className="hidden md:flex w-full flex-wrap items-start justify-between gap-2">
       {/* Left Cluster: Brand, Stars, Cash */}
       <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-full">
         {/* Brand Badge */}

@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 import { Plus_Jakarta_Sans, Noto_Sans_TC } from "next/font/google";
 
@@ -32,7 +33,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${jakarta.variable} ${noto.variable}`}>
-      <body className="antialiased overflow-hidden touch-manipulation">{children}</body>
+      <body className="antialiased overflow-hidden touch-manipulation">
+        {children}
+        <Analytics />
+      </body>
     </html>
   );
 }

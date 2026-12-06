@@ -1,7 +1,7 @@
 import { createInitialContracts, createInitialVipInspection } from "../constants";
 import { assignLiftBanks, computeCarRoadPath, updateRoomConnectivity } from "../pathfinding";
 import { makeLiftShaft, makeRoom, type PresetTowerState } from "../presets";
-import { computeMetrics, createNotification, getCarParkingSlotPos, makePerson, nextEntityId, STREET_IN_Z, STREET_START_X } from "../simulation";
+import { computeMetrics, createNotification, getCarParkingSlotPos, makePerson, nextEntityId, RAMP_X, STREET_IN_Z, STREET_START_X } from "../simulation";
 import type { CarAgent, PersonAgent, RoomInstance, RoomType } from "../types";
 
 /** Hong Kong IFC and the Four Seasons, arranged around a continuous concourse. */
@@ -48,8 +48,8 @@ export function createHkIfcTowerState(): PresetTowerState {
     add("road", -2, c, 6);
   }
   for (const f of [-2, -1]) for (const c of [0, 2, 4, 6, 8, 10, 12]) add("carpark", f, c, 7);
-  add("metro", -2, 0, 1); add("corridor", -2, 0, 3); add("utility", -2, 7, 2); add("utility", -2, 11, 1);
-  add("utility", -1, 0, 2); add("utility", -1, 7, 2); add("utility", -1, 11, 1);
+  add("metro", -2, 0, 1); add("corridor", -2, 0, 3); add("security", -2, 7, 2); add("security", -2, 11, 1);
+  add("security", -1, 0, 2); add("security", -1, 7, 2); add("security", -1, 11, 1);
   add("mall", 0, 0, 2, 0); add("mall", 0, 7, 2, 1); add("hotel_counter", 0, 11, 2);
   add("stairs", 0, 6, 5); add("stairs", 0, 11, 5);
   for (const c of [3,4,5,7,8,9,10]) add("garden", 0, c, 5);
@@ -72,6 +72,9 @@ export function createHkIfcTowerState(): PresetTowerState {
   }
   add("hotel_restaurant", 9, 0, 2); add("helipad", 9, 10, 5);
   for (const c of [3,4,5,6,7,8,9]) add("garden", 9, c, 5);
+  for (const ramp of rooms) {
+    if (ramp.type === "car_ramp" && ramp.width >= ramp.depth && ramp.facing !== "w") ramp.facing = "e";
+  }
   const connectedRooms = updateRoomConnectivity(rooms, lifts);
   const lobby = connectedRooms.find((r) => r.floor === 0 && r.type === "lobby")!;
   const destinations = connectedRooms.filter((r) => r.connected && ["commercial", "mall", "foodcourt", "residential"].includes(r.type));
@@ -87,7 +90,8 @@ export function createHkIfcTowerState(): PresetTowerState {
     const path = computeCarRoadPath(bay, connectedRooms, plotBounds);
     if (!path) continue;
     const pos = getCarParkingSlotPos(bay, 0);
-    cars.push({ id: nextEntityId("car"), color: "#38bdf8", style: "sedan", state: "arriving", x: STREET_START_X - cars.length * 4, y: 0, z: STREET_IN_Z, rotationY: -Math.PI / 2, parkedRoomId: bay.id, parkedFloor: bay.floor, parkedCol: pos.col, parkedRow: pos.row, slotIndex: 0, ownerPersonId: null, progress: 0, roadPath: path });
+    const progress = 0.04 + cars.length * 0.2;
+    cars.push({ id: nextEntityId("car"), color: "#38bdf8", style: "sedan", state: "arriving", x: STREET_START_X + (RAMP_X - STREET_START_X) * progress, y: 0, z: STREET_IN_Z, rotationY: Math.PI, parkedRoomId: bay.id, parkedFloor: bay.floor, parkedCol: pos.col, parkedRow: pos.row, slotIndex: 0, ownerPersonId: null, progress, roadPath: path });
   }
   const metrics = computeMetrics(connectedRooms, lifts, people, cars, undefined, 480, 1, 4);
   return { funds: 185000, day: 1, timeMinutes: 480, stars: 4, sandboxMode: false, plotBounds, rooms: connectedRooms, lifts, people, cars, metrics, telemetryHistory: [], contracts: createInitialContracts(), vipInspection: createInitialVipInspection(), visualEffects: [], notifications: [createNotification("info", "Welcome to Hong Kong IFC and the Four Seasons! Connect finance, shopping and hospitality across the harbourfront.", "歡迎來到香港國際金融中心及四季酒店！連接金融、購物與酒店，打造繁盛的海濱地標。") ] };

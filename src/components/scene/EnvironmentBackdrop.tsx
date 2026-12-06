@@ -4,7 +4,8 @@ import React, { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
-  B1_CAR_GATE_ROW,
+  B1_CAR_IN_ROW,
+  B1_CAR_OUT_ROW,
   FLOOR_HEIGHT,
   INITIAL_PLOT_BOUNDS,
   MIN_FLOOR,
@@ -119,6 +120,8 @@ function CartoonTree({ spec, toonMap }: { spec: TreeSpec; toonMap: THREE.DataTex
 export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
   const toonMap = useMemo(() => getToonGradientMap(), []);
   const pSignTex = useMemo(() => getBadgeTexture("P", "#0284c7", "#ffffff", "#e0f2fe"), []);
+  const inSignTex = useMemo(() => getBadgeTexture("IN", "#16a34a", "#ffffff", "#bbf7d0"), []);
+  const outSignTex = useMemo(() => getBadgeTexture("OUT", "#dc2626", "#ffffff", "#fecaca"), []);
   const plotBounds = useGameStore((s) => s.plotBounds) ?? INITIAL_PLOT_BOUNDS;
   // Primitive selector: only re-renders when the main entrance column actually moves
   const entranceCol = useGameStore((s) => getMainEntranceLobby(s.rooms)?.col ?? 4);
@@ -133,22 +136,27 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
   const pitD = frame.d;
   const pitCX = frame.cx;
   const pitCZ = frame.cz;
-  const RAMP_X = pitMinX - 2.5;
-  // B1 West Gate portal row: the ramp lands & the retaining wall opens right here
-  const gateZ = rowToWorldZ(B1_CAR_GATE_ROW);
-  const gateOpenZ = gateZ + 0.5;
+  // Two-lane West ramp: east lane = IN (descending), west lane = OUT (ascending)
+  const RAMP_LANE_W = TILE_SIZE;
+  const RAMP_HALF = RAMP_LANE_W + 0.25; // half-width incl. curbs
+  const RAMP_X = pitMinX - RAMP_HALF - 0.6;
+  // B1 West Gate portal spans BOTH rows: B1_CAR_IN_ROW (IN) + B1_CAR_OUT_ROW (OUT)
+  const gateInZ = rowToWorldZ(B1_CAR_IN_ROW);
+  const gateOutZ = rowToWorldZ(B1_CAR_OUT_ROW);
+  const gateOpenZ = (gateInZ + gateOutZ) / 2;
+  const gateOpenHalf = Math.abs(gateOutZ - gateInZ) / 2 + TILE_SIZE / 2 + 0.1;
   const visibleTrees = useMemo(
     () =>
       TREES.filter(
         (t) =>
           !(
-            t.x > pitMinX - 2.2 - 3.5 &&
+            t.x > RAMP_X - RAMP_HALF - 2.2 &&
             t.x < pitMaxX + 2.2 &&
             t.z > pitMinZ - 2.2 &&
             t.z < pitMaxZ + 2.2
           ),
       ),
-    [pitMinX, pitMaxX, pitMinZ, pitMaxZ],
+    [pitMinX, pitMaxX, pitMinZ, pitMaxZ, RAMP_X, RAMP_HALF],
   );
 
   const cloudRefs = useRef<(THREE.Group | null)[]>([]);
@@ -274,17 +282,18 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
   const sideDepth = frontEdgeZ - (pitMinZ - 0.3);
   const sideCenterZ = (pitMinZ - 0.3 + frontEdgeZ) / 2;
   // Leave the western ramp and its basement entrance open to the sky (strips between ramp & pit).
-  const westStripW = pitMinX - 0.35 - (RAMP_X + 1.7);
-  const westStripX = (RAMP_X + 1.7 + pitMinX - 0.35) / 2;
-  const northStripD = gateOpenZ - 1.8 - (pitMinZ - 0.3);
+  const rampOuterW = RAMP_HALF + 0.3;
+  const westStripW = pitMinX - 0.35 - (RAMP_X + rampOuterW);
+  const westStripX = (RAMP_X + rampOuterW + pitMinX - 0.35) / 2;
+  const northStripD = gateOpenZ - gateOpenHalf - (pitMinZ - 0.3);
   const westTerrainRects = [
-    { x: (-islandHalfW + RAMP_X - 1.7) / 2, z: sideCenterZ, w: islandHalfW + RAMP_X - 1.7, d: sideDepth },
-    { x: westStripX, z: (pitMinZ - 0.3 + gateOpenZ - 1.8) / 2, w: westStripW, d: northStripD },
+    { x: (-islandHalfW + RAMP_X - rampOuterW) / 2, z: sideCenterZ, w: islandHalfW + RAMP_X - rampOuterW, d: sideDepth },
+    { x: westStripX, z: (pitMinZ - 0.3 + gateOpenZ - gateOpenHalf) / 2, w: westStripW, d: northStripD },
     { x: westStripX, z: (ROAD_Z + frontEdgeZ) / 2, w: westStripW, d: frontEdgeZ - ROAD_Z },
   ].filter((r) => r.w > 0.05 && r.d > 0.05);
   const westWallSegments = [
-    { z0: pitMinZ - 0.18, z1: gateOpenZ - 1.8 },
-    { z0: gateOpenZ + 1.8, z1: pitMaxZ + 0.18 },
+    { z0: pitMinZ - 0.18, z1: gateOpenZ - gateOpenHalf },
+    { z0: gateOpenZ + gateOpenHalf, z1: pitMaxZ + 0.18 },
   ].filter((seg) => seg.z1 - seg.z0 > 0.05);
 
   return (
@@ -450,30 +459,53 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
         </group>
       ))}
 
-      {/* === 4. WEST-SIDE CAR PARK RAMP & ENTRANCE GATE (X = -TOWER_WIDTH/2 - 2.6) === */}
+      {/* === 4. WEST-SIDE TWO-LANE CAR PARK RAMP: IN (east lane, descending) / OUT (west lane, ascending) === */}
       <group position={[RAMP_X, 0, 0]}>
-        {/* Approach driveway connecting South road (Z=11.4) to ramp crest (Z=8.4) */}
+        {/* Approach driveway connecting the South road to the ramp crest */}
         <mesh position={[0, -0.05, (ROAD_Z + rampCrestZ) / 2]} receiveShadow>
-          <boxGeometry args={[3.0, 0.18, ROAD_Z - rampCrestZ + 0.2]} />
+          <boxGeometry args={[RAMP_HALF * 2 + 0.2, 0.18, ROAD_Z - rampCrestZ + 0.2]} />
           <meshToonMaterial color="#64748b" gradientMap={toonMap} />
         </mesh>
-        {/* Sloped ramp descending into basement B1 */}
+        {/* Wide dual-lane sloped ramp descending into basement B1 */}
         <mesh
           position={[0, -FLOOR_HEIGHT / 2 - 0.05, rampMidZ]}
           rotation={[-rampAngle, 0, 0]}
           receiveShadow
           castShadow
         >
-          <boxGeometry args={[2.8, 0.22, rampLength]} />
+          <boxGeometry args={[RAMP_HALF * 2, 0.22, rampLength]} />
           <meshToonMaterial color="#64748b" gradientMap={toonMap} />
         </mesh>
-        {/* Yellow center guide line on ramp */}
-        <mesh position={[0, -FLOOR_HEIGHT / 2 + 0.07, rampMidZ]} rotation={[-rampAngle, 0, 0]}>
-          <boxGeometry args={[0.16, 0.03, rampLength - 0.7]} />
-          <meshToonMaterial color="#facc15" gradientMap={toonMap} />
-        </mesh>
-        {/* Left & Right safety curbs along ramp */}
-        {[-1.38, 1.38].map((cx) => (
+        {/* Painted surface details on the slope (local +Z = uphill toward the crest) */}
+        <group position={[0, -FLOOR_HEIGHT / 2 - 0.05, rampMidZ]} rotation={[-rampAngle, 0, 0]}>
+          {/* Yellow double centre lane divider separating inbound & outbound traffic */}
+          {[-0.09, 0.09].map((dx) => (
+            <mesh key={`div-${dx}`} position={[dx, 0.125, 0]}>
+              <boxGeometry args={[0.08, 0.03, rampLength - 0.5]} />
+              <meshToonMaterial color="#facc15" gradientMap={toonMap} />
+            </mesh>
+          ))}
+          {/* Lane chevrons: IN (east) points downhill, OUT (west) points uphill */}
+          {[-0.28, 0.0, 0.28].map((t) =>
+            ([
+              { lx: RAMP_LANE_W / 2, dir: -1, c: "#4ade80" },
+              { lx: -RAMP_LANE_W / 2, dir: 1, c: "#f87171" },
+            ] as const).map(({ lx, dir, c }) =>
+              [-1, 1].map((sd) => (
+                <mesh
+                  key={`chev-${t}-${lx}-${sd}`}
+                  position={[lx + sd * 0.2, 0.125, t * rampLength - dir * 0.2]}
+                  rotation={[0, -dir * sd * (Math.PI / 4), 0]}
+                >
+                  <boxGeometry args={[0.1, 0.025, 0.62]} />
+                  <meshToonMaterial color={c} gradientMap={toonMap} />
+                </mesh>
+              )),
+            ),
+          )}
+        </group>
+        {/* Left & Right safety curbs along the ramp */}
+        {[-RAMP_HALF, RAMP_HALF].map((cx) => (
           <mesh
             key={`rcurb-${cx}`}
             position={[cx, -FLOOR_HEIGHT / 2 + 0.12, rampMidZ]}
@@ -485,49 +517,95 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
           </mesh>
         ))}
 
-        {/* Striped Yellow/Black Parking Gate Archway at crest of ramp */}
+        {/* Dual entry/exit boom-barrier gantry at the ramp crest */}
         <group position={[0, 0, rampCrestZ]}>
-          <mesh position={[-1.52, 1.15, 0]} castShadow>
-            <boxGeometry args={[0.26, 2.3, 0.26]} />
-            <meshToonMaterial color="#334155" gradientMap={toonMap} />
-          </mesh>
-          <mesh position={[1.52, 1.15, 0]} castShadow>
-            <boxGeometry args={[0.26, 2.3, 0.26]} />
-            <meshToonMaterial color="#334155" gradientMap={toonMap} />
-          </mesh>
-          {[-1.2, -0.6, 0, 0.6, 1.2].map((sx, idx) => (
-            <mesh key={`haz-${idx}`} position={[sx, 2.15, 0]} castShadow>
-              <boxGeometry args={[0.58, 0.34, 0.32]} />
-              <meshToonMaterial
-                color={idx % 2 === 0 ? "#facc15" : "#1e293b"}
-                gradientMap={toonMap}
-              />
+          {[-(RAMP_HALF + 0.12), 0, RAMP_HALF + 0.12].map((px) => (
+            <mesh key={`gpost-${px}`} position={[px, 1.15, 0]} castShadow>
+              <boxGeometry args={[px === 0 ? 0.34 : 0.26, 2.3, 0.26]} />
+              <meshToonMaterial color="#334155" gradientMap={toonMap} />
             </mesh>
           ))}
-          <mesh position={[-0.35, 0.95, 0.22]} rotation={[0, 0, 0.28]} castShadow>
-            <boxGeometry args={[2.1, 0.1, 0.08]} />
+          {Array.from({ length: 8 }, (_, idx) => {
+            const segW = (RAMP_HALF * 2 + 0.24) / 8;
+            return (
+              <mesh key={`haz-${idx}`} position={[-(RAMP_HALF + 0.12) + segW * (idx + 0.5), 2.15, 0]} castShadow>
+                <boxGeometry args={[segW, 0.34, 0.32]} />
+                <meshToonMaterial color={idx % 2 === 0 ? "#facc15" : "#1e293b"} gradientMap={toonMap} />
+              </mesh>
+            );
+          })}
+          {/* Ticket / ANPR booths beside each lane */}
+          {[-1, 1].map((side) => (
+            <mesh key={`booth-${side}`} position={[side * 0.42, 0.45, side * 0.35]} castShadow>
+              <boxGeometry args={[0.36, 0.9, 0.36]} />
+              <meshToonMaterial color={side > 0 ? "#16a34a" : "#dc2626"} gradientMap={toonMap} />
+            </mesh>
+          ))}
+          {/* IN boom (east lane, entry side) & OUT boom (west lane, exit side), half-raised */}
+          <mesh position={[RAMP_LANE_W / 2 + 0.1, 0.95, 0.22]} rotation={[0, 0, -0.28]} castShadow>
+            <boxGeometry args={[RAMP_LANE_W - 0.3, 0.1, 0.08]} />
+            <meshToonMaterial color="#22c55e" gradientMap={toonMap} />
+          </mesh>
+          <mesh position={[-RAMP_LANE_W / 2 - 0.1, 0.95, -0.22]} rotation={[0, 0, 0.28]} castShadow>
+            <boxGeometry args={[RAMP_LANE_W - 0.3, 0.1, 0.08]} />
             <meshToonMaterial color="#ef4444" gradientMap={toonMap} />
           </mesh>
+          {/* Overhead P + IN / OUT signage */}
           <mesh position={[0, 2.85, 0.04]} castShadow>
-            <boxGeometry args={[1.35, 0.72, 0.14]} />
+            <boxGeometry args={[1.0, 0.62, 0.14]} />
             <meshToonMaterial color="#0284c7" gradientMap={toonMap} />
           </mesh>
           {pSignTex && (
             <mesh position={[0, 2.85, 0.12]}>
-              <planeGeometry args={[1.25, 0.64]} />
+              <planeGeometry args={[0.9, 0.54]} />
               <meshBasicMaterial map={pSignTex} transparent />
+            </mesh>
+          )}
+          {inSignTex && (
+            <mesh position={[RAMP_LANE_W / 2, 2.65, 0.18]}>
+              <planeGeometry args={[1.1, 0.48]} />
+              <meshBasicMaterial map={inSignTex} transparent />
+            </mesh>
+          )}
+          {outSignTex && (
+            <mesh position={[-RAMP_LANE_W / 2, 2.65, 0.18]}>
+              <planeGeometry args={[1.2, 0.48]} />
+              <meshBasicMaterial map={outSignTex} transparent />
             </mesh>
           )}
         </group>
 
-        {/* Basement B1 horizontal tunnel connector into West side of tower */}
-        <mesh position={[1.3, -FLOOR_HEIGHT - 0.05, gateOpenZ]} receiveShadow>
-          <boxGeometry args={[4.8, 0.2, 3.2]} />
-          <meshToonMaterial color="#64748b" gradientMap={toonMap} />
-        </mesh>
+        {/* Basement B1 two-lane tunnel connector into the West IN (row 5) & OUT (row 6) portals */}
+        <group position={[0, 0, gateOpenZ]}>
+          <mesh position={[(pitMinX + 0.4 - RAMP_X - RAMP_HALF) / 2, -FLOOR_HEIGHT - 0.05, 0]} receiveShadow>
+            <boxGeometry args={[pitMinX + 0.4 - RAMP_X + RAMP_HALF, 0.2, gateOpenHalf * 2]} />
+            <meshToonMaterial color="#64748b" gradientMap={toonMap} />
+          </mesh>
+          {/* Yellow lane divider between IN (north) and OUT (south) tunnel lanes */}
+          <mesh position={[(pitMinX - RAMP_X) / 2 + 0.2, -FLOOR_HEIGHT + 0.06, 0]}>
+            <boxGeometry args={[pitMinX - RAMP_X - 0.4, 0.03, 0.12]} />
+            <meshToonMaterial color="#facc15" gradientMap={toonMap} />
+          </mesh>
+          {/* Lane arrows on the tunnel floor: IN heads east (+X), OUT heads west (-X) */}
+          {([
+            { lz: gateInZ - gateOpenZ, dir: 1, c: "#4ade80" },
+            { lz: gateOutZ - gateOpenZ, dir: -1, c: "#f87171" },
+          ] as const).map(({ lz, dir, c }) =>
+            [-1, 1].map((sd) => (
+              <mesh
+                key={`tarrow-${lz}-${sd}`}
+                position={[pitMinX - RAMP_X - 1.0 - dir * 0.18, -FLOOR_HEIGHT + 0.06, lz + sd * 0.18]}
+                rotation={[0, dir * sd * (Math.PI / 4), 0]}
+              >
+                <boxGeometry args={[0.6, 0.03, 0.1]} />
+                <meshToonMaterial color={c} gradientMap={toonMap} />
+              </mesh>
+            )),
+          )}
+        </group>
         {/* Lower B2 connector apron */}
         <mesh position={[1.3, -FLOOR_HEIGHT * 2 - 0.05, gateOpenZ]} receiveShadow>
-          <boxGeometry args={[4.8, 0.2, 3.2]} />
+          <boxGeometry args={[4.8, 0.2, gateOpenHalf * 2]} />
           <meshToonMaterial color="#475569" gradientMap={toonMap} />
         </mesh>
       </group>

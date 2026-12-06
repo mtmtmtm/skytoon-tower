@@ -4,7 +4,6 @@ import {
   resetAudioState,
   setAmbientAudio,
   unlockAudio,
-  updateCrowdAudio,
   updateLiftMotorAudio,
 } from "../audio";
 
@@ -193,10 +192,10 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
   it("throttles lift_ding and lift_full with cooldown windows", () => {
     installMockAudioContext();
 
-    // First lift_ding plays (3 harmonic oscillators)
+    // First lift_ding: F#6 bell + 2.0x / 2.76x partials + door-latch click
     playSound("lift_ding", false, 0.8);
     const afterFirstDing = activeCtx!.oscillators.length;
-    expect(afterFirstDing).toBe(3);
+    expect(afterFirstDing).toBe(4);
 
     // Immediate second lift_ding is throttled
     playSound("lift_ding", false, 0.8);
@@ -207,7 +206,7 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
     playSound("lift_ding", false, 0.8);
     expect(activeCtx!.oscillators.length).toBe(afterFirstDing * 2);
 
-    // First lift_full plays (2 square-wave beeps)
+    // First lift_full plays a soft low double-knock (2 short clicks)
     const beforeFull = activeCtx!.oscillators.length;
     playSound("lift_full", false, 0.8);
     expect(activeCtx!.oscillators.length).toBe(beforeFull + 2);
@@ -257,27 +256,33 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
     }
   });
 
-  it("drives mechanical lift motor sound when moving and stops cleanly when idle", () => {
+  it("ticks a relay click on lift start and stop and never starts a motor drone", () => {
     installMockAudioContext();
+
+    updateLiftMotorAudio(2, 0.8, true, 0.85);
+    updateLiftMotorAudio(1, 0.4, false, 0);
+    expect(activeCtx).toBeNull();
 
     updateLiftMotorAudio(1, 0.4, false, 0.85);
     expect(activeCtx).not.toBeNull();
-    // Relay click + motor sawtooth + gear triangle + pulley LFO
-    expect(activeCtx!.oscillators.length).toBeGreaterThanOrEqual(3);
-    expect(activeCtx!.bufferSources.length).toBe(1);
+    expect(activeCtx!.oscillators.length).toBe(1);
+    expect(activeCtx!.oscillators[0].type).toBe("sine");
+    expect(activeCtx!.bufferSources.length).toBe(0);
+    expect(activeCtx!.oscillators[0].start).toHaveBeenCalledTimes(1);
+    expect(activeCtx!.oscillators[0].stop).toHaveBeenCalledTimes(1);
 
-    // Modulating speed while moving reuses existing nodes without spawning duplicates
-    const countAfterStart = activeCtx!.oscillators.length;
+    // Speed changes while cars are already moving must not add a hum, buzz, or loop
     updateLiftMotorAudio(2, 0.95, false, 0.85);
-    expect(activeCtx!.oscillators.length).toBe(countAfterStart);
+    updateLiftMotorAudio(3, 0.2, false, 0.85);
+    expect(activeCtx!.oscillators.length).toBe(1);
+    expect(activeCtx!.bufferSources.length).toBe(0);
 
-    // Stopping all lifts cleanly fades out and stops motor oscillators
-    const motorOscs = activeCtx!.oscillators.slice(-3);
     updateLiftMotorAudio(0, 0, false, 0.85);
-    vi.advanceTimersByTime(200);
-    for (const osc of motorOscs) {
+    expect(activeCtx!.oscillators.length).toBe(2);
+    expect(activeCtx!.bufferSources.length).toBe(0);
+    for (const osc of activeCtx!.oscillators) {
       expect(osc.stop).toHaveBeenCalledTimes(1);
-      expect(osc.disconnect).toHaveBeenCalledTimes(1);
+      expect(osc.type).not.toBe("sawtooth");
     }
   });
 
@@ -420,40 +425,27 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
     expect(() => setAmbientAudio(false, true, 0)).not.toThrow();
     expect(() => updateLiftMotorAudio(2, 0.8, false, 0.85)).not.toThrow();
     expect(() => updateLiftMotorAudio(0, 0, true, 0)).not.toThrow();
-    expect(() => updateCrowdAudio(40, 1.1, false, 0.85)).not.toThrow();
-    expect(() => updateCrowdAudio(0, 1, true, 0)).not.toThrow();
   });
 
-  it("drives dynamic SimTower crowd murmur scaled by population and stops cleanly when idle or muted", () => {
+  it("plays the classic SimTower F#6 elevator bell and a door latch 40ms later", () => {
     installMockAudioContext();
 
-    // Below threshold or muted -> no crowd audio created
-    updateCrowdAudio(1, 1.0, false, 0.85);
-    updateCrowdAudio(45, 1.0, true, 0.85);
-    expect(activeCtx).toBeNull();
-
-    // Active crowd starts 1 looping pink-noise source, 3 voice-formant filters, and 2 organic LFOs
-    updateCrowdAudio(32, 1.1, false, 0.85);
+    playSound("lift_ding", false, 1);
     expect(activeCtx).not.toBeNull();
+    const freqs = activeCtx!.oscillators.map(
+      (osc) => osc.frequency.setValueAtTime.mock.calls[0][0] as number,
+    );
+    expect(freqs[0]).toBe(1480);
+    expect(freqs[1]).toBe(2960);
+    expect(freqs[2]).toBeCloseTo(1480 * 2.76, 5);
+    expect(activeCtx!.oscillators[0].start.mock.calls[0][0]).toBe(1);
+    expect(activeCtx!.oscillators[0].stop.mock.calls[0][0]).toBeCloseTo(1.67, 5);
+    const attackTime = activeCtx!.gains[0].gain.linearRampToValueAtTime.mock.calls[0][1] as number;
+    expect(attackTime).toBeCloseTo(1.002, 5);
+    expect(activeCtx!.oscillators[3].start.mock.calls[0][0]).toBeCloseTo(1.04, 5);
     expect(activeCtx!.bufferSources.length).toBe(1);
-    expect(activeCtx!.filters.length).toBe(3);
-    expect(activeCtx!.oscillators.length).toBe(2);
-
-    // Scaling up crowd reuses existing nodes without creating duplicates
-    updateCrowdAudio(90, 1.25, false, 0.85);
-    expect(activeCtx!.bufferSources.length).toBe(1);
-    expect(activeCtx!.oscillators.length).toBe(2);
-
-    // Stopping / pausing / muting cleanly fades out and stops all crowd nodes
-    const crowdOscs = [...activeCtx!.oscillators];
-    const crowdSrc = activeCtx!.bufferSources[0];
-    updateCrowdAudio(0, 1.0, false, 0.85);
-    vi.advanceTimersByTime(260);
-    expect(crowdSrc.stop).toHaveBeenCalledTimes(1);
-    for (const osc of crowdOscs) {
-      expect(osc.stop).toHaveBeenCalledTimes(1);
-      expect(osc.disconnect).toHaveBeenCalledTimes(1);
-    }
+    expect(activeCtx!.bufferSources[0].start.mock.calls[0][0]).toBeCloseTo(1.04, 5);
+    expect(activeCtx!.bufferSources[0].loop).toBe(false);
   });
 
   it("plays quarter_report, treasure, and santa_bells with mute, volume, cooldown, and reset", () => {

@@ -207,16 +207,6 @@ const TOOL_ITEMS: ToolItem[] = [
     minStars: ROOM_DEFS.toilet.minStars,
   },
   {
-    tool: "utility",
-    group: "services",
-    labelKey: "toolUtility",
-    shortcut: "U",
-    swatch: ROOM_DEFS.utility.color,
-    icon: <Zap className="w-4 h-4 text-emerald-950" />,
-    cost: ROOM_DEFS.utility.cost,
-    minStars: ROOM_DEFS.utility.minStars,
-  },
-  {
     tool: "housekeeping",
     group: "services",
     labelKey: "toolHousekeeping",

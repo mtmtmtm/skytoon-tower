@@ -107,7 +107,6 @@ function SceneAtmosphere() {
   useFrame((_, delta) => {
     const state = useGameStore.getState();
     const sky = getSkyPalette(state.timeMinutes);
-    const powerFactor = 0.55 + 0.45 * (state.metrics.powerSatisfaction / 100);
 
     const target = SEASON_GRADES[state.metrics.season ?? "spring"] ?? SEASON_GRADES.spring;
     const g = gradeRef.current;
@@ -154,19 +153,19 @@ function SceneAtmosphere() {
       hemiLightRef.current.color.set(sky.hemiSkyColor).lerp(g.hemi, g.hemiAmt * dayWeight);
       hemiLightRef.current.groundColor.set(sky.hemiGroundColor);
       // Keep tower interiors clearly readable even at night
-      hemiLightRef.current.intensity = sky.hemiIntensity + sky.nightGlow * 0.32 * powerFactor;
+      hemiLightRef.current.intensity = sky.hemiIntensity + sky.nightGlow * 0.32;
     }
 
     if (fillLightRef.current) {
       // Warm interior dollhouse fill switches on cleanly at night!
-      fillLightRef.current.intensity = 0.55 + sky.nightGlow * 0.85 * powerFactor;
+      fillLightRef.current.intensity = 0.55 + sky.nightGlow * 0.85;
       fillLightRef.current.color.set(sky.nightGlow > 0.2 ? "#fde68a" : "#fff7ed");
     }
 
     if (indoorNightLightRef.current) {
       const focusY = state.cutawayEnabled ? floorToWorldY(state.activeFloor) + 3.2 : 8.5;
       indoorNightLightRef.current.position.set(0, focusY, 4.5);
-      indoorNightLightRef.current.intensity = sky.nightGlow * 55 * powerFactor;
+      indoorNightLightRef.current.intensity = sky.nightGlow * 55;
     }
   });
 

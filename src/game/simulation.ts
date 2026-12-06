@@ -1,9 +1,10 @@
 import {
-  BASE_GRID_POWER_KW,
   DAYS_PER_QUARTER,
   getYearAndQuarter,
   getSeasonForQuarter,
   INITIAL_PLOT_BOUNDS,
+  B1_CAR_IN_ROW,
+  B1_CAR_OUT_ROW,
   isFootfallLeasedRoom,
   isStaffRole,
   RENT_TIER_META,
@@ -30,6 +31,7 @@ import {
 import {
   cellKey,
   computeCarRoadPath,
+  computeCarExitPath,
   computeRoute,
   doesLiftServeFloor,
   getLiftDoorCell,
@@ -459,21 +461,11 @@ export function computeMetrics(
     residents = people.filter((p) => p.role === "resident").length,
     shoppers = people.length - workers - residents;
 
-  // Power supply & demand (Factorio power satisfaction mechanic)
-  const powerSupplyKw =
-    BASE_GRID_POWER_KW +
-    rooms.reduce((sum, r) => sum + (ROOM_DEFS[r.type].powerSupplyKw ?? 0), 0);
-  const powerDemandKw =
-    rooms.reduce((sum, r) => sum + ROOM_DEFS[r.type].powerDrawKw, 0) +
-    lifts.reduce((sum, l) => sum + LIFT_DEFS[l.type].powerDrawKw, 0);
-  const powerSatisfaction =
-    powerDemandKw <= 0
-      ? 100
-      : Math.min(100, Math.round((powerSupplyKw / powerDemandKw) * 100));
-  const powerMultiplier = 0.6 + 0.4 * (powerSatisfaction / 100);
+  const powerSupplyKw = 0, powerDemandKw = 0, powerSatisfaction = 100;
+  const powerMultiplier = 1;
 
   const tenants = rooms.filter(
-    (r) => !ROOM_DEFS[r.type].walkable && r.type !== "utility",
+    (r) => !ROOM_DEFS[r.type].walkable,
   );
   const synergyTenants = tenants.filter(
     (r) =>
@@ -554,10 +546,10 @@ export function computeMetrics(
   );
 
   // Factorio-style composite Tower Efficiency Score (0..100)
-  const powerPart = 0.25 * powerSatisfaction;
-  const waitPart = 35 * Math.max(0, 1 - avgLiftWaitSec / 30);
+
+  const waitPart = 40 * Math.max(0, 1 - avgLiftWaitSec / 30);
   const synergyPart =
-    25 *
+    35 *
     Math.min(
       1,
       Math.max(
@@ -565,9 +557,9 @@ export function computeMetrics(
         (avgSatisfaction + avgSynergyBonus - disconnectedRooms * 8) / 100,
       ),
     );
-  const flowPart = 15 * Math.max(0, 1 - maxQueueLength / 18);
+  const flowPart = 25 * Math.max(0, 1 - maxQueueLength / 18);
   const efficiencyScore = Math.round(
-    Math.max(0, Math.min(100, powerPart + waitPart + synergyPart + flowPart)),
+    Math.max(0, Math.min(100, waitPart + synergyPart + flowPart)),
   );
   const efficiencyGrade = getEfficiencyGrade(efficiencyScore);
 
@@ -728,16 +720,8 @@ export function stepSimulation(
   let servedToday = state.metrics.servedToday,
     angryLeaversToday = state.metrics.angryLeaversToday;
 
-  // Power satisfaction ratio affects lift speed & rent efficiency
-  const powerSupplyKw =
-    BASE_GRID_POWER_KW +
-    rooms.reduce((sum, r) => sum + (ROOM_DEFS[r.type].powerSupplyKw ?? 0), 0);
-  const powerDemandKw =
-    rooms.reduce((sum, r) => sum + ROOM_DEFS[r.type].powerDrawKw, 0) +
-    lifts.reduce((sum, l) => sum + LIFT_DEFS[l.type].powerDrawKw, 0);
-  const powerRatio =
-    powerDemandKw <= 0 ? 1 : Math.min(1, powerSupplyKw / powerDemandKw);
-  const liftPowerSpeedFactor = 0.55 + 0.45 * powerRatio;
+  const powerRatio = 1;
+  const liftPowerSpeedFactor = 1;
 
   if (timeMinutes >= 1440) {
     timeMinutes -= 1440;
@@ -1768,18 +1752,19 @@ export function stepSimulation(
     }
   }
 
-  // Road/ramp car movement (follows real 2D connected basement roads from B1 West Car Gate!)
+  // Road/ramp car movement (follows real 2D connected basement roads from two-tile B1 West Car Gate!)
   const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-  const gateWorldX = colToWorldX(plotBounds.minCol) - TILE_WIDTH * 0.65;
-  const gateWorldZ = rowToWorldZ(5);
-  const rampPortalX = gateWorldX - 2.2;
+  const pitMinX = colToWorldX(plotBounds.minCol) - TILE_WIDTH / 2;
+  const rampCenterX = pitMinX - TILE_WIDTH - 0.85;
+  const rampInX = rampCenterX + TILE_WIDTH * 0.5;   // East lane of dual outdoor ramp = IN (descending)
+  const rampOutX = rampCenterX - TILE_WIDTH * 0.5;  // West lane of dual outdoor ramp = OUT (ascending)
+  const gateWorldZ = rowToWorldZ(B1_CAR_IN_ROW);
+  const exitWorldZ = rowToWorldZ(B1_CAR_OUT_ROW);
   for (const car of cars) {
-    const room = car.parkedRoomId ? roomMap.get(car.parkedRoomId) : undefined;
-    if (!room) {
-      car.state = "leaving";
-      car.progress += dt / 8;
-      continue;
-    }
+    const existingRoom = car.parkedRoomId ? roomMap.get(car.parkedRoomId) : undefined;
+    const room = existingRoom ?? ({ id: car.parkedRoomId ?? car.id, type: "carpark", floor: car.parkedFloor, col: car.parkedCol, row: car.parkedRow, width: 1, depth: 1, facing: "s" } as RoomInstance);
+    if (!existingRoom && car.state !== "leaving") { car.state = "leaving"; car.progress = 0; }
+    const old = { x: car.x, y: car.y, z: car.z, rotationY: car.rotationY, progress: car.progress, state: car.state };
     const slot = getCarParkingSlotPos(room, car.slotIndex);
     const roadWaypoints =
       car.roadPath && car.roadPath.length > 0
@@ -1822,8 +1807,9 @@ export function stepSimulation(
     };
 
     if (car.state === "arriving") {
-      car.progress = Math.min(1, car.progress + dt / 4.2);
-      car.x = lerp(STREET_START_X, RAMP_X, car.progress);
+      const entranceBusy = cars.some(other => other.id !== car.id && other.state !== "parked" && other.state !== "arriving" && Math.abs(other.y - floorToWorldY(-1)) < 1 && Math.hypot(other.x - colToWorldX(plotBounds.minCol), other.z - gateWorldZ) < 1.95);
+      car.progress = Math.min(entranceBusy ? 0.95 : 1, car.progress + dt / 4.2);
+      car.x = lerp(STREET_START_X, rampInX, car.progress);
       car.z = STREET_IN_Z;
       car.y = 0;
       car.rotationY = Math.PI;
@@ -1836,16 +1822,16 @@ export function stepSimulation(
       car.progress = Math.min(1, car.progress + dt / Math.max(5, 3.5 + roadWaypoints.length * 0.45));
       const t = car.progress;
       if (t < 0.35) {
-        // Descend outdoor West ramp to B1 West Gate opening (row 5)
+        // Descend outdoor East (IN) lane of dual West ramp to B1 Entrance opening (row 5)
         const r = t / 0.35;
-        car.x = lerp(RAMP_X, rampPortalX, r);
+        car.x = rampInX;
         car.y = lerp(0, floorToWorldY(-1), r);
         car.z = lerp(STREET_IN_Z - 1.2, gateWorldZ, r);
         car.rotationY = Math.PI / 2;
       } else if (t < 0.45) {
-        // Drive straight through the real open B1 West Car Entrance Portal!
+        // Drive straight through the real open B1 West Car Entrance Portal (row 5)!
         const r = (t - 0.35) / 0.1;
-        car.x = lerp(rampPortalX, colToWorldX(roadWaypoints[0].col), r);
+        car.x = lerp(rampInX, colToWorldX(roadWaypoints[0].col), r);
         car.y = floorToWorldY(-1);
         car.z = lerp(gateWorldZ, rowToWorldZ(roadWaypoints[0].row), r);
         car.rotationY = 0;
@@ -1900,35 +1886,80 @@ export function stepSimulation(
       car.z = slot.z;
       car.rotationY = slot.rotationY;
     } else {
-      car.progress = Math.min(1, car.progress + dt / Math.max(6, 4 + roadWaypoints.length * 0.45));
+      const revWaypoints =
+        car.exitRoadPath ??
+        computeCarExitPath(room, rooms, plotBounds) ??
+        (!existingRoom && car.roadPath && car.roadPath.length > 0
+          ? [...car.roadPath].reverse()
+          : null);
+      if (!revWaypoints) {
+        // If bay/road was demolished leaving no exit road, wait briefly then smoothly roll out to exit ramp
+        car.blockedSeconds = (car.blockedSeconds ?? 0) + dt;
+        if (!existingRoom && car.blockedSeconds > 3.5) {
+          car.exitRoadPath = [{ floor: -1, col: plotBounds.minCol, row: B1_CAR_OUT_ROW }];
+          car.progress = 0.5;
+        } else {
+          car.progress = 0;
+        }
+        continue;
+      }
+      car.exitRoadPath = revWaypoints;
+      car.progress = Math.min(1, car.progress + dt / Math.max(6, 4 + revWaypoints.length * 0.45));
       const t = car.progress;
-      const revWaypoints = [...roadWaypoints].reverse();
       if (t < 0.5) {
-        // Drive out of 1x1 bay along connected basement road back to B1 West Gate!
+        // Drive out of 1x1 bay along connected basement road back to B1 West Exit (row 6)!
         const s = sampleRoadWaypoints(revWaypoints, t / 0.5);
         car.x = s.x;
         car.y = s.y;
         car.z = s.z;
         car.rotationY = s.rotY;
       } else if (t < 0.62) {
-        // Exit straight through the real open B1 West Car Exit Portal
+        // Exit straight through the real open B1 West Car Exit Portal (row 6)!
         const r = (t - 0.5) / 0.12;
-        car.x = lerp(colToWorldX(roadWaypoints[0].col), rampPortalX, r);
+        car.x = lerp(colToWorldX(revWaypoints[revWaypoints.length - 1].col), rampOutX, r);
         car.y = floorToWorldY(-1);
-        car.z = lerp(rowToWorldZ(roadWaypoints[0].row), gateWorldZ, r);
+        car.z = lerp(rowToWorldZ(revWaypoints[revWaypoints.length - 1].row), exitWorldZ, r);
         car.rotationY = Math.PI;
       } else if (t < 0.85) {
-        // Climb outdoor West ramp up to street level
+        // Climb outdoor West (OUT) lane of dual West ramp up to street level
         const r = (t - 0.62) / 0.23;
-        car.x = lerp(rampPortalX, RAMP_X, r);
+        car.x = rampOutX;
         car.y = lerp(floorToWorldY(-1), 0, r);
-        car.z = lerp(gateWorldZ, STREET_OUT_Z, r);
+        car.z = lerp(exitWorldZ, STREET_OUT_Z, r);
         car.rotationY = -Math.PI / 2;
       } else {
-        car.x = lerp(RAMP_X, STREET_END_X, (t - 0.85) / 0.15);
+        car.x = lerp(rampOutX, STREET_END_X, (t - 0.85) / 0.15);
         car.y = 0;
         car.z = STREET_OUT_Z;
         car.rotationY = 0;
+      }
+    }
+    // Real car-road collision avoidance: brake before overlapping another car;
+    // exiting ("leaving") cars get right-of-way in head-on contests, with a safe deadlock yield fallback.
+    if ((old.state === "parking" || old.state === "leaving") && car.state !== "parked") {
+      const dx = car.x - old.x, dz = car.z - old.z;
+      const distance = Math.hypot(dx, dz);
+      const blocker = cars.find(other => {
+        if (other.id === car.id || other.state === "parked" || other.state === "arriving" || Math.abs(other.y - car.y) > 1.2) return false;
+        const ox = other.x - old.x, oz = other.z - old.z;
+        const ahead = distance > 0.001 && (ox * dx + oz * dz) / distance > 0;
+        return ahead && Math.hypot(other.x - car.x, other.z - car.z) < 1.95;
+      });
+      if (blocker) {
+        const waited = (car.blockedSeconds ?? 0) + dt;
+        const blockerWaited = blocker.blockedSeconds ?? 0;
+        // Leaving cars win head-on priority against parking cars once contested; prolonged mutual standstill yields deterministically
+        const hasPriority =
+          (old.state === "leaving" && blocker.state === "parking" && waited >= 0.8) ||
+          (waited >= 3.5 && (blockerWaited >= 2.5 || car.id < blocker.id));
+        if (!hasPriority) {
+          car.blockedSeconds = waited;
+          Object.assign(car, old);
+        } else {
+          car.blockedSeconds = 0;
+        }
+      } else {
+        car.blockedSeconds = 0;
       }
     }
   }
@@ -2367,16 +2398,15 @@ export function stepSimulation(
     (r) =>
       r.connected &&
       !ROOM_DEFS[r.type].walkable &&
-      r.type !== "utility" &&
       r.type !== "carpark",
   ).length;
   contracts = contracts.map((c) => {
     if (c.completed) return c;
     let progress = c.progress;
     let met = false;
-    if (c.id === "green_grid") {
-      progress = metrics.powerSatisfaction >= 100 ? metrics.population : 0;
-      met = metrics.powerSatisfaction >= 100 && metrics.population >= c.target;
+    if (c.id === "c-connected") {
+      progress = metrics.disconnectedRooms === 0 ? metrics.population : 0;
+      met = metrics.disconnectedRooms === 0 && metrics.population >= c.target;
     } else if (c.id === "smooth_logistics") {
       progress = metrics.efficiencyScore;
       met = metrics.efficiencyScore >= c.target && metrics.population >= 15;

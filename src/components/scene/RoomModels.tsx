@@ -5,7 +5,8 @@ import { ThreeEvent, useFrame } from "@react-three/fiber";
 import { Edges } from "@react-three/drei";
 import * as THREE from "three";
 import {
-  B1_CAR_GATE_ROW,
+  B1_CAR_IN_ROW,
+  B1_CAR_OUT_ROW,
   FLOOR_HEIGHT,
   INITIAL_PLOT_BOUNDS,
   ROOM_DEFS,
@@ -826,30 +827,55 @@ const CarRampTile = React.memo(function CarRampTile({ w, d, flip }: { w: number;
   const S = alongX ? d : w;
   const rise = FLOOR_HEIGHT;
   // Wedge is high at local -X; flip=true means the ramp climbs toward the max col/row end.
+  // LOW end (local +X) sits flush on the B2 slab (lowApproach); HIGH end (local -X) meets B1 (highExit).
   const rotY = (alongX ? 0 : -Math.PI / 2) + (flip ? Math.PI : 0);
   const angle = Math.atan2(rise, L);
   const slopeLen = Math.hypot(L, rise);
   const stripes = 8;
+  const chevrons = [-0.32, -0.08, 0.16, 0.38];
   return (
     <group rotation={[0, rotY, 0]}>
       {/* Concrete wedge rising toward local -X (the upper floor end) */}
       <P g={UNIT_WEDGE_GEOM} p={[0, 0.12 + rise / 2, 0]} s={[L - 0.04, rise, S - 0.3]} c="#64748b" cast />
+      {/* Solid side safety curbs (full-height walls along both long sides: no side entry/exit) */}
+      {[-1, 1].map((side) => (
+        <P
+          key={`curb-${side}`}
+          g={UNIT_WEDGE_GEOM}
+          p={[0, 0.12 + (rise + 0.32) / 2, side * (S / 2 - 0.08)]}
+          s={[L - 0.04, rise + 0.32, 0.14]}
+          c="#94a3b8"
+        />
+      ))}
       <group position={[0, 0.12 + rise / 2, 0]} rotation={[0, 0, -angle]}>
-        <P p={[0, 0.02, 0]} s={[slopeLen - 0.3, 0.02, 0.1]} c="#facc15" />
-        {[-0.3, 0.1].map((t, i) => (
-          <P key={i} g={UNIT_TRI_GEOM} p={[t * slopeLen, 0.04, 0]} s={[0.04, 0.5, 0.45]} r={[0, 0, Math.PI / 2]} c="#f8fafc" />
-        ))}
+        {/* Painted uphill chevrons (pointing toward the B1 exit at local -X) */}
+        {chevrons.map((t, i) =>
+          [-1, 1].map((sd) => (
+            <P
+              key={`chev-${i}-${sd}`}
+              p={[t * slopeLen + 0.12, 0.03, sd * 0.13]}
+              s={[0.42, 0.015, 0.09]}
+              r={[0, -sd * (Math.PI / 4), 0]}
+              c="#f8fafc"
+            />
+          )),
+        )}
+        {/* Hazard-striped curb tops */}
         {[-1, 1].map((side) =>
           Array.from({ length: stripes }, (_, i) => (
             <P
               key={`${side}-${i}`}
-              p={[-slopeLen / 2 + (slopeLen / stripes) * (i + 0.5), 0.1, side * (S / 2 - 0.12)]}
-              s={[slopeLen / stripes, 0.22, 0.18]}
+              p={[-slopeLen / 2 + (slopeLen / stripes) * (i + 0.5), 0.2, side * (S / 2 - 0.08)]}
+              s={[slopeLen / stripes, 0.06, 0.18]}
               c={i % 2 ? "#111827" : "#facc15"}
             />
           )),
         )}
       </group>
+      {/* LOW end (B2 entry): green threshold strip on the B2 slab */}
+      <P p={[L / 2 - 0.08, 0.135, 0]} s={[0.12, 0.02, S - 0.44]} c="#22c55e" e="#16a34a" gl={0.8} />
+      {/* HIGH end (B1 exit): amber threshold strip flush with the B1 slab */}
+      <P p={[-L / 2 + 0.08, 0.135 + rise, 0]} s={[0.12, 0.02, S - 0.44]} c="#fbbf24" e="#f59e0b" gl={0.8} />
     </group>
   );
 });
@@ -944,7 +970,6 @@ function attractivenessColor(score: number): string {
 function getAttractiveness(room: RoomInstance): { color: string; label: string | null; radiant: boolean } | null {
   if (ATTRACT_INFRA.has(room.type)) return null;
   if (room.type === "garden") return { color: "#34d399", label: null, radiant: true };
-  if (room.type === "utility") return { color: "#dc2626", label: "NOISE", radiant: false };
   if (!ATTRACT_TENANTS.has(room.type)) return { color: "#fbbf24", label: null, radiant: false };
   const tags = room.synergyTags ?? [];
   const score =
@@ -1524,7 +1549,6 @@ const RoomMesh = React.memo(function RoomMesh({
   const mainRotorRef = useRef<THREE.Group | null>(null);
   const tailRotorRef = useRef<THREE.Group | null>(null);
   const padLightMatsRef = useRef<Array<THREE.MeshStandardMaterial | null>>([]);
-  const utilFanRef = useRef<THREE.Group | null>(null);
   const ecgMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const metroTrainRef = useRef<THREE.Group | null>(null);
   const metroTrainXRef = useRef<number>(-1.8);
@@ -1584,9 +1608,6 @@ const RoomMesh = React.memo(function RoomMesh({
     }
     if (warnRef.current && !room.connected) {
       warnRef.current.position.y = (isHelipad ? 1.9 : wallH + 0.85) + Math.sin(t * 4.5) * 0.14;
-    }
-    if (room.type === "utility" && utilFanRef.current) {
-      utilFanRef.current.rotation.y += dt * 4.2;
     }
     if (room.type === "security" && securityBeaconRef.current) {
       securityBeaconRef.current.rotation.y += dt * 5.2;
@@ -1737,14 +1758,21 @@ const RoomMesh = React.memo(function RoomMesh({
   };
 
   const def = ROOM_DEFS[room.type];
+  // Interior furniture stays locked to the player's chosen rotation (room.facing)...
   const doorRotY = dirToRotationY(room.facing);
   const isEW = room.facing === "e" || room.facing === "w";
   // When rotated 90 deg, interior local dimensions swap neatly
   const innerW = isEW ? d : w;
   const innerD = isEW ? w : d;
+  // ...while the architectural doorway is cut on the wall that actually meets the closest lobby/hall.
+  const effectiveDoorSide: CardinalDir = room.doorSide ?? room.facing;
+  const shellRotY = dirToRotationY(effectiveDoorSide);
+  const shellIsEW = effectiveDoorSide === "e" || effectiveDoorSide === "w";
+  const shellW = shellIsEW ? d : w;
+  const shellD = shellIsEW ? w : d;
   const doorwayWidth = TILE_SIZE * 0.82;
-  const leftPartitionWidth = Math.max(0.12, innerW / 2 + doorOffset - doorwayWidth / 2);
-  const rightPartitionWidth = Math.max(0.12, innerW / 2 - doorOffset - doorwayWidth / 2);
+  const leftPartitionWidth = Math.max(0.12, shellW / 2 + doorOffset - doorwayWidth / 2);
+  const rightPartitionWidth = Math.max(0.12, shellW / 2 - doorOffset - doorwayWidth / 2);
 
   const mallTheme = MALL_VARIANTS[room.variant % MALL_VARIANTS.length];
   const officeTheme = COMMERCIAL_VARIANTS[room.variant % COMMERCIAL_VARIANTS.length];
@@ -1826,9 +1854,7 @@ const RoomMesh = React.memo(function RoomMesh({
                                 ? "#f0fdfa"
                                 : room.type === "cinema"
                                   ? "#881337"
-                                  : room.type === "utility"
-                                    ? "#d1fae5"
-                                    : room.type === "metro"
+                                  : room.type === "metro"
                                       ? "#1e293b"
                                       : room.type === "cathedral"
                                         ? "#fde68a"
@@ -2515,22 +2541,23 @@ const RoomMesh = React.memo(function RoomMesh({
         </group>
       )}
 
-      {/* Enclosed 2D Room Shell + Procedural Cartoon Furniture (oriented toward room.facing!) */}
+      {/* Enclosed 2D Room Shell (doorway on room.doorSide) + Procedural Cartoon Furniture (oriented toward room.facing!) */}
       {!isFlat && room.type !== "stairs" && !isHelipad && (
-        <group ref={interiorRef} rotation={[0, doorRotY, 0]}>
-          {/* Back wall (-Z in local room space) with comic ink outline */}
+        <group ref={interiorRef}>
+        <group rotation={[0, shellRotY, 0]}>
+          {/* Back wall (opposite the doorway) with comic ink outline */}
           <mesh
-            position={[0, backWallH / 2 + 0.1, -innerD / 2 + 0.08]}
+            position={[0, backWallH / 2 + 0.1, -shellD / 2 + 0.08]}
             castShadow
             receiveShadow
             material={getToonMaterial(shadeHex(room.type === "ski" ? "#7dd3fc" : backWallColor, shade))}
           >
-            <boxGeometry args={[innerW - 0.08, backWallH, 0.14]} />
+            <boxGeometry args={[shellW - 0.08, backWallH, 0.14]} />
             <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
 
           {/* Left & Right side walls with comic ink outline */}
-          {[-innerW / 2 + 0.08, innerW / 2 - 0.08].map((sx, idx) => (
+          {[-shellW / 2 + 0.08, shellW / 2 - 0.08].map((sx, idx) => (
             <mesh
               key={idx}
               position={[sx, wallH / 2 + 0.1, 0]}
@@ -2538,19 +2565,19 @@ const RoomMesh = React.memo(function RoomMesh({
               receiveShadow
               material={getToonMaterial(shadeHex(room.type === "ski" ? "#e0f2fe" : sideWallColor, shade))}
             >
-              <boxGeometry args={[0.14, wallH, innerD - 0.08]} />
+              <boxGeometry args={[0.14, wallH, shellD - 0.08]} />
               <Edges color={INK_OUTLINE_COLOR} threshold={15} />
             </mesh>
           ))}
 
-          {/* Front partition walls with wide doorway opening facing corridor (+Z) */}
+          {/* Front partition walls with wide doorway opening on the door side (+Z in shell space) */}
           {room.type !== "carpark" && (
             <>
               <mesh
                 position={[
-                  -innerW / 2 + leftPartitionWidth / 2,
+                  -shellW / 2 + leftPartitionWidth / 2,
                   frontWallH / 2 + 0.1,
-                  innerD / 2 - 0.08,
+                  shellD / 2 - 0.08,
                 ]}
                 castShadow
                 material={getToonMaterial(shadeHex(def.accentColor, shade))}
@@ -2560,9 +2587,9 @@ const RoomMesh = React.memo(function RoomMesh({
               </mesh>
               <mesh
                 position={[
-                  innerW / 2 - rightPartitionWidth / 2,
+                  shellW / 2 - rightPartitionWidth / 2,
                   frontWallH / 2 + 0.1,
-                  innerD / 2 - 0.08,
+                  shellD / 2 - 0.08,
                 ]}
                 castShadow
                 material={getToonMaterial(shadeHex(def.accentColor, shade))}
@@ -2571,13 +2598,47 @@ const RoomMesh = React.memo(function RoomMesh({
                 <Edges color={INK_OUTLINE_COLOR} threshold={15} />
               </mesh>
               <mesh
-                position={[doorOffset, 0.14, innerD / 2 - 0.08]}
+                position={[doorOffset, 0.14, shellD / 2 - 0.08]}
                 material={getToonMaterial(shadeHex(def.accentColor, shade))}
               >
                 <boxGeometry args={[doorwayWidth, 0.04, 0.28]} />
               </mesh>
+              {/* Doorframe jambs + lintel header framing the opening */}
+              {[-1, 1].map((side) => (
+                <mesh
+                  key={`jamb-${side}`}
+                  position={[doorOffset + side * (doorwayWidth / 2 + 0.04), frontWallH / 2 + 0.1, shellD / 2 - 0.08]}
+                  geometry={UNIT_BOX_GEOM}
+                  scale={[0.08, frontWallH, 0.18]}
+                  material={getToonMaterial(shadeHex("#334155", shade))}
+                />
+              ))}
+              <mesh
+                position={[doorOffset, frontWallH + 0.06, shellD / 2 - 0.08]}
+                geometry={UNIT_BOX_GEOM}
+                scale={[doorwayWidth + 0.16, 0.1, 0.2]}
+                material={getToonMaterial(shadeHex(def.accentColor, shade * 0.8))}
+              />
+              {/* Glass portal transom + glowing header sign above the doorway */}
+              <mesh
+                position={[doorOffset, frontWallH * 0.86, shellD / 2 - 0.02]}
+                geometry={UNIT_BOX_GEOM}
+                scale={[doorwayWidth - 0.04, frontWallH * 0.2, 0.03]}
+              >
+                <meshStandardMaterial color="#bae6fd" transparent opacity={0.45} depthWrite={false} />
+              </mesh>
+              {!lightsOff && (
+                <mesh
+                  position={[doorOffset, frontWallH + 0.06, shellD / 2 + 0.03]}
+                  geometry={UNIT_BOX_GEOM}
+                  scale={[doorwayWidth * 0.6, 0.06, 0.03]}
+                  material={getGlowMat("#fef08a", def.accentColor, 0.7 + nightGlow * 0.8)}
+                />
+              )}
             </>
           )}
+        </group>
+        <group rotation={[0, doorRotY, 0]}>
 
           {/* MALL BOUTIQUE (2x2) interior: striped awning, display racks, counter */}
           {room.type === "mall" && (
@@ -2795,44 +2856,6 @@ const RoomMesh = React.memo(function RoomMesh({
               >
                 <boxGeometry args={[0.26, 0.26, 0.05]} />
               </mesh>
-            </group>
-          )}
-
-          {/* POWER & HVAC PLANT (2x2) interior: generator chassis, glowing coils & spinning cooling fan */}
-          {room.type === "utility" && (
-            <group>
-              <mesh
-                position={[-innerW * 0.16, 0.56, -innerD * 0.1]}
-                castShadow
-                material={getToonMaterial("#059669")}
-              >
-                <boxGeometry args={[innerW * 0.44, 0.92, innerD * 0.52]} />
-                <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-              </mesh>
-              {[-innerD * 0.22, innerD * 0.14].map((cz, i) => (
-                <mesh key={i} position={[innerW * 0.24, 0.52, cz]} castShadow>
-                  <cylinderGeometry args={[0.26, 0.26, 0.84, 10]} />
-                  <meshStandardMaterial
-                    color="#34d399"
-                    emissive="#10b981"
-                    emissiveIntensity={0.75 + nightGlow * 0.6}
-                  />
-                </mesh>
-              ))}
-              <mesh
-                position={[-innerW * 0.16, 1.06, -innerD * 0.1]}
-                material={getToonMaterial("#facc15")}
-              >
-                <cylinderGeometry args={[0.42, 0.46, 0.12, 12]} />
-              </mesh>
-              <group ref={utilFanRef} position={[-innerW * 0.16, 1.14, -innerD * 0.1]}>
-                <mesh material={getToonMaterial("#1e293b")}>
-                  <boxGeometry args={[0.72, 0.05, 0.12]} />
-                </mesh>
-                <mesh material={getToonMaterial("#1e293b")}>
-                  <boxGeometry args={[0.12, 0.05, 0.72]} />
-                </mesh>
-              </group>
             </group>
           )}
 
@@ -4312,6 +4335,7 @@ const RoomMesh = React.memo(function RoomMesh({
             </group>
           )}
         </group>
+        </group>
       )}
 
       {/* Automatic Nighttime Interior Lighting — warm indoor lights switch ON at dusk/night! */}
@@ -4570,6 +4594,7 @@ const RoomMesh = React.memo(function RoomMesh({
     a.width === b.width &&
     a.depth === b.depth &&
     a.facing === b.facing &&
+    a.doorSide === b.doorSide &&
     a.variant === b.variant &&
     a.connected === b.connected &&
     Boolean(a.vacant) === Boolean(b.vacant) &&
@@ -4650,19 +4675,56 @@ export function getPlotFrame(b: PlotBounds) {
 }
 
 /**
- * Real OPEN B1 West garage doorway: two concrete jambs, a yellow/black hazard header beam,
- * and glowing green IN / red OUT overhead signs (no blocking wall between the jambs!).
+ * Real OPEN two-lane B1 West garage doorway spanning rows B1_CAR_IN_ROW (green IN) and
+ * B1_CAR_OUT_ROW (red OUT): outer concrete jambs, a centre divider pillar, a yellow/black hazard
+ * header beam, and per-lane overhead signs + painted lane arrows (no blocking wall across either lane!).
+ * Local frame: -X = outside (west), +X = inside the plot; -Z = IN lane, +Z = OUT lane.
  */
-function B1CarGatePortal({ x, z, width, height }: { x: number; z: number; width: number; height: number }) {
+function B1CarGatePortal({
+  x,
+  z,
+  laneWidth,
+  height,
+}: {
+  x: number;
+  z: number;
+  laneWidth: number;
+  height: number;
+}) {
   const inTex = useMemo(() => getBadgeTexture("IN", "#16a34a", "#ffffff", "#bbf7d0"), []);
   const outTex = useMemo(() => getBadgeTexture("OUT", "#dc2626", "#ffffff", "#fecaca"), []);
-  const stripes = 6;
+  const width = laneWidth * 2;
+  const stripes = 10;
   const headerH = 0.24;
+  const inZ = -laneWidth / 2;
+  const outZ = laneWidth / 2;
+  // Floor arrow: shaft + 2 chevron barbs pointing toward +dir (dir = +1 inward / -1 outward)
+  const arrow = (lz: number, dir: 1 | -1, c: string) => (
+    <group position={[0, 0.14, lz]}>
+      <P p={[-dir * 0.12, 0, 0]} s={[0.56, 0.012, 0.09]} c={c} />
+      {[-1, 1].map((sd) => (
+        <P
+          key={sd}
+          p={[dir * 0.1, 0, sd * 0.08]}
+          s={[0.26, 0.012, 0.08]}
+          r={[0, dir * sd * (Math.PI / 4), 0]}
+          c={c}
+        />
+      ))}
+    </group>
+  );
   return (
     <group position={[x, 0, z]}>
+      {/* Outer jambs */}
       {[-1, 1].map((side) => (
         <P key={side} p={[0, height / 2, side * (width / 2 + 0.08)]} s={[0.34, height, 0.16]} c="#334155" />
       ))}
+      {/* Centre divider pillar + hazard-striped bollard base between the IN and OUT lanes */}
+      <P p={[0, height / 2, 0]} s={[0.3, height, 0.14]} c="#475569" />
+      {[0, 1, 2].map((i) => (
+        <P key={`bol-${i}`} p={[0, 0.2 + i * 0.16, 0]} s={[0.34, 0.08, 0.18]} c={i % 2 ? "#111827" : "#facc15"} />
+      ))}
+      {/* Hazard header beam across both lanes */}
       {Array.from({ length: stripes }, (_, i) => (
         <P
           key={i}
@@ -4671,19 +4733,26 @@ function B1CarGatePortal({ x, z, width, height }: { x: number; z: number; width:
           c={i % 2 ? "#111827" : "#facc15"}
         />
       ))}
-      <P p={[0.02, 0.135, 0]} s={[0.5, 0.02, width - 0.1]} c="#facc15" />
+      {/* Painted lane surfaces + yellow centre divider line */}
+      <P p={[0.02, 0.132, inZ]} s={[0.5, 0.01, laneWidth - 0.14]} c="#14532d" />
+      <P p={[0.02, 0.132, outZ]} s={[0.5, 0.01, laneWidth - 0.14]} c="#7f1d1d" />
+      <P p={[0.02, 0.136, 0]} s={[0.9, 0.012, 0.06]} c="#facc15" />
+      {arrow(inZ, 1, "#4ade80")}
+      {arrow(outZ, -1, "#f87171")}
+      {/* Overhead lane signs */}
       {inTex && (
-        <sprite position={[-0.35, height + 0.36, -width * 0.24]} scale={[0.8, 0.36, 1]}>
+        <sprite position={[-0.35, height + 0.36, inZ]} scale={[0.8, 0.36, 1]}>
           <spriteMaterial map={inTex} transparent depthTest={false} />
         </sprite>
       )}
       {outTex && (
-        <sprite position={[-0.35, height + 0.36, width * 0.24]} scale={[0.9, 0.36, 1]}>
+        <sprite position={[-0.35, height + 0.36, outZ]} scale={[0.9, 0.36, 1]}>
           <spriteMaterial map={outTex} transparent depthTest={false} />
         </sprite>
       )}
-      <P p={[-0.2, height - 0.06, -width * 0.24]} s={[0.06, 0.06, 0.5]} c="#4ade80" e="#22c55e" gl={1.4} />
-      <P p={[-0.2, height - 0.06, width * 0.24]} s={[0.06, 0.06, 0.5]} c="#f87171" e="#ef4444" gl={1.4} />
+      {/* Glowing lane status lamps under the header */}
+      <P p={[-0.2, height - headerH - 0.04, inZ]} s={[0.06, 0.06, laneWidth * 0.5]} c="#4ade80" e="#22c55e" gl={1.4} />
+      <P p={[-0.2, height - headerH - 0.04, outZ]} s={[0.06, 0.06, laneWidth * 0.5]} c="#f87171" e="#ef4444" gl={1.4} />
     </group>
   );
 }
@@ -4738,10 +4807,10 @@ function TowerStructureSlabs({
   if (cutawayEnabled && activeFloor < 0) {
     const baseY = floorToWorldY(activeFloor);
     const wallH = FLOOR_HEIGHT * 0.7;
-    // B1 West Car Entrance/Exit portal: split the retaining wall around B1_CAR_GATE_ROW
+    // Two-lane B1 West Car Entrance (row 5, IN) & Exit (row 6, OUT): split the retaining wall around both
     const showGate = activeFloor === -1;
-    const gateZ = rowToWorldZ(B1_CAR_GATE_ROW) - frame.cz;
-    const gateHalf = TILE_SIZE * 0.5;
+    const gateZ = (rowToWorldZ(B1_CAR_IN_ROW) + rowToWorldZ(B1_CAR_OUT_ROW)) / 2 - frame.cz;
+    const gateHalf = TILE_SIZE;
     const wallMinZ = -TD / 2 - 0.18;
     const wallMaxZ = TD / 2 + 0.18;
     const westSegments = showGate
@@ -4773,7 +4842,7 @@ function TowerStructureSlabs({
           </mesh>
         ))}
         {showGate && (
-          <B1CarGatePortal x={-halfW - glassOffset} z={gateZ} width={gateHalf * 2} height={wallH} />
+          <B1CarGatePortal x={-halfW - glassOffset} z={gateZ} laneWidth={TILE_SIZE} height={wallH} />
         )}
         <mesh
           position={[halfW + glassOffset, wallH / 2, 0]}
@@ -5451,7 +5520,7 @@ export function RoomModels() {
     let sig = `${rooms.length}|${lifts.length}|${plotBounds.minCol},${plotBounds.maxCol},${plotBounds.minRow},${plotBounds.maxRow}|`;
     for (let i = 0; i < rooms.length; i++) {
       const r = rooms[i];
-      sig += `${r.id}:${r.type}:${r.floor}:${r.col}:${r.row}:${r.width}x${r.depth}:${r.facing};`;
+      sig += `${r.id}:${r.type}:${r.floor}:${r.col}:${r.row}:${r.width}x${r.depth}:${r.facing}:${r.doorSide ?? ""};`;
     }
     for (let i = 0; i < lifts.length; i++) {
       const l = lifts[i];
@@ -5480,7 +5549,8 @@ export function RoomModels() {
           if (!door) return [room.id, 0] as const;
           const dx = (door.col - room.col - (room.width - 1) / 2) * TILE_SIZE;
           const dz = (door.row - room.row - (room.depth - 1) / 2) * TILE_SIZE;
-          const angle = dirToRotationY(room.facing);
+          // Offset measured along the wall that actually holds the doorway (room.doorSide)
+          const angle = dirToRotationY(room.doorSide ?? room.facing);
           return [room.id, dx * Math.cos(angle) - dz * Math.sin(angle)] as const;
         }),
       ),
@@ -5536,7 +5606,9 @@ export function RoomModels() {
         }
       }
     }
-    roadSet.add(`-1:${plotBounds.minCol - 1}:${B1_CAR_GATE_ROW}`);
+    // Two-lane B1 West portal: IN lane (row 5) + OUT lane (row 6)
+    roadSet.add(`-1:${plotBounds.minCol - 1}:${B1_CAR_IN_ROW}`);
+    roadSet.add(`-1:${plotBounds.minCol - 1}:${B1_CAR_OUT_ROW}`);
     for (const r of structRooms) {
       if (r.type !== "road") continue;
       const k = (dc: number, dr: number) => roadSet.has(`${r.floor}:${r.col + dc}:${r.row + dr}`);
@@ -5580,22 +5652,15 @@ export function RoomModels() {
     return masks;
   }, [structRooms, structLifts, plotBounds.minCol]);
 
-  // Car ramp climb direction: the low end should meet B2 roads, the high end B1 roads.
+  // Car ramp climb direction follows the getCarRampEndpoints contract exactly:
+  // horizontal (width >= depth): facing "w" climbs West, else East;
+  // vertical: facing "n" climbs North, else South. flip=true => climbs toward +X/+Z.
   const rampFlips = useMemo(() => {
-    const roads = new Set<string>();
-    for (const r of structRooms) if (r.type === "road") roads.add(`${r.floor}:${r.col}:${r.row}`);
     const flips = new Map<string, boolean>();
     for (const r of structRooms) {
       if (r.type !== "car_ramp") continue;
       const alongX = r.width >= r.depth;
-      // "lo" end = min col/row side, "hi" end = max side (outer neighbour cells beyond each end)
-      const lo = alongX ? [r.col - 1, r.row] : [r.col, r.row - 1];
-      const hi = alongX ? [r.col + r.width, r.row] : [r.col, r.row + r.depth];
-      const has = (f: number, [c, row]: number[]) => roads.has(`${f}:${c}:${row}`);
-      // flip=true => climbs toward the hi end
-      const scoreHiUp = (has(r.floor + 1, hi) ? 1 : 0) + (has(r.floor, lo) ? 1 : 0);
-      const scoreLoUp = (has(r.floor + 1, lo) ? 1 : 0) + (has(r.floor, hi) ? 1 : 0);
-      flips.set(r.id, scoreHiUp >= scoreLoUp);
+      flips.set(r.id, alongX ? r.facing !== "w" : r.facing !== "n");
     }
     return flips;
   }, [structRooms]);
@@ -5637,7 +5702,8 @@ export function RoomModels() {
       const isGroundSouthEntrance = f === 0 && row === plotBounds.maxRow;
       if (!isGroundSouthEntrance && !occupiedSet.has(`${f}:${c}:${row + 1}`)) mask |= MASK_S;
       // Leave the real B1 West Car Entrance/Exit portal open (no wall across the garage doorway!)
-      const isB1CarGate = f === -1 && c === plotBounds.minCol && row === B1_CAR_GATE_ROW;
+      const isB1CarGate =
+        f === -1 && c === plotBounds.minCol && (row === B1_CAR_IN_ROW || row === B1_CAR_OUT_ROW);
       if (!isB1CarGate && !occupiedSet.has(`${f}:${c - 1}:${row}`)) mask |= MASK_W;
       masks.set(r.id, mask);
     }

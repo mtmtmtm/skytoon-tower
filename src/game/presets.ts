@@ -16,6 +16,7 @@ import {
   getCarParkingSlotPos,
   makePerson,
   nextEntityId,
+  RAMP_X,
   STREET_IN_Z,
   STREET_START_X,
 } from "./simulation";
@@ -209,32 +210,44 @@ function createTower(demo: boolean): PresetTowerState {
       for (let r = 5; r < 10; r++)
         rooms.push(makeRoom(f === 0 ? "lobby" : "corridor", f, 4, r));
     } else {
-      // Basement B1/B2: corridor along row 4 for lifts/stairs + real Car Road from West Gate (0, 5)!
+      // B1/B2 corridor spine. Cars enter at (0,5), leave at (0,6), and use the east B2 ramp.
       for (let c = 0; c < 10; c++) rooms.push(makeRoom("corridor", f, c, 4));
       if (f === -1) {
-        // B1 Car Road enters at West Gate (0, 5), keeps (-1, 5, 5) strictly open for B2 stair at (5,5),
-        // and connects cleanly to the B2 Car Ramp opening at (6..7, 5) and all 1x1 Car Parks!
+        // (5,5) stays open above the B2 stair. (7,6) and (8,6) stay open above the ramp.
         for (const [rc, rr] of [
-          [0, 5], [1, 5], [2, 5], [2, 6], [3, 6], [4, 6], [4, 5], [5, 6], [6, 6], [7, 6], [8, 5], [9, 5],
+          [0, 5], [0, 6],
+          [1, 5], [1, 6],
+          [2, 5], [2, 6],
+          [3, 6],
+          [4, 5], [4, 6],
+          [5, 6],
+          [6, 6],
+          [6, 7], [7, 7], [8, 7], [9, 7],
+          [9, 6],
         ]) {
           rooms.push(makeRoom("road", -1, rc, rr));
         }
-        // 1x1 Car Park bays directly touching the B1 Car Road!
         for (const [pc, pr] of [
-          [0, 6], [1, 6], [4, 7], [5, 7], [6, 7], [7, 7], [8, 6], [9, 6],
+          [1, 7], [2, 7], [3, 7], [4, 7], [5, 7],
+          [6, 8], [7, 8], [8, 8], [9, 8],
+          [9, 5],
         ]) {
           rooms.push(makeRoom("carpark", -1, pc, pr));
         }
       } else {
-        // B2 Car Road connected to B1 via the 2x1 uphill/downhill Car Ramp at (6..7, 5)!
-        rooms.push(makeRoom("car_ramp", -2, 6, 5, 0));
+        // East-facing ramp at (7,6): B2 road (6,6) climbs to B1 road (9,6).
+        rooms.push(makeRoom("car_ramp", -2, 7, 6, 0));
         for (const [rc, rr] of [
-          [4, 5], [4, 6], [5, 6], [6, 6], [7, 6], [8, 5], [9, 5],
+          [4, 5],
+          [0, 6], [1, 6], [2, 6], [3, 6], [4, 6], [5, 6], [6, 6],
+          [5, 7], [6, 7], [7, 7], [8, 7], [9, 7], [9, 6],
         ]) {
           rooms.push(makeRoom("road", -2, rc, rr));
         }
         for (const [pc, pr] of [
-          [4, 7], [5, 7], [6, 7], [7, 7], [8, 6], [9, 6],
+          [0, 7], [1, 7], [2, 7], [3, 7], [4, 7],
+          [5, 8], [6, 8], [7, 8], [8, 8], [9, 8],
+          [9, 5],
         ]) {
           rooms.push(makeRoom("carpark", -2, pc, pr));
         }
@@ -255,8 +268,8 @@ function createTower(demo: boolean): PresetTowerState {
   }
 
   if (demo) {
-    // Power & HVAC plants on B2/B1 North side (row 2..3) to keep the grid green with headroom
-    rooms.push(makeRoom("utility", -2, 1, 2), makeRoom("utility", -1, 1, 2));
+    // Security hubs on B2/B1 open onto the row-4 corridor (the old plant rooms).
+    rooms.push(makeRoom("security", -2, 1, 2), makeRoom("security", -1, 1, 2));
     // Add a lush Sky Garden on Ground Floor plaza!
     rooms.push(makeRoom("garden", 0, 3, 6), makeRoom("garden", 0, 5, 6));
 
@@ -273,7 +286,7 @@ function createTower(demo: boolean): PresetTowerState {
         makeRoom("commercial", f, 7, 2),
       );
     }
-    // 5F..7F Residential Condos on outer perimeter (isolated from Mall/Utility noise!)
+    // 5F..7F Residential Condos on the outer perimeter, away from the mall.
     for (const f of [5, 6, 7]) {
       rooms.push(
         makeRoom("residential", f, 0, 2),
@@ -289,6 +302,9 @@ function createTower(demo: boolean): PresetTowerState {
     );
   }
 
+  for (const ramp of rooms) {
+    if (ramp.type === "car_ramp" && ramp.width >= ramp.depth && ramp.facing !== "w") ramp.facing = "e";
+  }
   rooms = updateRoomConnectivity(rooms, lifts);
   const people: PersonAgent[] = [],
     cars: CarAgent[] = [];
@@ -336,24 +352,24 @@ function createTower(demo: boolean): PresetTowerState {
     for (let i = 0; i < Math.min(3, carparks.length); i++) {
       const bay = carparks[i];
       const pos = getCarParkingSlotPos(bay, 0);
-      const roadPath = computeCarRoadPath(bay, rooms, INITIAL_PLOT_BOUNDS) ?? undefined;
+      const progress = 0.04 + i * 0.2;
       cars.push({
         id: nextEntityId("car"),
         color: carPalette[i % carPalette.length],
         style: carStyles[i % carStyles.length],
-        state: i ? "parking" : "arriving",
-        x: STREET_START_X - i * 4.5,
+        state: "arriving",
+        x: STREET_START_X + (RAMP_X - STREET_START_X) * progress,
         y: 0,
         z: STREET_IN_Z,
-        rotationY: -Math.PI / 2,
+        rotationY: Math.PI,
         parkedRoomId: bay.id,
         parkedFloor: bay.floor,
         parkedCol: pos.col,
         parkedRow: pos.row,
         slotIndex: 0,
         ownerPersonId: null,
-        progress: 0.2,
-        roadPath,
+        progress,
+        roadPath: computeCarRoadPath(bay, rooms, INITIAL_PLOT_BOUNDS) ?? undefined,
       });
     }
   } else {

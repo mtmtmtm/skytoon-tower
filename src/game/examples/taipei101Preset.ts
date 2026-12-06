@@ -1,5 +1,5 @@
 import {
-  B1_CAR_GATE_ROW,
+  B1_CAR_IN_ROW,
   createInitialContracts,
   createInitialVipInspection,
   getRotatedDimensions,
@@ -17,6 +17,7 @@ import {
   getCarParkingSlotPos,
   makePerson,
   nextEntityId,
+  RAMP_X,
   STREET_IN_Z,
   STREET_START_X,
 } from "../simulation";
@@ -26,7 +27,7 @@ import type { LiftShaft, RoomInstance, RoomType } from "../types";
  * Iconic 10-floor Taipei 101 Financial & Sky Complex (Grok 4.7).
  * 12×10 plot (cols 0–11, rows 0–9), basement B2–B1 plus 0F–9F.
  * U-shaped stairs, the B2 car ramp, and the 1F cinema keep the floor above clear.
- * Every 1×1 car park touches a road that reaches the B1 West Gate (col 0, row 5).
+ * Every 1×1 car park touches a road from Car Park IN (col 0, row 5) through to OUT (col 0, row 6).
  */
 const PLOT = { minCol: 0, maxCol: 11, minRow: 0, maxRow: 9 } as const;
 const LIFT_SHAFTS: Array<{ type: LiftShaft["type"]; col: number; row: number }> = [
@@ -105,16 +106,16 @@ export function createTaipei101TowerState(): PresetTowerState {
     return shaft;
   });
 
-  // B2 MRT Red Line, power plants, and the 2×1 ramp up to B1.
+  // B2 MRT Red Line, security, and the east-facing ramp up to B1 (10, 5).
   place("metro", -2, 0, 0);
-  place("utility", -2, 8, 0);
-  place("utility", -2, 10, 0);
+  place("security", -2, 8, 0);
+  place("security", -2, 10, 0);
   place("car_ramp", -2, 8, 5, 0);
 
-  // B1 West Gate utilities. The ramp and the B2 stair keep (6,5) and (8–9,5) open.
-  place("utility", -1, 0, 0);
-  place("utility", -1, 8, 0);
-  place("utility", -1, 10, 0);
+  // B1 security. The ramp and the B2 stair keep (6,5) and (8–9,5) open.
+  place("security", -1, 0, 0);
+  place("security", -1, 8, 0);
+  place("security", -1, 10, 0);
 
   // U-shaped stairs: even floors col 6, odd floors col 1, always facing the row-4 spine.
   for (let floor = -2; floor <= 8; floor++) {
@@ -210,7 +211,7 @@ export function createTaipei101TowerState(): PresetTowerState {
         if (occupied.has(cellKey(floor, col, row))) continue;
         // Service rooms on 3F–4F pinch col 6 off the stair, so leave that tile open.
         if ((floor === 3 || floor === 4) && col === 6 && row === 6) continue;
-        if (floor < 0 && row >= B1_CAR_GATE_ROW) place("road", floor, col, row);
+        if (floor < 0 && row >= B1_CAR_IN_ROW) place("road", floor, col, row);
         else if ((floor === 0 || floor === 5) && (row === 4 || row === 5)) place("lobby", floor, col, row);
         else place("corridor", floor, col, row);
       }
@@ -221,6 +222,9 @@ export function createTaipei101TowerState(): PresetTowerState {
     }
   }
 
+  for (const ramp of rooms) {
+    if (ramp.type === "car_ramp" && ramp.width >= ramp.depth && ramp.facing !== "w") ramp.facing = "e";
+  }
   lifts = assignLiftBanks(lifts);
   const connectedRooms = updateRoomConnectivity(rooms, lifts, { ...PLOT });
 
@@ -274,22 +278,23 @@ export function createTaipei101TowerState(): PresetTowerState {
   for (let i = 0; i < Math.min(3, bays.length); i++) {
     const bay = bays[i];
     const pos = getCarParkingSlotPos(bay, 0);
+    const progress = 0.04 + i * 0.2;
     cars.push({
       id: nextEntityId("car"),
       color: palette[i],
       style: styles[i],
-      state: i === 0 ? ("arriving" as const) : ("parking" as const),
-      x: STREET_START_X - i * 4.5,
+      state: "arriving" as const,
+      x: STREET_START_X + (RAMP_X - STREET_START_X) * progress,
       y: 0,
       z: STREET_IN_Z,
-      rotationY: -Math.PI / 2,
+      rotationY: Math.PI,
       parkedRoomId: bay.id,
       parkedFloor: bay.floor,
       parkedCol: pos.col,
       parkedRow: pos.row,
       slotIndex: 0,
       ownerPersonId: null,
-      progress: 0.15 + i * 0.1,
+      progress,
       roadPath: computeCarRoadPath(bay, connectedRooms, { ...PLOT }) ?? undefined,
     });
   }

@@ -108,6 +108,7 @@ export function HelpModal() {
               <li>{t(language, "helpFloorplate1")}</li>
               <li>{t(language, "helpFloorplate2")}</li>
               <li>{t(language, "helpFloorplate3")}</li>
+              <li>{t(language, "helpFloorplate4")}</li>
             </ul>
           </section>
           {/* Camera Controls */}

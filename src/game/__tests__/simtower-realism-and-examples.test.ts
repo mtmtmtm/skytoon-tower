@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   B1_CAR_GATE_ROW,
+  B1_CAR_IN_ROW,
+  B1_CAR_OUT_ROW,
   INITIAL_PLOT_BOUNDS,
   isStaffRole,
   LAND_EXPANSION_COST,
@@ -9,7 +11,9 @@ import {
 import { createTaipei101TowerState } from "../examples/taipei101Preset";
 import {
   cellKey,
+  computeCarExitPath,
   computeCarRoadPath,
+  getCarRampEndpoints,
   getConnectedRoadCells,
   updateRoomConnectivity,
 } from "../pathfinding";
@@ -308,8 +312,10 @@ describe("SimTower realism & iconic example towers", () => {
     rooms = updateRoomConnectivity([...spine, lone, islandRoad, islandPark], [lift], bounds);
     expect(rooms.find((r) => r.id === islandPark.id)?.connected).toBe(false);
 
+    // B1 roads connect BOTH Entrance (0, 5) AND Exit (0, 6), plus B1 highExit (9, 5) of the east-climbing B2 ramp at (7, 5)!
     const b1Roads = [
       [0, 5],
+      [0, 6],
       [1, 5],
       [2, 5],
       [2, 6],
@@ -318,10 +324,20 @@ describe("SimTower realism & iconic example towers", () => {
       [4, 5],
       [5, 5],
       [6, 5],
+      [6, 6],
+      [7, 6],
+      [8, 6],
+      [9, 6],
+      [9, 5],
     ].map(([col, row]) => makeRoom("road", -1, col!, row!));
     const b1Park = makeRoom("carpark", -1, 1, 6);
     b1Park.facing = "n";
+    // Horizontal ramp at (-2, 7, 5) facing East: lowApproach = B2 (6, 5), highExit = B1 (9, 5)
     const ramp = makeRoom("car_ramp", -2, 7, 5, 0);
+    ramp.facing = "e";
+    const ep = getCarRampEndpoints(ramp);
+    expect(ep.lowApproach).toEqual({ floor: -2, col: 6, row: 5 });
+    expect(ep.highExit).toEqual({ floor: -1, col: 9, row: 5 });
     const b2Roads = [
       [4, 5],
       [5, 5],
@@ -335,23 +351,31 @@ describe("SimTower realism & iconic example towers", () => {
       bounds,
     );
 
-    expect(getConnectedRoadCells(rooms, bounds).has(cellKey(-1, bounds.minCol, B1_CAR_GATE_ROW))).toBe(
+    expect(getConnectedRoadCells(rooms, bounds).has(cellKey(-1, bounds.minCol, B1_CAR_IN_ROW))).toBe(
+      true,
+    );
+    expect(getConnectedRoadCells(rooms, bounds).has(cellKey(-1, bounds.minCol, B1_CAR_OUT_ROW))).toBe(
       true,
     );
     expect(rooms.find((r) => r.id === b1Park.id)?.connected).toBe(true);
     expect(rooms.find((r) => r.id === b2Park.id)?.connected).toBe(true);
+    expect(rooms.find((r) => r.id === ramp.id)?.connected).toBe(true);
     expect(rooms.find((r) => r.id === islandPark.id)?.connected).toBe(false);
 
     const b1Path = computeCarRoadPath(rooms.find((r) => r.id === b1Park.id)!, rooms, bounds);
+    const b1ExitPath = computeCarExitPath(rooms.find((r) => r.id === b1Park.id)!, rooms, bounds);
     const b2Path = computeCarRoadPath(rooms.find((r) => r.id === b2Park.id)!, rooms, bounds);
+    const b2ExitPath = computeCarExitPath(rooms.find((r) => r.id === b2Park.id)!, rooms, bounds);
     expect(b1Path).not.toBeNull();
+    expect(b1ExitPath).not.toBeNull();
     expect(b2Path).not.toBeNull();
-    expect(b1Path!.length).toBeGreaterThan(2);
-    expect(b2Path!.length).toBeGreaterThan(2);
-    expect(b1Path![0]).toMatchObject({ floor: -1, col: 0, row: B1_CAR_GATE_ROW });
+    expect(b2ExitPath).not.toBeNull();
+    expect(b1Path![0]).toMatchObject({ floor: -1, col: 0, row: B1_CAR_IN_ROW });
+    expect(b1ExitPath![b1ExitPath!.length - 1]).toMatchObject({ floor: -1, col: 0, row: B1_CAR_OUT_ROW });
     expect(b1Path![b1Path!.length - 1]).toMatchObject({ floor: -1, col: b1Park.col, row: b1Park.row });
     expect(b2Path!.some((cell) => cell.floor === -2)).toBe(true);
     expect(b2Path!.some((cell) => cell.floor === -1)).toBe(true);
+    expect(b2ExitPath![b2ExitPath!.length - 1]).toMatchObject({ floor: -1, col: 0, row: B1_CAR_OUT_ROW });
     expect(computeCarRoadPath(rooms.find((r) => r.id === islandPark.id)!, rooms, bounds)).toBeNull();
   });
 
@@ -472,7 +496,6 @@ describe("SimTower realism & iconic example towers", () => {
     }
     for (const type of [
       "metro",
-      "utility",
       "car_ramp",
       "road",
       "carpark",
@@ -592,5 +615,24 @@ describe("SimTower realism & iconic example towers", () => {
     expect(newDoor).toBeDefined();
     expect(newDoor!.connected).toBe(true);
     expect(["s", "w"]).toContain(newDoor!.facing);
+  });
+
+  it("preserves user-chosen room rotation while opening doorSide toward the closest adjacent lobby/hall", () => {
+    useGameStore.getState().startFreshTower();
+    useGameStore.setState({ funds: 250000, stars: 2, speed: 0, buildRotation: 2 }); // facing "n"
+
+    // Place a 2x2 Mall at (0, 6, 2) where Ground lobby spine is along row 4 (South of the mall!).
+    // User chose rotation 2 (facing "n"), so facing MUST stay "n" (no auto-rotation!),
+    // while doorSide dynamically opens "s" onto the closest lobby row!
+    useGameStore.getState().setTool("mall");
+    expect(useGameStore.getState().placeAt(0, 6, 2)).toBe(true);
+    const mall = useGameStore
+      .getState()
+      .rooms.find((r) => r.type === "mall" && r.floor === 0 && r.col === 6 && r.row === 2)!;
+    expect(mall).toBeDefined();
+    expect(mall.facing).toBe("n");
+    expect(mall.doorSide).toBe("s");
+    expect(mall.connected).toBe(true);
+    expect(useGameStore.getState().metrics.powerSatisfaction).toBe(100);
   });
 });

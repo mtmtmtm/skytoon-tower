@@ -108,6 +108,8 @@ const DICT = {
 
     // Inspector Panel
     inspectorTitleRoom: "Room Inspector",
+    orientationLabel: "Orientation",
+    doorOpening: "Door Opening",
     doorFacing: "Door Facing",
     styleVariant: "Style",
     connectedOk: "Corridor Connected",
@@ -178,12 +180,14 @@ const DICT = {
     // Help Modal
     helpTitle: "SkyToon Tower Quick Guide",
     helpSubtitle: "Design 10×10 2D floorplates, walkable corridors & side-by-side lift banks!",
-    helpFloorplateTitle: "10×10 Floorplates, Corridors & Cutaway",
+    helpFloorplateTitle: "10×10 Floorplates, Doors & Cutaway",
     helpFloorplate1:
-      "Every floor is a full 10×10 2D floorplate! Lay Corridors (1×1) and Lobbies (1×1) to link rooms, lift wells, and escalators.",
+      "Every floor is a full 10×10 2D floorplate! Lay Lobby / Hall tiles (1×1) to link rooms, lift wells, and escalators.",
     helpFloorplate2:
-      "Rooms automatically face adjacent corridors—if a room shows an amber warning, lay a Corridor tile right beside it.",
+      "Press R to rotate a room's building orientation—your chosen orientation is preserved while its entrance door dynamically opens onto an adjacent Lobby / Hall tile! If a room shows an amber warning, lay a Lobby / Hall tile right beside it.",
     helpFloorplate3:
+      "Place extra Building Doors along the Ground-floor perimeter to add more street entrances and speed up lobby entry & exit flow.",
+    helpFloorplate4:
       "Use the floating Floor Control Bar (or Q / E keys) to step floor-by-floor. Toggle Floor View to slice upper floors cleanly while building, or Full Tower to admire the whole skyscraper!",
     helpCameraTitle: "Bird's-Eye Camera Controls",
     helpCameraOrbit: "Right-hold + drag to orbit/rotate around the 3D tower (quick right-click cancels/deselects).",
@@ -192,7 +196,7 @@ const DICT = {
     helpCameraPresets: "Use Cam pills (Iso R / Iso L / Front / Bird's-Eye / Top 2D / Front 2D) for instant angles.",
     helpEcosystemTitle: "Building Ecosystem & Footprints",
     helpEcoCarpark:
-      "Car Park (2×2, B2–B1): Cars drive down the ramp and park in bays—connect a Corridor to your lift bank!",
+      "Car Park, Car Road & Car Ramp (B2–B1): B1 has two distinct west gates—Entrance (row 5) and Exit (row 6). Lay Car Roads & directional Car Ramps (rotate with R) to reach parking bays, and link a Lobby / Hall to your lift bank!",
     helpEcoMall:
       "Mall Shop & Food Court (2×2, G–lower floors): Earns fees from shoppers and boosts lunchtime happiness.",
     helpEcoOffice:
@@ -201,11 +205,11 @@ const DICT = {
       "Residential Condo (3×2, 2F+): Cozy apartments with steady rent and evening shoppers.",
     helpEcoTransit:
       "Escalators (1×1) connect adjacent floors with zero wait; Standard & Express Lift Wells (10 pax each, 1 car per well) placed side-by-side auto-group into coordinated Lift Banks!",
-    helpTrafficTitle: "10-Pax Lift Banks, Power & Efficiency",
+    helpTrafficTitle: "10-Pax Lift Banks, Doors & Efficiency",
     helpTrafficTip1:
       "Strictly ONE 10-person lift car per 1×1 well! Place wells side-by-side to form a coordinated Lift Bank, assign Low/High/Odd/Even floor zones, and enable Auto Rush Schedule.",
     helpTrafficTip2:
-      "Guests line up in FIFO queues outside lift doors. If a car arrives FULL (10/10), overflow riders wait in line—watch Power Satisfaction (⚡100%) so lifts run at full speed!",
+      "Guests line up in FIFO queues outside lift doors. If a car arrives FULL (10/10), overflow riders wait in line—add side-by-side Lift Wells or extra Ground Building Doors to clear rush-hour bottlenecks!",
     helpTrafficTip3:
       "Optimize 2D floorplate synergies (+12% outer-wall Window View, +10% Food/Mall near Offices, buffer Condos from noise) and use Clone ↑, Rotate (R), and Undo (Ctrl+Z) like a pro!",
     helpShortcutsTitle: "Keyboard Shortcuts",
@@ -215,8 +219,8 @@ const DICT = {
     keyCDesc: "Toggle floor slice / full tower",
     keySpace: "Space",
     keySpaceDesc: "Pause / Resume simulation",
-    keyNumbers: "1 – 0 / − / U / X",
-    keyNumbersDesc: "Quick-select build tools, Power Plant & Demolish",
+    keyNumbers: "1 – 0 / − / X",
+    keyNumbersDesc: "Quick-select build tools & Demolish",
     keyH: "H",
     keyHDesc: "Cycle Traffic / Happiness / Zone overlays",
     keyT: "T",
@@ -480,7 +484,7 @@ const DICT = {
     weatherHeatwave: "Heatwave",
     weatherSunnyHint: "Clear skies! Balanced city foot traffic.",
     weatherRainyHint: "Rainy day! Shoppers flock indoors to Malls, Food Courts & Cinemas.",
-    weatherHeatwaveHint: "Heatwave! Cooling power demand surges — watch your Power Grid!",
+    weatherHeatwaveHint: "Heatwave! Visitors flock indoors to cool Malls, Pools, Food Courts & Cinemas.",
     exampleTowersHeader: "Iconic 10F Example Towers",
 
     // Expandable Complex Plot Controls
@@ -505,9 +509,9 @@ const DICT = {
     advisorRatingUnattractive: "Unattractive",
     advisorTipAddGarden: "Add a Sky Garden on this floor (+8% Garden Zen)",
     advisorTipOuterView: "Place on the outer plot perimeter for Window View (+12%)",
-    advisorTipRelocateNoise: "Relocate away from noisy Mall/Food/Cinema/Utility (-12%)",
+    advisorTipRelocateNoise: "Relocate away from noisy Mall/Food/Cinema (-12%)",
     advisorTipConnectCorridor: "Build Lobby / Hall tiles next to this room to connect it!",
-    advisorTipConnectRoad: "Connect Car Road to B1 West Gate (0, 5)!",
+    advisorTipConnectRoad: "Connect Car Road to B1 Entrance (0, 5) & Exit (0, 6)!",
     advisorTipAddHotelCounter: "Build a connected Hotel Check-In Counter so guests can check in!",
     advisorTipAddHotelAmenity: "Add a Gym, Pool, Conference, or Bistro within 3 floors (+8%)",
     advisorTipAddOfficeAmenity: "Add a Mall or Food Court within 2 floors (+10% Amenity Boost)",
@@ -628,6 +632,8 @@ const DICT = {
 
     // Inspector Panel
     inspectorTitleRoom: "設施詳情",
+    orientationLabel: "建築朝向",
+    doorOpening: "開門側",
     doorFacing: "開門方向",
     styleVariant: "裝潢樣式",
     connectedOk: "已連通走廊",
@@ -698,12 +704,14 @@ const DICT = {
     // Help Modal
     helpTitle: "天空卡通大樓 快速上手指南",
     helpSubtitle: "規劃 10×10 平面格局、鋪設走廊通道，並打造並排電梯群組！",
-    helpFloorplateTitle: "10×10 平面樓層、走廊與剖面檢視",
+    helpFloorplateTitle: "10×10 平面樓層、動態房門與剖面檢視",
     helpFloorplate1:
-      "每一層都是完整的 10×10 平面格局！請先鋪設「走廊通道 (1×1)」與「大廳 (1×1)」串聯各房間、電梯井與手扶梯。",
+      "每一層都是完整的 10×10 平面格局！請先鋪設「大廳走廊 (1×1)」串聯各房間、電梯井與手扶梯。",
     helpFloorplate2:
-      "房間會自動面向相鄰走廊；若設施顯示未連通警告，請立即在旁補上走廊通道！",
+      "建造時按 R 旋轉建築朝向：系統會保留你的建築方位，並自動將房門動態開向相鄰的大廳走廊；若設施顯示未連通警告，請立即在旁補上大廳走廊！",
     helpFloorplate3:
+      "在一樓外圍可加建多座「建築大門」，打造額外的街邊出入口並加速大廳人潮疏運。",
+    helpFloorplate4:
       "使用畫面側邊的「樓層控制列」或按 Q / E 鍵快速上下切換樓層；開啟「單層剖面」可切開上方樓層清楚編輯，切回「全棟檢視」欣賞完整摩天大樓！",
     helpCameraTitle: "鳥瞰 3D 視角操作",
     helpCameraOrbit: "按住滑鼠右鍵拖曳：環繞旋轉 3D 大樓（輕點右鍵取消建造／取消選取）。",
@@ -712,7 +720,7 @@ const DICT = {
     helpCameraPresets: "點擊右下「視角」按鈕可一鍵切換鳥瞰右／左、正面、高空、2D 俯視與 2D 正視。",
     helpEcosystemTitle: "大樓設施生態系與佔地規格",
     helpEcoCarpark:
-      "地下停車場（2×2，B2–B1）：車輛沿車道駛入停車格，記得用走廊連接電梯井！",
+      "地下停車、車道與坡道（B2–B1）：B1 西側分為獨立的「入口 (第 5 列)」與「出口 (第 6 列)」兩格閘門；鋪設地下車道與可按 R 轉向的車道坡道連接停車格，並以大廳走廊串接電梯井！",
     helpEcoMall:
       "商場精品店與美食街（2×2，G–低樓層）：賺取顧客消費收入，並提升午間滿意度。",
     helpEcoOffice:
@@ -721,13 +729,13 @@ const DICT = {
       "景觀住宅（3×2，2F 以上）：溫馨室內格局，提供穩定租金並活絡晚間商場買氣。",
     helpEcoTransit:
       "手扶梯（1×1）連接相鄰樓層零等待；一般與高速電梯井（皆載重 10 人）並排會自動聯動成電梯群組！",
-    helpTrafficTitle: "單井單梯、電力與效率物流",
+    helpTrafficTitle: "單井單梯、動線與效率物流",
     helpTrafficTip1:
       "嚴格採「單井單梯」設計（每座 1×1 電梯井僅配 1 台 10 人車廂），並排建造會自動聯動成電梯群組，還可設定高／低／單雙數樓層區段與自動尖峰排程！",
     helpTrafficTip2:
-      "乘客會在電梯門外依序排隊；當車廂到達時若已「滿載！」，沒搭上的乘客會留在隊伍裡持續等待並累積煩躁值！",
+      "乘客會在電梯門外依序排隊；當車廂到達時若已「滿載！」，沒搭上的乘客會留在隊伍裡持續等待並累積煩躁值——並排增建電梯井或加蓋一樓建築大門即可紓解尖峰瓶頸！",
     helpTrafficTip3:
-      "保持 100% 電力供應（增建電力機電房），善用外牆景觀加成與餐飲協同、避開住宅噪音，衝刺 S 級效率並達成管理合約獎金！",
+      "善用 2D 平面協同加成（外牆景觀 +12%、商辦鄰近商場美食街 +10%、住宅遠離噪音源），搭配複製 ↑、旋轉 (R) 與復原 (Ctrl+Z)，衝刺 S 級效率並達成管理合約獎金！",
     helpShortcutsTitle: "鍵盤快捷鍵",
     keyQE: "Q / E",
     keyQEDesc: "往下 / 往上切換目前樓層",
@@ -735,8 +743,8 @@ const DICT = {
     keyCDesc: "切換單層剖面 / 全棟檢視",
     keySpace: "Space",
     keySpaceDesc: "暫停 / 繼續模擬",
-    keyNumbers: "1 – 0 / − / U / X",
-    keyNumbersDesc: "快速切換建造工具、機電房與拆除",
+    keyNumbers: "1 – 0 / − / X",
+    keyNumbersDesc: "快速切換建造工具與拆除",
     keyH: "H",
     keyHDesc: "循環切換人流熱圖 / 滿意度 / 分區圖層",
     keyT: "T",
@@ -1000,7 +1008,7 @@ const DICT = {
     weatherHeatwave: "熱浪",
     weatherSunnyHint: "天氣晴朗！城市訪客與通勤人流穩定。",
     weatherRainyHint: "雨天來襲！人潮湧入室內商場、美食街與電影院消費。",
-    weatherHeatwaveHint: "酷熱熱浪！空調用電大增，請留意電力網供應！",
+    weatherHeatwaveHint: "酷熱熱浪！人潮湧入室內商場、泳池、美食街與電影院避暑。",
     exampleTowersHeader: "經典 10 層範例大樓",
 
     // Expandable Complex Plot Controls
@@ -1025,9 +1033,9 @@ const DICT = {
     advisorRatingUnattractive: "待改善",
     advisorTipAddGarden: "在本層增設空中花園（+8% 綠意加成）",
     advisorTipOuterView: "移至基地外牆邊緣以獲得外牆景觀（+12%）",
-    advisorTipRelocateNoise: "遠離緊鄰的商場、美食街、影城或機電房（-12% 噪音）",
+    advisorTipRelocateNoise: "遠離緊鄰的商場、美食街或電影院（-12% 噪音）",
     advisorTipConnectCorridor: "在房間旁鋪設「大廳走廊」以連通動線！",
-    advisorTipConnectRoad: "請將地下車道連通至 B1 西側出入口 (0, 5)！",
+    advisorTipConnectRoad: "請將地下車道連通至 B1 西側入口 (0, 5) 與出口 (0, 6)！",
     advisorTipAddHotelCounter: "建造連通的「飯店櫃檯」，旅客才能辦理入住！",
     advisorTipAddHotelAmenity: "在 3 層內增設健身房、泳池、會議廳或飯店餐廳（+8%）",
     advisorTipAddOfficeAmenity: "在 2 層內增設商場或美食街（+10% 設施加成）",

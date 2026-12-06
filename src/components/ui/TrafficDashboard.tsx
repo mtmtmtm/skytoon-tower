@@ -92,7 +92,7 @@ function TrafficDashboardBody() {
 
   const handleJumpDisconnectedRoom = () => {
     const broken = rooms.find(
-      (r) => !ROOM_DEFS[r.type].walkable && r.type !== "utility" && !r.connected
+      (r) => !ROOM_DEFS[r.type].walkable && !r.connected
     );
     if (broken) {
       setActiveFloor(broken.floor);
@@ -211,7 +211,7 @@ function TrafficDashboardBody() {
           </button>
         )}
 
-        {/* 0. Factorio-Style Efficiency, Power Grid & Bottleneck Triage */}
+        {/* 0. Factorio-Style Efficiency & Bottleneck Triage */}
         <section className="bg-gradient-to-br from-slate-900 to-indigo-950 text-white border-2 border-slate-800 rounded-xl p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -238,35 +238,6 @@ function TrafficDashboardBody() {
               >
                 {t(language, "jumpBottleneck")}
               </button>
-            )}
-          </div>
-
-          {/* Power Grid Satisfaction Bar */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[10px] font-extrabold">
-              <span className="text-emerald-300">
-                ⚡ {t(language, "powerGrid")} ({metrics.powerSupplyKw} / {metrics.powerDemandKw} kW)
-              </span>
-              <span
-                className={`tabular-nums ${
-                  metrics.powerSatisfaction < 100 ? "text-rose-300 animate-pulse" : "text-emerald-300"
-                }`}
-              >
-                {metrics.powerSatisfaction}%
-              </span>
-            </div>
-            <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden border border-slate-700">
-              <div
-                className={`h-full transition-all ${
-                  metrics.powerSatisfaction < 100 ? "bg-rose-400" : "bg-emerald-400"
-                }`}
-                style={{ width: `${Math.min(100, metrics.powerSatisfaction)}%` }}
-              />
-            </div>
-            {metrics.powerSatisfaction < 100 && (
-              <div className="text-[10px] font-bold text-rose-300">
-                {t(language, "powerLowWarn")}
-              </div>
             )}
           </div>
 

@@ -180,6 +180,7 @@ export function parseAndMigrateTowerJson(
 
   const migratedRooms: RoomInstance[] = [];
   for (const r of d.rooms) {
+    if (r && (r.type as string) === "utility") continue;
     if (
       !r ||
       typeof r !== "object" ||

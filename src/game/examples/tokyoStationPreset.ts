@@ -15,6 +15,7 @@ import {
   getCarParkingSlotPos,
   makePerson,
   nextEntityId,
+  RAMP_X,
   STREET_IN_Z,
   STREET_START_X,
 } from "../simulation";
@@ -50,8 +51,8 @@ function makeStyledRoom(
 /**
  * Iconic 10-Floor Example Tower #2 — Tokyo Station Marunouchi Complex (by Gemini).
  * 14×10 wide transit-hub skyscraper spanning B2..9F:
- * - B2: Shinkansen/Marunouchi Metro (4×2), 2×1 Car Ramp, Roads, 1×1 Car Parks & Power Plants
- * - B1: Connected Road from West Gate (0, 5), 1×1 Car Parks, Power Plants & Restroom
+ * - B2: Shinkansen/Marunouchi Metro (4×2), east-facing 2×1 Car Ramp, Roads, 1×1 Car Parks & Security
+ * - B1: Roads from Car Park IN (0, 5) and OUT (0, 6), 1×1 Car Parks, Security & Restroom
  * - 0F (G): Grand Marunouchi Station Lobby, Character Street Mall, Ramen Alley Food Court & Courtyard Gardens
  * - 1F: Station Shopping Arcade, Hotel Check-In Counter, Restroom & Double-Height 3×2×2 IMAX Cinema
  * - 2F–4F: Tokyo Station Hotel (2×2 & 2×1 suites), Housekeeping, Fine-Dining Bistros, Gym & Sky Gardens
@@ -109,34 +110,50 @@ export function createTokyoStationTowerState(): PresetTowerState {
   // ==================== B2 (-2): Shinkansen/Marunouchi Metro Hub & Lower Parking ====================
   rooms.push(
     makeRoom("metro", -2, 0, 2), // col 0..3, row 2..3
-    makeRoom("utility", -2, 9, 2), // col 9..10, row 2..3
-    makeRoom("utility", -2, 11, 2), // col 11..12, row 2..3
-    // West B2 Substation Wing (provides 100% Green Power Grid headroom for the entire 10F complex!)
-    makeRoom("utility", -2, 0, 5), // col 0..1, row 5..6 (touches row 4 corridor)
+    makeRoom("security", -2, 9, 2), // col 9..10, row 2..3
+    makeRoom("security", -2, 11, 2), // col 11..12, row 2..3
+    makeRoom("security", -2, 0, 5), // col 0..1, row 5..6 (opens north onto row 4)
     makeRoom("corridor", -2, 2, 5),
     makeRoom("corridor", -2, 2, 6),
     makeRoom("corridor", -2, 2, 7),
-    makeRoom("utility", -2, 0, 7), // col 0..1, row 7..8 (touches col 2 service corridor)
-    makeRoom("car_ramp", -2, 8, 5, 0), // col 8..9, row 5 (leaves B1 (8..9, 5) clear!)
+    makeRoom("security", -2, 0, 7), // col 0..1, row 7..8 (touches col 2 service corridor)
+    makeRoom("car_ramp", -2, 8, 5, 0), // east climb: B2 (7,5) -> B1 (10,5); B1 (8..9,5) stays clear
     makeRoom("stairs", -2, 13, 5, 2), // col 13, row 5 facing North onto (13,4); leaves B1 (13,5) clear!
   );
   for (const rc of [3, 4, 5, 6, 7, 10, 11, 12]) {
     rooms.push(makeRoom("road", -2, rc, 5));
+  }
+  for (const rc of [7, 8, 9, 10]) {
+    rooms.push(makeRoom("road", -2, rc, 6));
+  }
+  for (const rc of [3, 4, 5, 6, 11, 12]) {
     rooms.push(makeRoom("carpark", -2, rc, 6));
   }
+  for (const rc of [7, 8, 9, 10]) {
+    rooms.push(makeRoom("carpark", -2, rc, 7));
+  }
 
-  // ==================== B1 (-1): West Gate Car Road, Parking Bays & Power Plants ====================
+  // ==================== B1 (-1): Car Park IN (0,5), OUT (0,6), bays & security ====================
   rooms.push(
-    makeRoom("utility", -1, 0, 2), // col 0..1, row 2..3
-    makeRoom("utility", -1, 2, 2), // col 2..3, row 2..3
-    makeRoom("utility", -1, 9, 2), // col 9..10, row 2..3
+    makeRoom("security", -1, 0, 2), // col 0..1, row 2..3
+    makeRoom("security", -1, 2, 2), // col 2..3, row 2..3
+    makeRoom("security", -1, 9, 2), // col 9..10, row 2..3
     makeRoom("toilet", -1, 11, 3), // col 11..12, row 3
     makeRoom("stairs", -1, 12, 5, 2), // col 12, row 5 facing North; leaves 0F (12,5) clear!
   );
-  // Connected Car Road entering from B1 West Gate (0, 5) and linking cleanly to B2 Car Ramp at (8..9, 5)
+  // Row 5 reaches the ramp high exit at (10,5). Row 6 bridges the empty cells above the ramp.
   for (const rc of [0, 1, 2, 3, 4, 5, 6, 7, 10, 11]) {
     rooms.push(makeRoom("road", -1, rc, 5));
+  }
+  rooms.push(makeRoom("road", -1, 0, 6));
+  for (const rc of [7, 8, 9, 10]) {
+    rooms.push(makeRoom("road", -1, rc, 6));
+  }
+  for (const rc of [1, 2, 3, 4, 5, 6, 11]) {
     rooms.push(makeRoom("carpark", -1, rc, 6));
+  }
+  for (const rc of [0, 7, 8, 9, 10]) {
+    rooms.push(makeRoom("carpark", -1, rc, 7));
   }
 
   // ==================== 0F (G): Grand Marunouchi Station Hall, Character Street & Ramen Alley ====================
@@ -320,6 +337,9 @@ export function createTokyoStationTowerState(): PresetTowerState {
     makeRoom("garden", 9, 13, 5),
   );
 
+  for (const ramp of rooms) {
+    if (ramp.type === "car_ramp" && ramp.width >= ramp.depth && ramp.facing !== "w") ramp.facing = "e";
+  }
   rooms = updateRoomConnectivity(rooms, lifts, plotBounds);
 
   // Populate lively Tokyo Station Marunouchi commuters (~28), 2 security guards, 2 cleaners & 3 cars!
@@ -386,24 +406,24 @@ export function createTokyoStationTowerState(): PresetTowerState {
   for (let i = 0; i < Math.min(3, carparks.length); i++) {
     const bay = carparks[i];
     const pos = getCarParkingSlotPos(bay, 0);
-    const roadPath = computeCarRoadPath(bay, rooms, plotBounds) ?? undefined;
+    const progress = 0.04 + i * 0.2;
     cars.push({
       id: nextEntityId("car"),
       color: carPalette[i % carPalette.length],
       style: carStyles[i % carStyles.length],
-      state: i === 0 ? "arriving" : "parking",
-      x: STREET_START_X - i * 4.5,
+      state: "arriving",
+      x: STREET_START_X + (RAMP_X - STREET_START_X) * progress,
       y: 0,
       z: STREET_IN_Z,
-      rotationY: -Math.PI / 2,
+      rotationY: Math.PI,
       parkedRoomId: bay.id,
       parkedFloor: bay.floor,
       parkedCol: pos.col,
       parkedRow: pos.row,
       slotIndex: 0,
       ownerPersonId: null,
-      progress: 0.25 + i * 0.12,
-      roadPath,
+      progress,
+      roadPath: computeCarRoadPath(bay, rooms, plotBounds) ?? undefined,
     });
   }
 

@@ -1,5 +1,6 @@
 import {
-  B1_CAR_GATE_ROW,
+  B1_CAR_IN_ROW,
+  B1_CAR_OUT_ROW,
   dirToDelta,
   GRID_COLS,
   GRID_ROWS,
@@ -149,177 +150,68 @@ export function getWalkableCells(rooms: RoomInstance[]): Map<string, Cell> {
   return cells;
 }
 
-/**
- * Finds all basement `road` cells connected to the real B1 West Car Entrance/Exit portal
- * at `(floor: -1, col: plotBounds.minCol, row: B1_CAR_GATE_ROW)`.
- * Also allows a connected B1 road cell to feed a B2 road cell directly beneath it (ramp link).
- */
-export function getConnectedRoadCells(
-  rooms: RoomInstance[],
-  plotBounds: PlotBounds = INITIAL_PLOT_BOUNDS,
-): Set<string> {
-  const roadSet = new Map<string, Cell>();
-  const rampCells = new Set<string>();
-  for (const r of rooms) {
-    if (r.type !== "road" && r.type !== "car_ramp") continue;
-    for (let c = r.col; c < r.col + r.width; c++) {
-      for (let row = r.row; row < r.row + r.depth; row++) {
-        roadSet.set(cellKey(r.floor, c, row), { floor: r.floor, col: c, row });
-        if (r.type === "car_ramp") {
-          rampCells.add(cellKey(r.floor, c, row));
-          // The 2×1 uphill/downhill ramp on B2 rises right up into B1 above its footprint!
-          roadSet.set(cellKey(r.floor + 1, c, row), { floor: r.floor + 1, col: c, row });
-          rampCells.add(cellKey(r.floor + 1, c, row));
-        }
-      }
-    }
-  }
-  const gateKey = cellKey(-1, plotBounds.minCol, B1_CAR_GATE_ROW);
-  const connected = new Set<string>();
-  if (!roadSet.has(gateKey)) return connected;
-
-  connected.add(gateKey);
-  const queue: Cell[] = [roadSet.get(gateKey)!];
-  for (let i = 0; i < queue.length; i++) {
-    const cur = queue[i];
-    const curKey = cellKey(cur.floor, cur.col, cur.row);
-    const neighbors: Cell[] = [
-      { floor: cur.floor, col: cur.col + 1, row: cur.row },
-      { floor: cur.floor, col: cur.col - 1, row: cur.row },
-      { floor: cur.floor, col: cur.col, row: cur.row + 1 },
-      { floor: cur.floor, col: cur.col, row: cur.row - 1 },
-    ];
-    // Connect B1 <-> B2 via 2x1 car_ramp (or stacked road fallback)
-    if (cur.floor === -1 && (rampCells.has(curKey) || roadSet.has(cellKey(-2, cur.col, cur.row)))) {
-      neighbors.push({ floor: -2, col: cur.col, row: cur.row });
-    } else if (cur.floor === -2 && (rampCells.has(curKey) || roadSet.has(cellKey(-1, cur.col, cur.row)))) {
-      neighbors.push({ floor: -1, col: cur.col, row: cur.row });
-    }
-    for (const n of neighbors) {
-      const k = cellKey(n.floor, n.col, n.row);
-      if (roadSet.has(k) && !connected.has(k)) {
-        connected.add(k);
-        queue.push(n);
-      }
-    }
-  }
-  return connected;
+export interface CarRampEndpoints {
+  lowCell: Cell; lowApproach: Cell; highCell: Cell; highExit: Cell; climbDir: CardinalDir;
 }
-
-/**
- * Computes a tile-by-tile 2D BFS road route for a car from the B1 West Car Entrance
- * `(floor: -1, col: plotBounds.minCol, row: B1_CAR_GATE_ROW)` along connected `road` tiles
- * to the `road` adjacent to `targetCarPark`, finishing inside the 1×1 car park bay.
- */
-export function computeCarRoadPath(
-  targetCarPark: RoomInstance,
-  rooms: RoomInstance[],
-  plotBounds: PlotBounds = INITIAL_PLOT_BOUNDS,
-): Cell[] | null {
-  const connectedRoads = getConnectedRoadCells(rooms, plotBounds);
-  const start: Cell = { floor: -1, col: plotBounds.minCol, row: B1_CAR_GATE_ROW };
-  const startKey = cellKey(start.floor, start.col, start.row);
-  if (!connectedRoads.has(startKey)) return null;
-
-  // Adjacent road cells touching this 1×1 car park bay
-  const goalKeys = new Set<string>();
-  for (const [dc, dr] of [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ]) {
-    const k = cellKey(targetCarPark.floor, targetCarPark.col + dc, targetCarPark.row + dr);
-    if (connectedRoads.has(k)) goalKeys.add(k);
+export function getCarRampEndpoints(ramp: RoomInstance): CarRampEndpoints {
+  const { floor, col, row } = ramp;
+  if (ramp.width >= ramp.depth) {
+    if (ramp.facing === "w") return { lowCell: {floor,col:col+1,row}, lowApproach: {floor,col:col+2,row}, highCell: {floor:floor+1,col,row}, highExit: {floor:floor+1,col:col-1,row}, climbDir:"w" };
+    return { lowCell: {floor,col,row}, lowApproach: {floor,col:col-1,row}, highCell: {floor:floor+1,col:col+1,row}, highExit: {floor:floor+1,col:col+2,row}, climbDir:"e" };
   }
-  if (goalKeys.size === 0) return null;
-
-  const prev = new Map<string, { from: string | null; cell: Cell }>();
-  prev.set(startKey, { from: null, cell: start });
-  const queue: Cell[] = [start];
-  let hitKey: string | null = null;
-
-  for (let i = 0; i < queue.length; i++) {
-    const cur = queue[i];
-    const curKey = cellKey(cur.floor, cur.col, cur.row);
-    if (goalKeys.has(curKey)) {
-      hitKey = curKey;
-      break;
-    }
-    const neighbors: Cell[] = [
-      { floor: cur.floor, col: cur.col + 1, row: cur.row },
-      { floor: cur.floor, col: cur.col - 1, row: cur.row },
-      { floor: cur.floor, col: cur.col, row: cur.row + 1 },
-      { floor: cur.floor, col: cur.col, row: cur.row - 1 },
-    ];
-    if (cur.floor === -1) neighbors.push({ floor: -2, col: cur.col, row: cur.row });
-    else if (cur.floor === -2) neighbors.push({ floor: -1, col: cur.col, row: cur.row });
-
-    for (const n of neighbors) {
-      const nk = cellKey(n.floor, n.col, n.row);
-      if (connectedRoads.has(nk) && !prev.has(nk)) {
-        prev.set(nk, { from: curKey, cell: n });
-        queue.push(n);
-      }
-    }
-  }
-  if (!hitKey) return null;
-
-  const path: Cell[] = [];
-  let k: string | null = hitKey;
-  while (k) {
-    const entry: { from: string | null; cell: Cell } = prev.get(k)!;
-    path.push(entry.cell);
-    k = entry.from;
-  }
-  path.reverse();
-  path.push({ floor: targetCarPark.floor, col: targetCarPark.col, row: targetCarPark.row });
-  return path;
+  if (ramp.facing === "n") return { lowCell: {floor,col,row:row+1}, lowApproach: {floor,col,row:row+2}, highCell: {floor:floor+1,col,row}, highExit: {floor:floor+1,col,row:row-1}, climbDir:"n" };
+  return { lowCell: {floor,col,row}, lowApproach: {floor,col,row:row-1}, highCell: {floor:floor+1,col,row:row+1}, highExit: {floor:floor+1,col,row:row+2}, climbDir:"s" };
 }
-
-export function getRoomDoor(
-  room: RoomInstance,
-  rooms: RoomInstance[],
-  facing: CardinalDir = room.facing,
-): Cell | null {
-  const cells = getWalkableCells(rooms);
-  const roadOnly = room.type === "carpark";
-  const roadSet = roadOnly
-    ? new Set(
-        rooms
-          .filter((r) => (r.type === "road" || r.type === "car_ramp") && r.floor === room.floor)
-          .flatMap((r) => {
-            const ks: string[] = [];
-            for (let c = r.col; c < r.col + r.width; c++) {
-              for (let row = r.row; row < r.row + r.depth; row++) {
-                ks.push(cellKey(r.floor, c, row));
-              }
-            }
-            return ks;
-          }),
-      )
-    : null;
-  const candidates: Cell[] = [];
-  if (facing === "n" || facing === "s")
-    for (let c = room.col; c < room.col + room.width; c++)
-      candidates.push({
-        floor: room.floor,
-        col: c,
-        row: facing === "n" ? room.row - 1 : room.row + room.depth,
-      });
-  else
-    for (let r = room.row; r < room.row + room.depth; r++)
-      candidates.push({
-        floor: room.floor,
-        col: facing === "w" ? room.col - 1 : room.col + room.width,
-        row: r,
-      });
-  return (
-    candidates.find((c) => {
-      const k = cellKey(c.floor, c.col, c.row);
-      return roadSet ? roadSet.has(k) : cells.has(k);
-    }) ?? null
-  );
+const keyOf = (c: Cell) => cellKey(c.floor,c.col,c.row);
+function roadGraph(rooms: RoomInstance[]) {
+  const cells = new Map<string, Cell>();
+  for (const r of rooms.filter(r => r.type === "road"))
+    for (let col=r.col; col<r.col+r.width; col++) for (let row=r.row; row<r.row+r.depth; row++) {
+      const c={floor:r.floor,col,row}; cells.set(keyOf(c),c);
+    }
+  const edges = new Map<string, string[]>();
+  for (const [k,c] of cells) edges.set(k, [[1,0],[-1,0],[0,1],[0,-1]].map(([dc,dr]) => cellKey(c.floor,c.col+dc,c.row+dr)).filter(n => cells.has(n)));
+  const link=(a: Cell,b: Cell) => { edges.get(keyOf(a))!.push(keyOf(b)); edges.get(keyOf(b))!.push(keyOf(a)); };
+  for (const r of rooms.filter(r => r.type === "car_ramp")) {
+    const e=getCarRampEndpoints(r);
+    if (!cells.has(keyOf(e.lowApproach)) || !cells.has(keyOf(e.highExit))) continue;
+    for (const c of [e.lowCell,e.highCell]) { cells.set(keyOf(c),c); edges.set(keyOf(c),[]); }
+    link(e.lowApproach,e.lowCell); link(e.lowCell,e.highCell); link(e.highCell,e.highExit);
+  }
+  return {cells,edges};
+}
+function roadRoute(rooms: RoomInstance[], starts: Cell[], goals: Set<string>): Cell[] | null {
+  const {cells,edges}=roadGraph(rooms); const prev=new Map<string,string|null>(); const queue:string[]=[];
+  for (const c of starts) { const k=keyOf(c); if (cells.has(k) && !prev.has(k)) {prev.set(k,null);queue.push(k);} }
+  for (let i=0;i<queue.length;i++) { const k=queue[i]; if (goals.has(k)) { const out:Cell[]=[]; let cur:string|null=k; while(cur !== null) {out.push(cells.get(cur)!);cur=prev.get(cur)!;} return out.reverse(); } for(const n of edges.get(k) ?? []) if(!prev.has(n)){prev.set(n,k);queue.push(n);} }
+  return null;
+}
+function adjacentRoads(room: RoomInstance, rooms: RoomInstance[]): Cell[] {
+  const {cells}=roadGraph(rooms); const roads=new Set(rooms.filter(r=>r.type === "road").flatMap(r=>{const a:string[]=[]; for(let c=r.col;c<r.col+r.width;c++) for(let row=r.row;row<r.row+r.depth;row++) a.push(cellKey(r.floor,c,row)); return a;}));
+  return [...cells.values()].filter(c=>roads.has(keyOf(c)) && c.floor===room.floor && ((c.col>=room.col && c.col<room.col+room.width && (c.row===room.row-1 || c.row===room.row+room.depth)) || (c.row>=room.row && c.row<room.row+room.depth && (c.col===room.col-1 || c.col===room.col+room.width))));
+}
+export function getConnectedRoadCells(rooms: RoomInstance[], plotBounds: PlotBounds = INITIAL_PLOT_BOUNDS): Set<string> {
+  const {cells,edges}=roadGraph(rooms); const start=cellKey(-1,plotBounds.minCol,B1_CAR_IN_ROW); const seen=new Set<string>(); if(!cells.has(start)) return seen; const q=[start];seen.add(start); for(let i=0;i<q.length;i++) for(const n of edges.get(q[i]) ?? []) if(!seen.has(n)){seen.add(n);q.push(n);} return seen;
+}
+export function computeCarRoadPath(targetCarPark: RoomInstance, rooms: RoomInstance[], plotBounds: PlotBounds = INITIAL_PLOT_BOUNDS): Cell[] | null {
+  const path=roadRoute(rooms,[{floor:-1,col:plotBounds.minCol,row:B1_CAR_IN_ROW}],new Set(adjacentRoads(targetCarPark,rooms).map(keyOf))); return path ? [...path,{floor:targetCarPark.floor,col:targetCarPark.col,row:targetCarPark.row}] : null;
+}
+export function computeCarExitPath(sourceCarPark: RoomInstance, rooms: RoomInstance[], plotBounds: PlotBounds = INITIAL_PLOT_BOUNDS): Cell[] | null {
+  const path=roadRoute(rooms,adjacentRoads(sourceCarPark,rooms),new Set([cellKey(-1,plotBounds.minCol,B1_CAR_OUT_ROW)])); return path ? [{floor:sourceCarPark.floor,col:sourceCarPark.col,row:sourceCarPark.row},...path] : null;
+}
+function doorOnSide(room: RoomInstance, rooms: RoomInstance[], side: CardinalDir): Cell | null {
+  const cells=getWalkableCells(rooms); const roads=room.type === "carpark" ? new Set(adjacentRoads(room,rooms).map(keyOf)) : null; const candidates:Cell[]=[];
+  if(side === "n" || side === "s") for(let col=room.col;col<room.col+room.width;col++) candidates.push({floor:room.floor,col,row:side === "n" ? room.row-1 : room.row+room.depth});
+  else for(let row=room.row;row<room.row+room.depth;row++) candidates.push({floor:room.floor,col:side === "w" ? room.col-1 : room.col+room.width,row});
+  return candidates.filter(c => roads ? roads.has(keyOf(c)) : cells.has(keyOf(c))).sort((a,b)=>Math.abs(a.col-GRID_COLS/2)+Math.abs(a.row-GRID_ROWS/2)-Math.abs(b.col-GRID_COLS/2)-Math.abs(b.row-GRID_ROWS/2))[0] ?? null;
+}
+export function getRoomDoorInfo(room: RoomInstance, rooms: RoomInstance[]): {cell: Cell; side: CardinalDir} | null {
+  const dirs:CardinalDir[]=[room.facing,...(["n","e","s","w"] as CardinalDir[]).filter(d=>d!==room.facing)];
+  const matches=dirs.flatMap(side=>{const cell=doorOnSide(room,rooms,side); if(!cell || (room.type === "stairs" && !doorOnSide({...room,floor:room.floor+1},rooms,side))) return []; return [{cell,side}];});
+  return matches.find(m=>m.side===room.facing) ?? matches.sort((a,b)=>Math.abs(a.cell.col-GRID_COLS/2)+Math.abs(a.cell.row-GRID_ROWS/2)-Math.abs(b.cell.col-GRID_COLS/2)-Math.abs(b.cell.row-GRID_ROWS/2))[0] ?? null;
+}
+export function getRoomDoor(room: RoomInstance, rooms: RoomInstance[], preferredSide?: CardinalDir): Cell | null {
+  return preferredSide ? doorOnSide(room,rooms,preferredSide) : getRoomDoorInfo(room,rooms)?.cell ?? null;
 }
 
 export function chooseRoomFacing(
@@ -351,7 +243,7 @@ export function getStairUpperLanding(
   rooms: RoomInstance[],
 ): { cell: Cell; dir: CardinalDir } | null {
   const upperStub: RoomInstance = { ...stair, floor: stair.floor + 1 };
-  const exitDir = stair.facing;
+  const exitDir = getRoomDoorInfo(stair, rooms)?.side ?? stair.facing;
   const door = getRoomDoor(upperStub, rooms, exitDir);
   return door ? { cell: door, dir: exitDir } : null;
 }
@@ -426,14 +318,12 @@ export function computeSpatialSynergies(
     (r) =>
       r.type === "mall" ||
       r.type === "foodcourt" ||
-      r.type === "cinema" ||
-      r.type === "utility",
+      r.type === "cinema",
   );
 
   return rooms.map((r) => {
     if (
       ROOM_DEFS[r.type].walkable ||
-      r.type === "utility" ||
       r.type === "carpark" ||
       r.type === "toilet" ||
       r.type === "security" ||
@@ -617,14 +507,21 @@ function buildGraph(
       // Stairs sit beside a walkable corridor/lobby on f, keep (f+1, col, row) open as the stairwell,
       // and MUST connect to an adjacent walkable corridor/lobby landing on f+1!
       const lowerLanding =
-        getRoomDoor(r, rooms, r.facing) ??
-        getRoomDoor(r, rooms, chooseRoomFacing(r, rooms));
+        getRoomDoor(r, rooms);
       const upperLanding = getStairUpperLanding(r, rooms)?.cell ?? null;
       if (lowerLanding && upperLanding) {
         add(lowerLanding, upperLanding, "stairs", 2.05, undefined, r.col, r.row);
         add(upperLanding, lowerLanding, "stairs", 2.05, undefined, r.col, r.row);
       }
     }
+  for (const ramp of rooms.filter(r => r.type === "car_ramp")) {
+    const e = getCarRampEndpoints(ramp);
+    const connected = getConnectedRoadCells(rooms);
+    if (connected.has(keyOf(e.lowApproach)) && connected.has(keyOf(e.highExit))) {
+      add(e.lowApproach, e.highExit, "stairs", 2.05);
+      add(e.highExit, e.lowApproach, "stairs", 2.05);
+    }
+  }
   const skyLobbyFloors = getSkyLobbyFloors(rooms);
   for (const s of lifts) {
     // Classic SimTower Service Lift: strictly staff-only (Housekeepers & Security Firefighters)
@@ -664,7 +561,7 @@ export function updateRoomConnectivity(
 ): RoomInstance[] {
   const oriented = rooms.map((r) => ({
     ...r,
-    facing: chooseRoomFacing(r, rooms),
+    doorSide: getRoomDoorInfo(r, rooms)?.side ?? r.facing,
   }));
   const { cells, edges } = buildGraph(oriented, lifts, undefined, false);
   const connectedRoads = getConnectedRoadCells(oriented, plotBounds);
@@ -697,7 +594,11 @@ export function updateRoomConnectivity(
   }
 
   const connectedRooms = oriented.map((r) => {
-    if (r.type === "road" || r.type === "car_ramp") {
+    if (r.type === "car_ramp") {
+      const e = getCarRampEndpoints(r);
+      return { ...r, connected: connectedRoads.has(keyOf(e.lowApproach)) && connectedRoads.has(keyOf(e.highExit)) };
+    }
+    if (r.type === "road") {
       let ok = false;
       for (let c = r.col; c < r.col + r.width; c++) {
         for (let row = r.row; row < r.row + r.depth; row++) {
@@ -711,11 +612,13 @@ export function updateRoomConnectivity(
     }
     if (r.type === "carpark") {
       // 1×1 car park MUST touch a road connected to the B1 West Car Gate AND allow driver pedestrian access!
-      const door = getRoomDoor(r, oriented);
+      const entrance = computeCarRoadPath(r, oriented, plotBounds);
+      const exit = computeCarExitPath(r, oriented, plotBounds);
+      const door = entrance?.[entrance.length - 2];
       const dk = door ? cellKey(door.floor, door.col, door.row) : "";
       return {
         ...r,
-        connected: !!door && connectedRoads.has(dk) && seen.has(dk),
+        connected: !!door && !!exit && connectedRoads.has(dk) && seen.has(dk),
       };
     }
     if (r.type === "stairs") {

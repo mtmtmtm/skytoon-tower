@@ -356,9 +356,15 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
                 </div>
               </div>
               <div className="rounded-xl bg-sky-50 border border-sky-300 py-1 px-1.5">
-                <div className="text-[10px] font-bold text-slate-500">{t(language, "powerGrid")}</div>
-                <div className="font-black text-sky-900 tabular-nums">
-                  ⚡ {metrics.powerSatisfaction}% · {metrics.netCashflow >= 0 ? "+" : ""}{formatCompactMoney(metrics.netCashflow)}
+                <div className="text-[10px] font-bold text-slate-500">{t(language, "netFlow")}</div>
+                <div
+                  className={`font-black tabular-nums ${
+                    metrics.netCashflow >= 0 ? "text-emerald-800" : "text-rose-700"
+                  }`}
+                >
+                  {metrics.netCashflow >= 0 ? "+" : ""}
+                  {formatCompactMoney(metrics.netCashflow)}
+                  {t(language, "perDay")}
                 </div>
               </div>
             </div>
@@ -807,21 +813,6 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
             </span>
           </button>
         )}
-
-        {/* Power Grid Satisfaction Pill (Factorio Power Bar) */}
-        <button
-          type="button"
-          onClick={toggleDashboard}
-          title={`${t(language, "powerGrid")}: ${metrics.powerSupplyKw} / ${metrics.powerDemandKw} kW`}
-          className={`flex items-center gap-1 border rounded-xl px-2 py-1 text-xs font-extrabold tabular-nums cursor-pointer transition hover:brightness-95 ${
-            metrics.powerSatisfaction < 100
-              ? "bg-rose-100 text-rose-900 border-rose-700/40 animate-pulse"
-              : "bg-emerald-100 text-emerald-900 border-emerald-700/30"
-          }`}
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>⚡ {metrics.powerSatisfaction}%</span>
-        </button>
 
         {/* Factorio Tower Efficiency Grade Badge */}
         <button

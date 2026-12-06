@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DAYS_PER_QUARTER,
   getSeasonForQuarter,
@@ -202,6 +202,8 @@ describe("Deep SimTower mechanics QA", () => {
   });
 
   it("vacates a connected tenant stuck under 35% satisfaction and refills it after the target recovers", () => {
+    const randSpy = vi.spyOn(Math, "random").mockReturnValue(0.99);
+    try {
     const office = useGameStore.getState().rooms.find((room) => room.type === "commercial")!;
     expect(office.connected).toBe(true);
     const occupiedIncome = useGameStore.getState().metrics.dailyIncome;
@@ -250,6 +252,9 @@ describe("Deep SimTower mechanics QA", () => {
     expect(room.satisfaction).toBeGreaterThanOrEqual(58);
     expect(useGameStore.getState().metrics.vacantRoomCount).toBe(0);
     expect(useGameStore.getState().metrics.dailyIncome).toBeGreaterThan(0);
+    } finally {
+      randSpy.mockRestore();
+    }
   });
 
   it("awards the B2 golden treasure once and never a second time", () => {

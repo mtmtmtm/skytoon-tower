@@ -281,9 +281,6 @@ function reconcile(
     lift.car.isFull = lift.car.passengerIds.length >= lift.car.capacity;
   }
   const cars = state.cars
-    .filter(
-      (c) => !c.parkedRoomId || rooms.some((r) => r.id === c.parkedRoomId),
-    )
     .map((c) => ({ ...c }));
   for (const c of cars)
     if (c.ownerPersonId && !people.some((p) => p.id === c.ownerPersonId)) {
@@ -1088,7 +1085,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       });
     } else if (s.metrics.disconnectedRooms > 0) {
       const broken = s.rooms.find(
-        (r) => !ROOM_DEFS[r.type].walkable && r.type !== "utility" && !r.connected,
+        (r) => !ROOM_DEFS[r.type].walkable && !r.connected,
       );
       if (broken) {
         set({

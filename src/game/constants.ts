@@ -32,7 +32,9 @@ export const PLOT_LIMITS: PlotBounds = {
 };
 export const PLOT_EXPAND_STEP = 2;
 export const LAND_EXPANSION_COST = 8000;
-export const B1_CAR_GATE_ROW = 5; // West B1 garage portal row aligned with outdoor car ramp!
+export const B1_CAR_IN_ROW = 5;
+export const B1_CAR_OUT_ROW = 6;
+export const B1_CAR_GATE_ROW = B1_CAR_IN_ROW; // West B1 garage portal row aligned with outdoor car ramp!
 export const MIN_FLOOR = -2; // B2
 export const MAX_FLOOR_CAP = 16; // 16F
 
@@ -381,27 +383,6 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     labelZh: "洗手間 / 廁所 (2×1)",
     descEn: "Compact 2×1 restroom (-1 kW). Gives +8% comfort synergy to rooms within 1 floor & calms waiting commuters (-20% stress)!",
     descZh: "精巧 2×1 公共洗手間（耗電1 kW）。給予鄰近 1 層房間 +8% 舒適加成，並減緩同層候梯焦躁（-20% 壓力）！",
-  },
-  utility: {
-    type: "utility",
-    width: 2,
-    depth: 2,
-    walkable: false,
-    cost: 3800,
-    dailyUpkeep: 210,
-    baseRentOrFee: 0,
-    capacity: 2,
-    powerDrawKw: 0,
-    powerSupplyKw: 60,
-    minFloor: MIN_FLOOR,
-    maxFloor: MAX_FLOOR_CAP,
-    minStars: 1,
-    color: "#6ee7b7",
-    accentColor: "#059669",
-    labelEn: "Power & HVAC (2×2)",
-    labelZh: "電力機電房 (2×2)",
-    descEn: "Supplies +60 kW to prevent brownouts & keep lifts at 100% speed! Noisy near condos.",
-    descZh: "提供 +60 kW 電力維持電梯滿速運作！請遠離住宅區避免噪音扣分。",
   },
   housekeeping: {
     type: "housekeeping",
@@ -916,10 +897,10 @@ export function createInitialVipInspection(): VipInspectionState {
 export function createInitialContracts(): ManagementContract[] {
   return [
     {
-      id: "green_grid",
-      titleEn: "Stable Power Grid",
+      id: "c-connected",
+      titleEn: "Connected Tower Hub",
       titleZh: "穩定電力網路",
-      descEn: "Keep 100% Power Satisfaction with 20+ active people",
+      descEn: "Reach 20+ active people with all rooms connected",
       descZh: "在 20 人以上運作時維持 100% 供電滿足率",
       reward: 6000,
       progress: 0,

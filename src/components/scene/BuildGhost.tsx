@@ -18,13 +18,22 @@ import {
   rowToWorldZ,
   worldToGrid,
 } from "@/game/constants";
-import type { BuildTool, RoomType } from "@/game/types";
+import type { BuildTool, CardinalDir, RoomType } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 import { dirToRotationY } from "./CartoonMaterials";
 import { getPlotFrame } from "./RoomModels";
 
 function isRoomTool(tool: BuildTool): tool is RoomType {
   return tool in ROOM_DEFS;
+}
+
+/**
+ * car_ramp climb direction (mirrors getCarRampEndpoints): horizontal (width >= depth) ramps climb
+ * West when facing "w", else East; vertical ramps climb North when facing "n", else South.
+ */
+function getRampClimbDir(facing: CardinalDir, width: number, depth: number): CardinalDir {
+  if (width >= depth) return facing === "w" ? "w" : "e";
+  return facing === "n" ? "n" : "s";
 }
 
 function GhostOutline({ width, height, depth, color }: { width: number; height: number; depth: number; color: string }) {
@@ -257,7 +266,8 @@ export function BuildGhost() {
         isDemolish: false,
         isValid: check.ok,
         isStairs,
-        showOrientationArrow: !isFlatTile,
+        rampClimbDir: activeTool === "car_ramp" ? getRampClimbDir(rotationToDir(buildRotation), width, depth) : null,
+        showOrientationArrow: !isFlatTile && activeTool !== "car_ramp",
         arrowLocalY: floorToWorldY(floor) - centerY + 0.22,
       };
     }
@@ -322,6 +332,69 @@ export function BuildGhost() {
                       emissiveIntensity={1.45}
                     />
                   </mesh>
+                </group>
+              </group>
+            );
+          })()}
+
+          {/* car_ramp: LOW (B2 entry) -> HIGH (B1 exit) slope preview with uphill chevrons */}
+          {"rampClimbDir" in ghostBox && ghostBox.rampClimbDir && (() => {
+            const climb = ghostBox.rampClimbDir;
+            const rotY = dirToRotationY(climb);
+            const isEW = climb === "e" || climb === "w";
+            const L = isEW ? ghostBox.w : ghostBox.d;
+            const S = isEW ? ghostBox.d : ghostBox.w;
+            const H = ghostBox.h;
+            const slopeAngle = Math.atan2(H, L);
+            const slopeLen = Math.hypot(L, H);
+            const ok = ghostBox.isValid;
+            const chevColor = ok ? "#22d3ee" : "#fb7185";
+            const chevEmissive = ok ? "#06b6d4" : "#f43f5e";
+            return (
+              <group rotation={[0, rotY, 0]}>
+                {/* Sloped deck plane rising toward local +Z (the B1 exit end) */}
+                <group rotation={[-slopeAngle, 0, 0]}>
+                  <mesh>
+                    <boxGeometry args={[S * 0.8, 0.04, slopeLen - 0.1]} />
+                    <meshStandardMaterial
+                      color={ok ? "#94a3b8" : "#fda4af"}
+                      emissive={ok ? "#475569" : "#f43f5e"}
+                      emissiveIntensity={0.5}
+                      transparent
+                      opacity={0.65}
+                      depthWrite={false}
+                    />
+                  </mesh>
+                  {[-0.3, 0, 0.3].map((t) => (
+                    <group key={`rchev-${t}`} position={[0, 0.06, t * slopeLen]}>
+                      <mesh position={[-0.2, 0, 0]} rotation={[0, Math.PI / 4, 0]}>
+                        <boxGeometry args={[0.12, 0.06, 0.5]} />
+                        <meshStandardMaterial color={chevColor} emissive={chevEmissive} emissiveIntensity={1.5} />
+                      </mesh>
+                      <mesh position={[0.2, 0, 0]} rotation={[0, -Math.PI / 4, 0]}>
+                        <boxGeometry args={[0.12, 0.06, 0.5]} />
+                        <meshStandardMaterial color={chevColor} emissive={chevEmissive} emissiveIntensity={1.5} />
+                      </mesh>
+                    </group>
+                  ))}
+                </group>
+                {/* LOW end = B2 entry (green strip at floor level) */}
+                <mesh position={[0, -H / 2 + 0.05, -L / 2 - 0.08]}>
+                  <boxGeometry args={[S * 0.8, 0.08, 0.16]} />
+                  <meshStandardMaterial color="#4ade80" emissive="#22c55e" emissiveIntensity={1.4} />
+                </mesh>
+                {/* HIGH end = B1 exit (amber strip at floor + 1 level) + exit pointer */}
+                <mesh position={[0, H / 2, L / 2 + 0.08]}>
+                  <boxGeometry args={[S * 0.8, 0.08, 0.16]} />
+                  <meshStandardMaterial color="#fbbf24" emissive="#f59e0b" emissiveIntensity={1.4} />
+                </mesh>
+                <group position={[0, H / 2, L / 2 + 0.2]}>
+                  <group ref={arrowGroupRef}>
+                    <mesh position={[0, 0.04, 0.3]} rotation={[Math.PI / 2, 0, 0]}>
+                      <coneGeometry args={[0.24, 0.36, 4]} />
+                      <meshStandardMaterial color={chevColor} emissive={chevEmissive} emissiveIntensity={1.45} />
+                    </mesh>
+                  </group>
                 </group>
               </group>
             );

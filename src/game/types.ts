@@ -31,7 +31,6 @@ export type RoomType =
   | "residential"
   | "stairs"
   | "toilet"
-  | "utility"
   | "housekeeping"
   | "security"
   | "hotel_counter"
@@ -129,7 +128,7 @@ export interface RoomDef {
   dailyUpkeep: number;
   baseRentOrFee: number;
   capacity: number;
-  powerDrawKw: number;
+  powerDrawKw?: number;
   powerSupplyKw?: number;
   minFloor: number;
   maxFloor: number;
@@ -157,6 +156,7 @@ export interface RoomInstance {
   depth: number;
   heightFloors?: number; // 1 (default) or 2 for 3x2x2 double-height spaces (cinema, ski)
   facing: CardinalDir;
+  doorSide?: CardinalDir;
   connected: boolean;
   occupants: number;
   capacity: number;
@@ -271,6 +271,8 @@ export interface CarAgent {
   ownerPersonId: string | null;
   progress: number; // 0..1 interpolation along ramp/road
   roadPath?: Array<{ floor: number; col: number; row: number }>;
+  exitRoadPath?: Array<{ floor: number; col: number; row: number }>;
+  blockedSeconds?: number;
 }
 
 export interface FloorTrafficStats {

@@ -14,6 +14,7 @@ import {
   Coins,
   Compass,
   Crown,
+  DoorOpen,
   Flame,
   Footprints,
   HeartPulse,
@@ -654,10 +655,12 @@ function InspectorPanelBody() {
             </div>
           )}
 
-          {/* 2D Location, Footprint, Facing & Realistic Style Name Badges */}
+          {/* 2D Location, Footprint, Orientation, Door Opening & Realistic Style Name Badges */}
           {(() => {
             const realisticStyle = getRealisticRoomStyleName(room, language);
             const heightFloors = room.heightFloors ?? def.heightFloors ?? 1;
+            const doorSide = room.doorSide ?? room.facing;
+            const showDoorOpening = !def.walkable || room.doorSide !== undefined;
             return (
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="px-2 py-1 rounded-xl bg-slate-800 text-white font-extrabold tabular-nums">
@@ -668,10 +671,26 @@ function InspectorPanelBody() {
                     ? `${room.width}×${room.depth}×${heightFloors}`
                     : `${room.width}×${room.depth}`}
                 </span>
-                <span className="px-2 py-1 rounded-xl bg-sky-100 border border-slate-800/30 font-bold text-sky-950 flex items-center gap-1">
-                  <Compass className="w-3 h-3 text-sky-700" />
-                  {formatDirectionLabel(language, room.facing)}
+                <span
+                  className="px-2 py-1 rounded-xl bg-sky-100 border border-slate-800/30 font-bold text-sky-950 flex items-center gap-1"
+                  title={t(language, "orientationLabel")}
+                >
+                  <Compass className="w-3 h-3 text-sky-700 shrink-0" />
+                  <span>
+                    {t(language, "orientationLabel")}: {formatDirectionLabel(language, room.facing)}
+                  </span>
                 </span>
+                {showDoorOpening && (
+                  <span
+                    className="px-2 py-1 rounded-xl bg-emerald-100 border border-emerald-700/30 font-bold text-emerald-950 flex items-center gap-1"
+                    title={t(language, "doorOpening")}
+                  >
+                    <DoorOpen className="w-3 h-3 text-emerald-700 shrink-0" />
+                    <span>
+                      {t(language, "doorOpening")}: {formatDirectionLabel(language, doorSide)}
+                    </span>
+                  </span>
+                )}
                 <span className="px-2 py-1 rounded-xl bg-amber-100 border border-slate-800/30 font-bold text-slate-900 flex items-center gap-1">
                   <Sparkles className="w-3 h-3 text-amber-600 shrink-0" />
                   <span>
@@ -749,7 +768,7 @@ function InspectorPanelBody() {
             </div>
           </div>
 
-          {/* 2D Spatial Synergy & Power Readout (Factorio Adjacency Modifiers) */}
+          {/* 2D Spatial Synergy Readout (Factorio Adjacency Modifiers) */}
           <div className="bg-white border-2 border-slate-800 rounded-xl p-2.5 space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="font-extrabold text-slate-700 flex items-center gap-1">
@@ -795,12 +814,6 @@ function InspectorPanelBody() {
                 ))}
               </div>
             )}
-            <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 pt-1 border-t border-slate-100">
-              <span>⚡ {t(language, "powerGrid")}</span>
-              <span className={def.powerSupplyKw ? "text-emerald-700 font-extrabold" : "text-slate-700"}>
-                {def.powerSupplyKw ? `+${def.powerSupplyKw} kW` : `-${def.powerDrawKw} kW`}
-              </span>
-            </div>
           </div>
 
           {/* Floor-Planning Attractiveness & Logistics Advisor Card (Gemini UX Feature) */}

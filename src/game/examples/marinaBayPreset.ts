@@ -16,6 +16,7 @@ import {
   getMainEntranceLobby,
   makePerson,
   nextEntityId,
+  RAMP_X,
   STREET_IN_Z,
   STREET_START_X,
 } from "../simulation";
@@ -47,7 +48,7 @@ import type {
  * Layout invariants (verified by hand + script):
  *   - zero overlapping rooms / lift wells
  *   - (floor + 1) is left empty above every stairs, car_ramp and 3×2×2 hall (cinema, ski)
- *   - every 1×1 carpark touches a road connected to the B1 West Gate (col 0, row 5)
+ *   - every 1×1 carpark touches a road from Car Park IN (col 0, row 5) through to OUT (col 0, row 6)
  */
 const PLOT: PlotBounds = { minCol: 0, maxCol: 13, minRow: 0, maxRow: 9 };
 const LOWEST = -2;
@@ -112,39 +113,46 @@ export function createMarinaBayTowerState(): PresetTowerState {
   }
 
   // ---------------------------------------------------------------------------
-  // B2 — Bayfront Metro, power plants, car ramp & lower car park
+  // B2 — Bayfront Metro, security, car ramp & lower car park
   // ---------------------------------------------------------------------------
   add("metro", -2, 0, 0);
-  for (const c of [4, 6, 8, 10, 12]) add("utility", -2, c, 0);
+  for (const c of [4, 6, 8, 10, 12]) add("security", -2, c, 0);
   add("toilet", -2, 0, 3);
   many("corridor", -2, [[2, 3], [4, 3], [12, 3], [13, 3]]);
   add("housekeeping", -2, 10, 3);
-  add("utility", -2, 0, 5);
-  add("utility", -2, 2, 5);
+  add("security", -2, 0, 5);
+  add("security", -2, 2, 5);
   run("road", -2, 5, 4, 13);
-  run("carpark", -2, 6, 4, 9);
+  run("carpark", -2, 6, 4, 8);
+  add("road", -2, 9, 6); // low approach of the east-facing ramp at (10, 6)
   add("carpark", -2, 12, 6);
-  add("car_ramp", -2, 10, 6, undefined, 0); // rises into B1 (10..11, 6)
+  add("car_ramp", -2, 10, 6, undefined, 0); // B1 (10..11, 6) stays empty; high exit is B1 (12, 6)
   many("road", -2, [[13, 6], [13, 7]]);
   run("carpark", -2, 7, 0, 12);
   run("road", -2, 8, 0, 13);
   run("carpark", -2, 9, 0, 13);
 
   // ---------------------------------------------------------------------------
-  // B1 — West Gate road loop, parking bays & plant rooms
+  // B1 — Car Park IN/OUT, parking bays & security
   // ---------------------------------------------------------------------------
-  for (const c of [0, 2, 6, 8, 12]) add("utility", -1, c, 0);
+  for (const c of [0, 2, 6, 8, 12]) add("security", -1, c, 0);
   add("security", -1, 4, 0);
   add("security", -1, 10, 0);
   add("toilet", -1, 0, 3);
   many("corridor", -1, [[2, 3], [12, 3], [13, 3]]);
   add("housekeeping", -1, 10, 3);
-  run("road", -1, 5, 0, 13); // (0, 5) = B1 West Car Gate
-  add("utility", -1, 0, 6);
-  add("utility", -1, 2, 6);
+  run("road", -1, 5, 0, 13); // (0, 5) = Car Park IN
+  add("road", -1, 0, 6); // (0, 6) = Car Park OUT
+  add("carpark", -1, 1, 6);
+  add("carpark", -1, 2, 6);
+  add("carpark", -1, 3, 6);
+  add("carpark", -1, 0, 7);
+  add("carpark", -1, 1, 7);
+  add("carpark", -1, 2, 7);
+  add("carpark", -1, 3, 7);
   run("carpark", -1, 6, 4, 9);
-  add("carpark", -1, 12, 6);
-  // (10..11, 6) stays open: the B2 car ramp surfaces here
+  add("road", -1, 12, 6); // high exit of the east-facing B2 ramp
+  // (10..11, 6) stays open above the B2 car ramp
   many("road", -1, [[13, 6], [13, 7]]);
   run("carpark", -1, 7, 4, 12);
   run("road", -1, 8, 0, 13);
@@ -311,6 +319,9 @@ export function createMarinaBayTowerState(): PresetTowerState {
   add("pool", 9, 8, 8);
   many("garden", 9, [[11, 8], [12, 8], [13, 8], [11, 9], [12, 9], [13, 9]]);
 
+  for (const ramp of rooms) {
+    if (ramp.type === "car_ramp" && ramp.width >= ramp.depth && ramp.facing !== "w") ramp.facing = "e";
+  }
   rooms = updateRoomConnectivity(rooms, lifts, PLOT);
   lifts = assignLiftBanks(lifts);
 
@@ -379,22 +390,23 @@ export function createMarinaBayTowerState(): PresetTowerState {
   for (let i = 0; i < Math.min(3, bays.length); i++) {
     const bay = bays[i * 2 % bays.length];
     const pos = getCarParkingSlotPos(bay, 0);
+    const progress = 0.04 + i * 0.2;
     cars.push({
       id: nextEntityId("car"),
       color: palette[i],
       style: styles[i],
-      state: i ? "parking" : "arriving",
-      x: STREET_START_X - i * 4.5,
+      state: "arriving",
+      x: STREET_START_X + (RAMP_X - STREET_START_X) * progress,
       y: 0,
       z: STREET_IN_Z,
-      rotationY: -Math.PI / 2,
+      rotationY: Math.PI,
       parkedRoomId: bay.id,
       parkedFloor: bay.floor,
       parkedCol: pos.col,
       parkedRow: pos.row,
       slotIndex: 0,
       ownerPersonId: null,
-      progress: 0.2,
+      progress,
       roadPath: computeCarRoadPath(bay, rooms, PLOT) ?? undefined,
     });
   }

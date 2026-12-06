@@ -6,10 +6,8 @@ import {
   playSound,
   setAmbientAudio,
   unlockAudio,
-  updateCrowdAudio,
   updateLiftMotorAudio,
 } from "@/game/audio";
-import { getRushPhase } from "@/game/constants";
 import type { BuildTool, Language, OverlayMode } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 import { BuildDock } from "@/components/ui/BuildDock";
@@ -237,7 +235,6 @@ export function GameRoot() {
     return () => {
       setAmbientAudio(false, true, 0);
       updateLiftMotorAudio(0, 0, true, 0);
-      updateCrowdAudio(0, 1, true, 0);
     };
   }, []);
 
@@ -262,14 +259,12 @@ export function GameRoot() {
     let rafId = 0;
     let lastTime = performance.now();
     let lastMotorSync = 0;
-    let lastCrowdSync = 0;
     let prevMovingCount = 0;
 
     const handleVisibilityChange = () => {
       lastTime = performance.now();
       if (document.visibilityState === "hidden") {
         updateLiftMotorAudio(0, 0, true, 0);
-        updateCrowdAudio(0, 1, true, 0);
         prevMovingCount = 0;
       }
     };
@@ -306,24 +301,6 @@ export function GameRoot() {
             state.masterVolume,
           );
         }
-        // Sync classic SimTower ambient crowd chatter scaled by active tower population & rush hour
-        if (now - lastCrowdSync >= 240) {
-          lastCrowdSync = now;
-          const rush = getRushPhase(state.timeMinutes);
-          const busyFactor =
-            rush === "morning_rush" || rush === "lunch_rush" || rush === "evening_rush"
-              ? 1.25
-              : rush === "late_night"
-                ? 0.45
-                : 0.95;
-          const crowdCount = state.speed > 0 ? Math.max(state.people.length, Math.round(state.metrics.population * 0.65)) : 0;
-          updateCrowdAudio(
-            crowdCount,
-            busyFactor,
-            state.muted || state.speed === 0,
-            state.masterVolume,
-          );
-        }
       }
 
       rafId = window.requestAnimationFrame(frame);
@@ -335,7 +312,6 @@ export function GameRoot() {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.cancelAnimationFrame(rafId);
       updateLiftMotorAudio(0, 0, true, 0);
-      updateCrowdAudio(0, 1, true, 0);
     };
   }, []);
 
@@ -455,12 +431,6 @@ export function GameRoot() {
         } else {
           store.toggleBuildRotation();
         }
-        return;
-      }
-
-      if (lower === "u") {
-        e.preventDefault();
-        store.setTool("utility");
         return;
       }
 

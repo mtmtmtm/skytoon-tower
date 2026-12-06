@@ -86,6 +86,8 @@ interface RoomMeshProps {
   overlayRadiant?: boolean;
   /** car_ramp only: true when the ramp climbs toward local +X/+Z (upper end) */
   rampFlip?: boolean;
+  /** hotel / hotel_single only: true during nighttime sleep hours (21:30–07:00) so lights & TV turn off */
+  isSleeping?: boolean;
   nightGlow: number;
   doorOffset: number;
   neighborMask: number;
@@ -1368,6 +1370,7 @@ const RoomMesh = React.memo(function RoomMesh({
   overlayLabel = null,
   overlayRadiant = false,
   rampFlip = false,
+  isSleeping = false,
   nightGlow: nightGlowIn,
   doorOffset,
   neighborMask,
@@ -1445,8 +1448,10 @@ const RoomMesh = React.memo(function RoomMesh({
   const isHelipad = room.type === "helipad";
   const isDouble = (room.heightFloors ?? 1) >= 2;
 
-  // Lights OFF for unleased (vacant) or currently empty tenant rooms: dark floors/walls, no glow.
-  const lightsOff = DARKENABLE_TYPES.has(room.type) && (Boolean(room.vacant) || room.occupants === 0);
+  // Lights & TV OFF for unleased (vacant), currently empty tenant rooms, or sleeping hotel rooms at night.
+  const lightsOff =
+    (DARKENABLE_TYPES.has(room.type) && (Boolean(room.vacant) || room.occupants === 0)) ||
+    isSleeping;
   const shade = !lightsOff ? 1 : room.vacant ? VACANT_SHADE : UNUSED_SHADE;
   const nightGlow = lightsOff ? 0 : nightGlowIn;
   useLightsOff(
@@ -4493,6 +4498,7 @@ const RoomMesh = React.memo(function RoomMesh({
     prev.overlayLabel === next.overlayLabel &&
     prev.overlayRadiant === next.overlayRadiant &&
     prev.rampFlip === next.rampFlip &&
+    Boolean(prev.isSleeping) === Boolean(next.isSleeping) &&
     prev.nightGlow === next.nightGlow &&
     prev.doorOffset === next.doorOffset &&
     prev.neighborMask === next.neighborMask &&
@@ -5293,6 +5299,8 @@ export function RoomModels() {
 
   // Quantize nightGlow slightly so rooms don't re-render every frame unnecessarily
   const nightGlow = Math.round(getSkyPalette(timeMinutes).nightGlow * 10) / 10;
+  const dayMinute = ((timeMinutes % 1440) + 1440) % 1440;
+  const isHotelSleepTime = dayMinute >= 1290 || dayMinute < 420;
 
   const handleSelectRoom = useCallback(
     (id: string) => setSelected({ kind: "room", id }),
@@ -5600,6 +5608,7 @@ export function RoomModels() {
           overlayLabel={attract?.label ?? null}
           overlayRadiant={attract?.radiant ?? false}
           rampFlip={rampFlips.get(room.id) ?? false}
+          isSleeping={isHotelSleepTime && (room.type === "hotel" || room.type === "hotel_single")}
           nightGlow={nightGlow}
           doorOffset={doorOffsets.get(room.id) ?? 0}
           neighborMask={neighborMasks.get(room.id) ?? 0}

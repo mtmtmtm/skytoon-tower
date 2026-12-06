@@ -271,6 +271,7 @@ const PersonMesh = React.memo(function PersonMesh({
         t,
         phaseSeed,
         useGameStore.getState().timeMinutes,
+        live.role,
       );
       rootRef.current.position.set(
         pose.wx,
@@ -1355,7 +1356,8 @@ export function AgentsRenderer() {
       if (!room) continue;
       const totalInRoom = ids.length;
       for (let idx = 0; idx < totalInRoom; idx++) {
-        const probe = computeRoomActivityPose(room, idx, totalInRoom, 0, 0, timeMinutes);
+        const occ = peopleByIdRef.current.get(ids[idx]);
+        const probe = computeRoomActivityPose(room, idx, totalInRoom, 0, 0, timeMinutes, occ?.role);
         map.set(ids[idx], {
           room,
           slotIndex: idx,

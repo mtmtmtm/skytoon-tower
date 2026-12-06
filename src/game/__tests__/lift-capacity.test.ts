@@ -115,9 +115,10 @@ it("leaves an intermediate queue waiting when the arriving car is already full, 
   });
   useGameStore.getState().tick(0.1);
   const arrived = useGameStore.getState();
+  const waiter = arrived.people.find((p) => p.id === `person-${capacity}`);
   expect(arrived.lifts[0].car.passengerIds).toHaveLength(capacity);
-  expect(arrived.people.at(-1)?.state).toBe("waiting_lift");
-  expect(arrived.people.at(-1)?.rejectedByFullTimer).toBeGreaterThan(0);
+  expect(waiter?.state).toBe("waiting_lift");
+  expect(waiter?.rejectedByFullTimer).toBeGreaterThan(0);
   let pickedUp = false;
   for (let tick = 0; tick < 300 && !pickedUp; tick++) {
     useGameStore.getState().tick(0.1);

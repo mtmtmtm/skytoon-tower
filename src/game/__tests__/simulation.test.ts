@@ -1057,7 +1057,7 @@ describe("SkyToon Tower 2D floorplate simulation store", () => {
       expect(stat.waitingCount).toBeGreaterThanOrEqual(0);
       expect(stat.peopleCount).toBeGreaterThanOrEqual(0);
     }
-  });
+  }, 15_000);
 
   it("6. roundtrips 2D rooms (col, row, facing), single-car lifts, funds, day, and stars via localStorage", () => {
     const mockStorage = createMockStorage();

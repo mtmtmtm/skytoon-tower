@@ -1134,7 +1134,7 @@ function InspectorPanelBody() {
           slotIndex++;
         }
       }
-      liveActivityLabel = getRoomActivityLabel(destRoom.type, slotIndex, timeMinutes, language);
+      liveActivityLabel = getRoomActivityLabel(destRoom.type, slotIndex, timeMinutes, language, person.role);
     }
 
     const compactRoute: RouteStep[] = [];

@@ -125,4 +125,25 @@ describe("room activities", () => {
       expect(zh.includes("?"), `${type} zh corrupted: ${zh}`).toBe(false);
     }
   });
+
+  it("keeps housekeepers, cleaners, firefighters, and guards on duty instead of sleeping or shopping", () => {
+    for (const hotelType of ["hotel", "hotel_single"] as const) {
+      for (const role of ["housekeeper", "cleaner"] as const) {
+        // At 01:00 AM (sleep time), staff cleaning a hotel room must stay upright cleaning, never lie in bed!
+        const p = computeRoomActivityPose(room(hotelType), 0, 1, 1.0, 0.2, 60, role);
+        expect(p.kind).toBe("housekeeping_work");
+        expect(p.seated).toBe(false);
+        expect(Math.abs(p.bodyPitch)).toBeLessThan(0.2);
+        expect(getRoomActivityLabel(hotelType, 0, 60, "en", role)).toBe("Cleaning room");
+        expect(getRoomActivityLabel(hotelType, 0, 60, "zh", role)).toBe("清潔打掃中");
+      }
+      const ff = computeRoomActivityPose(room(hotelType), 0, 1, 1.0, 0.2, 60, "firefighter");
+      expect(ff.kind).toBe("firefighting");
+      expect(Math.abs(ff.bodyPitch)).toBeLessThan(0.2);
+    }
+    const guardMall = computeRoomActivityPose(room("mall"), 0, 1, 1.0, 0.2, 720, "security_guard");
+    expect(guardMall.kind).toBe("security_patrol");
+    const guardHub = computeRoomActivityPose(room("security"), 0, 1, 1.0, 0.2, 720, "security_guard");
+    expect(guardHub.kind).toBe("security_monitor");
+  });
 });

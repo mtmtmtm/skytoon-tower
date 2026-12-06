@@ -1010,6 +1010,11 @@ export function stepSimulation(
           : dt;
       p.staySeconds -= stayDrain;
       if (p.role === "firefighter") {
+        // Returned to Security Hub after extinguishing fires -> clock back into station cleanly
+        if (currentRoom?.type === "security") {
+          if (p.staySeconds <= 0) remove.add(p.id);
+          continue;
+        }
         if (currentRoom?.onFire) {
           currentRoom.fireProgress = (currentRoom.fireProgress ?? 100) - dt * 26;
           if (currentRoom.fireProgress <= 0) {
@@ -1017,9 +1022,23 @@ export function stepSimulation(
             lastSoundEvent = createSoundEvent("extinguish");
             pushVisualEffect("clean", currentRoom.floor, currentRoom.col, currentRoom.row, "SAFE!");
             notifications = [createNotification("success", "Fire extinguished.", "火勢已撲滅！"), ...notifications].slice(0, 12);
-            remove.add(p.id);
+          } else {
+            continue;
           }
-        } else remove.add(p.id);
+        }
+        // Respond to any other active fire first, otherwise walk back to the nearest Security Hub!
+        const nextFire = rooms.find(
+          (r) => r.onFire && r.connected && !people.some((o) => o.id !== p.id && o.role === "firefighter" && o.destinationRoomId === r.id),
+        );
+        const homeSecurity = rooms
+          .filter((r) => r.type === "security" && r.connected)
+          .sort((a, b) => Math.abs(a.floor - p.floor) - Math.abs(b.floor - p.floor))[0];
+        const nextTarget = nextFire ?? homeSecurity;
+        if (nextTarget && assignTrip(p, nextTarget)) {
+          p.state = "walking";
+        } else {
+          remove.add(p.id);
+        }
         continue;
       }
       if (p.role === "security_guard" && p.staySeconds <= 0) {
@@ -1077,13 +1096,36 @@ export function stepSimulation(
         continue;
       }
       if (p.role === "housekeeper" && p.staySeconds <= 0) {
-        if (currentRoom && currentRoom.cleanliness !== "clean") {
-          currentRoom.cleanliness = "clean"; currentRoom.dirtySeconds = 0;
+        // Returned back inside Housekeeping office -> clock back in cleanly
+        if (currentRoom?.type === "housekeeping") {
+          remove.add(p.id);
+          continue;
+        }
+        if (currentRoom && isHotelRoomType(currentRoom.type) && currentRoom.cleanliness !== "clean") {
+          currentRoom.cleanliness = "clean";
+          currentRoom.dirtySeconds = 0;
           currentRoom.satisfaction = Math.min(100, currentRoom.satisfaction + 10);
           lastSoundEvent = createSoundEvent("clean");
           pushVisualEffect("clean", currentRoom.floor, currentRoom.col, currentRoom.row, "CLEAN!");
         }
-        remove.add(p.id); continue;
+        // Head to the next unserviced dirty hotel room, or walk all the way back to the Housekeeping room!
+        const nextDirty = rooms.find(
+          (r) =>
+            isHotelRoomType(r.type) &&
+            r.connected &&
+            (r.cleanliness === "dirty" || r.cleanliness === "infested") &&
+            !people.some((o) => o.id !== p.id && o.role === "housekeeper" && o.destinationRoomId === r.id),
+        );
+        const homeHousekeeping = rooms
+          .filter((r) => r.type === "housekeeping" && r.connected)
+          .sort((a, b) => Math.abs(a.floor - p.floor) - Math.abs(b.floor - p.floor))[0];
+        const nextTarget = nextDirty ?? homeHousekeeping;
+        if (nextTarget && assignTrip(p, nextTarget)) {
+          p.state = "walking";
+        } else {
+          remove.add(p.id);
+        }
+        continue;
       }
       if (p.staySeconds <= 0) {
         // After checking in at the Hotel Counter, route directly to the guest's assigned Hotel Room!
@@ -1227,8 +1269,15 @@ export function stepSimulation(
       if (room) {
         p.state = "inside_room";
         p.staySeconds =
-          p.role === "housekeeper" ? 4 : p.role === "firefighter" ? 4 :
-          room.type === "hotel_counter"
+          p.role === "housekeeper"
+            ? room.type === "housekeeping"
+              ? 1.5
+              : 4
+            : p.role === "firefighter"
+              ? room.type === "security"
+                ? 1.5
+                : 4
+              : room.type === "hotel_counter"
             ? 4
             : room.type === "toilet"
               ? 6

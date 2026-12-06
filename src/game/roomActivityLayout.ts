@@ -1,5 +1,5 @@
 import { FLOOR_HEIGHT, TILE_SIZE, colToWorldX, rowToWorldZ } from "./constants";
-import type { Language, RoomInstance, RoomType } from "./types";
+import type { Language, PersonRole, RoomInstance, RoomType } from "./types";
 
 export type RoomActivityKind =
   | "office_typing"
@@ -24,7 +24,9 @@ export type RoomActivityKind =
   | "medical_patient"
   | "medical_doctor"
   | "security_monitor"
+  | "security_patrol"
   | "housekeeping_work"
+  | "firefighting"
   | "toilet_sink"
   | "cathedral_pray"
   | "garden_stroll";
@@ -188,7 +190,24 @@ function evaluateWaypointLoop(
   };
 }
 
-function activity(type: RoomType, slot: number, time: number): RoomActivityKind {
+function activity(
+  type: RoomType,
+  slot: number,
+  time: number,
+  personRole?: PersonRole,
+): RoomActivityKind {
+  // Staff roles ALWAYS perform their actual job inside any room (never sleep in hotel beds or eat/shop on duty!)
+  if (personRole === "firefighter") {
+    return type === "security" ? "security_monitor" : "firefighting";
+  }
+  if (personRole === "housekeeper" || personRole === "cleaner") {
+    return "housekeeping_work";
+  }
+  if (personRole === "security_guard") {
+    return type === "security" ? "security_monitor" : "security_patrol";
+  }
+
+  const dayMinute = ((time % 1440) + 1440) % 1440;
   switch (type) {
     case "commercial":
       return "office_typing";
@@ -215,7 +234,7 @@ function activity(type: RoomType, slot: number, time: number): RoomActivityKind 
       return slot === 0 ? "conference_present" : "conference_listen";
     case "hotel":
     case "hotel_single":
-      return time >= 1290 || time < 420 ? "hotel_sleep" : "hotel_relax";
+      return dayMinute >= 1290 || dayMinute < 420 ? "hotel_sleep" : "hotel_relax";
     case "residential":
       return slot % 2 === 0 ? "home_sofa" : "home_cook";
     case "hotel_counter":
@@ -246,6 +265,7 @@ export function computeRoomActivityPose(
   elapsedSec: number,
   phaseSeed: number,
   timeMinutes: number,
+  personRole?: PersonRole,
 ): RoomActivityPose {
   const slot = Math.max(0, Math.floor(slotIndex));
   const count = Math.max(1, Math.floor(totalInRoom), slot + 1);
@@ -264,7 +284,7 @@ export function computeRoomActivityPose(
   const innerD = Math.max(1.2, d - 0.3);
   const styleIdx = ((room.variant % 4) + 4) % 4;
 
-  const kind = activity(room.type, slot, timeMinutes);
+  const kind = activity(room.type, slot, timeMinutes, personRole);
   const t = elapsedSec;
   const phase = t + phaseSeed;
 
@@ -910,26 +930,83 @@ export function computeRoomActivityPose(
       break;
     }
 
-    case "housekeeping_work": {
-      // Real Walk -> Stop -> Work loop between Towel Shelf, Laundry Hamper, and Service Cart
-      const hkStops: Waypoint[] = [
-        { x: -innerW * 0.14, z: -innerD * 0.02, lookYaw: Math.PI }, // Towel rack shelf
-        { x: innerW * 0.24, z: innerD * 0.02, lookYaw: Math.PI * 0.8 }, // Laundry hamper
-        { x: innerW * 0.06, z: innerD * 0.28, lookYaw: Math.PI }, // Magenta service cart
+    case "security_patrol": {
+      // Security Guard patrolling a room calmly: walk -> stop -> scan room observantly
+      const patrolStops: Waypoint[] = [
+        { x: -innerW * 0.22, z: innerD * 0.18, lookYaw: Math.PI },
+        { x: innerW * 0.22, z: innerD * 0.18, lookYaw: Math.PI },
+        { x: 0, z: -innerD * 0.08, lookYaw: 0 },
       ];
+      const rotated = patrolStops.map((_, i) => patrolStops[(i + slot) % patrolStops.length]);
+      const ws = evaluateWaypointLoop(rotated, t + slot * 2.5 + phaseSeed * 0.5, 0.72, 3.8);
+      x = ws.x;
+      z = ws.z;
+      yaw = ws.yaw;
+      if (ws.walking) {
+        applyWalkStride(ws.walkPhase, 0.42);
+      } else {
+        la = -0.15;
+        ra = -0.15;
+        hy = Math.sin(ws.pauseProgress * Math.PI * 2) * 0.34;
+      }
+      break;
+    }
+
+    case "firefighting": {
+      // Firefighter braced upright facing the center of the room, aiming extinguisher steadily with calm sweep
+      const fireSpots = [
+        { x: 0, z: innerD * 0.24, yaw: Math.PI },
+        { x: -innerW * 0.22, z: innerD * 0.2, yaw: Math.PI * 0.85 },
+        { x: innerW * 0.22, z: innerD * 0.2, yaw: -Math.PI * 0.85 },
+      ];
+      const sp = fireSpots[slot % fireSpots.length];
+      x = sp.x;
+      z = sp.z;
+      yaw = sp.yaw;
+      pitch = 0.1; // Braced firefighting stance (feet STILL!)
+      const sweep = Math.sin(phase * 2.8) * 0.16;
+      la = -0.82;
+      ra = -0.92;
+      hy = sweep;
+      break;
+    }
+
+    case "housekeeping_work": {
+      // Real Walk -> Stop -> Clean/Tidy loop: inside hotel rooms, walks beside the beds (never sleeps in bed!),
+      // inside housekeeping offices, cycles between towel shelf, laundry hamper, and service cart.
+      const hkStops: Waypoint[] =
+        room.type === "hotel_single"
+          ? [
+              { x: innerW * 0.18, z: innerD * 0.26, lookYaw: -Math.PI * 0.75 }, // Beside single bed
+              { x: -innerW * 0.06, z: innerD * 0.34, lookYaw: Math.PI }, // Foot of single bed
+              { x: innerW * 0.24, z: -innerD * 0.04, lookYaw: -Math.PI / 2 }, // Near nightstand
+            ]
+          : room.type === "hotel"
+            ? [
+                { x: 0, z: innerD * 0.16, lookYaw: -Math.PI / 2 }, // Center aisle facing left bed
+                { x: 0, z: -innerD * 0.04, lookYaw: Math.PI / 2 }, // Center aisle facing right bed
+                { x: -innerW * 0.2, z: innerD * 0.32, lookYaw: Math.PI }, // Foot of left bed
+                { x: innerW * 0.2, z: innerD * 0.32, lookYaw: Math.PI }, // Foot of right bed
+              ]
+            : [
+                { x: -innerW * 0.14, z: -innerD * 0.02, lookYaw: Math.PI }, // Towel rack shelf
+                { x: innerW * 0.24, z: innerD * 0.02, lookYaw: Math.PI * 0.8 }, // Laundry hamper
+                { x: innerW * 0.06, z: innerD * 0.28, lookYaw: Math.PI }, // Magenta service cart
+              ];
       const rotated = hkStops.map((_, i) => hkStops[(i + slot) % hkStops.length]);
-      const ws = evaluateWaypointLoop(rotated, t + slot * 2.3 + phaseSeed * 0.5, 0.72, 3.6);
+      const ws = evaluateWaypointLoop(rotated, t + slot * 2.3 + phaseSeed * 0.5, 0.76, 2.8);
       x = ws.x;
       z = ws.z;
       yaw = ws.yaw;
       if (ws.walking) {
         applyWalkStride(ws.walkPhase, 0.44);
       } else {
-        // Feet STILL! Folding towels / stocking cart smoothly
-        const fold = intermittentPulse(phase, 3.0, 0.55);
-        la = -0.68 - fold * 0.18;
-        ra = -0.68 - fold * 0.18;
-        hp = 0.12;
+        // Feet STILL! Sweeping / wiping / making bed smoothly
+        const wipe = Math.sin(phase * 4.5) * 0.14;
+        la = -0.68 + wipe;
+        ra = -0.74 - wipe;
+        pitch = 0.08;
+        hp = 0.14;
       }
       break;
     }
@@ -1061,7 +1138,9 @@ const LABELS: Record<RoomActivityKind, [string, string]> = {
   medical_patient: ["Receiving care", "接受診治中"],
   medical_doctor: ["Examining patient", "醫師看診中"],
   security_monitor: ["Monitoring CCTV", "監控巡視中"],
+  security_patrol: ["On security patrol", "保全巡邏中"],
   housekeeping_work: ["Housekeeping", "房務整理中"],
+  firefighting: ["Extinguishing fire", "滅火搶救中"],
   toilet_sink: ["Using restroom", "使用洗手間中"],
   cathedral_pray: ["Praying", "祈禱靜思中"],
   garden_stroll: ["Enjoying the garden", "花園散步中"],
@@ -1072,6 +1151,11 @@ export function getRoomActivityLabel(
   slotIndex: number,
   timeMinutes: number,
   lang: Language,
+  personRole?: PersonRole,
 ): string {
-  return LABELS[activity(roomType, slotIndex, timeMinutes)][lang === "zh" ? 1 : 0];
+  const kind = activity(roomType, slotIndex, timeMinutes, personRole);
+  if (kind === "housekeeping_work" && roomType !== "housekeeping") {
+    return lang === "zh" ? "清潔打掃中" : "Cleaning room";
+  }
+  return LABELS[kind][lang === "zh" ? 1 : 0];
 }

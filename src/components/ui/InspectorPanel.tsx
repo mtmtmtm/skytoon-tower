@@ -58,6 +58,7 @@ import {
 } from "@/game/constants";
 import { formatDirectionLabel, formatMoney, t } from "@/game/i18n";
 import { diagnoseCarParkConnection } from "@/game/pathfinding";
+import { getRoomActivityLabel } from "@/game/roomActivityLayout";
 import type {
   Language,
   LiftPolicy,
@@ -408,6 +409,7 @@ function InspectorPanelBody() {
   const funds = useGameStore((s) => s.funds);
   const stars = useGameStore((s) => s.stars);
   const sandboxMode = useGameStore((s) => s.sandboxMode);
+  const timeMinutes = useGameStore((s) => s.timeMinutes);
   const language = useGameStore((s) => s.language);
 
   const setSelected = useGameStore((s) => s.setSelected);
@@ -1122,6 +1124,19 @@ function InspectorPanelBody() {
     const currentCol = Math.round(person.col);
     const currentRow = Math.round(person.row);
 
+    let liveActivityLabel: string | null = null;
+    if (person.state === "inside_room" && destRoom) {
+      let slotIndex = 0;
+      for (let i = 0; i < people.length; i++) {
+        const other = people[i];
+        if (other.id === person.id) break;
+        if (other.state === "inside_room" && other.destinationRoomId === destRoom.id) {
+          slotIndex++;
+        }
+      }
+      liveActivityLabel = getRoomActivityLabel(destRoom.type, slotIndex, timeMinutes, language);
+    }
+
     const compactRoute: RouteStep[] = [];
     for (const step of person.route) {
       const prev = compactRoute[compactRoute.length - 1];
@@ -1266,6 +1281,18 @@ function InspectorPanelBody() {
               {stateMeta.label}
             </span>
           </div>
+
+          {/* Live Room Activity Pill */}
+          {liveActivityLabel && (
+            <div className="bg-gradient-to-r from-emerald-50/90 via-sky-50/85 to-teal-50/90 backdrop-blur-md border border-emerald-500/25 rounded-2xl px-3 py-2 flex items-center gap-2 text-emerald-950 shadow-xs">
+              <span className="w-5 h-5 rounded-lg bg-gradient-to-br from-emerald-500 to-sky-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+                <Sparkles className="w-3 h-3" />
+              </span>
+              <span className="text-[11px] font-extrabold leading-snug truncate">
+                {liveActivityLabel}
+              </span>
+            </div>
+          )}
 
           {/* Live Stress Bar */}
           <div className="bg-white/70 border border-slate-900/8 rounded-2xl p-3 space-y-1.5">

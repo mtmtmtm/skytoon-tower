@@ -4,18 +4,17 @@ import React, { useCallback, useMemo, useRef } from "react";
 import { ThreeEvent, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
-  TILE_SIZE,
   colToWorldX,
   floorToWorldY,
   rowToWorldZ,
 } from "@/game/constants";
-import type { CarAgent, LiftShaft, PersonAgent } from "@/game/types";
+import { computeRoomActivityPose } from "@/game/roomActivityLayout";
+import type { CarAgent, LiftShaft, PersonAgent, RoomInstance } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 import {
   HAIR_PALETTE,
   dirToRotationY,
   getCartoonFaceTexture,
-  getCommercialWorkstations,
   getSkyPalette,
   getSpeechBubbleTexture,
   getToonMaterial,
@@ -145,10 +144,11 @@ const BEAM_MAT = new THREE.MeshBasicMaterial({
   toneMapped: false,
 });
 
-interface OfficeSeatTarget {
-  wx: number;
-  wz: number;
-  rotY: number;
+interface RoomActivitySlot {
+  room: RoomInstance;
+  slotIndex: number;
+  totalInRoom: number;
+  seated: boolean;
 }
 
 interface PersonMeshProps {
@@ -157,7 +157,7 @@ interface PersonMeshProps {
   isSelected: boolean;
   shaftFacingMap: Record<string, LiftShaft["doorFacing"]>;
   seatOffset?: { col: number; row: number };
-  officeSeat?: OfficeSeatTarget;
+  activitySlot?: RoomActivitySlot;
   onSelect: (id: string) => void;
 }
 
@@ -167,7 +167,7 @@ const PersonMesh = React.memo(function PersonMesh({
   isSelected,
   shaftFacingMap,
   seatOffset,
-  officeSeat,
+  activitySlot,
   onSelect,
 }: PersonMeshProps) {
   const fullBubbleTex = useMemo(
@@ -184,6 +184,9 @@ const PersonMesh = React.memo(function PersonMesh({
   );
 
   const rootRef = useRef<THREE.Group | null>(null);
+  const bodyGroupRef = useRef<THREE.Group | null>(null);
+  const headGroupRef = useRef<THREE.Group | null>(null);
+  const contactShadowRef = useRef<THREE.Mesh | null>(null);
   const leftLegRef = useRef<THREE.Group | null>(null);
   const rightLegRef = useRef<THREE.Group | null>(null);
   const leftWalkArmRef = useRef<THREE.Group | null>(null);
@@ -207,7 +210,7 @@ const PersonMesh = React.memo(function PersonMesh({
   const isFirefighter = person.role === "firefighter";
   const isSecurityGuard = person.role === "security_guard";
   const isCleaner = person.role === "cleaner";
-  const isSeated = Boolean(officeSeat && person.state === "inside_room");
+  const isSeated = Boolean(activitySlot?.seated && person.state === "inside_room");
   const isAngry =
     ((person.state === "waiting_lift" || person.state === "leaving") &&
       person.stress >= 60) ||
@@ -240,22 +243,53 @@ const PersonMesh = React.memo(function PersonMesh({
     const t = clock.getElapsedTime();
     const dt = Math.min(delta, 0.1);
 
-    if (officeSeat && live.state === "inside_room") {
-      // Seated comfortably on swivel office chair facing desk & glowing computer monitor
-      const seatedY = floorToWorldY(live.floor) + 0.3;
-      const subtleNod = Math.sin(t * 3.4 + phaseSeed) * 0.015;
-      rootRef.current.position.set(officeSeat.wx, seatedY, officeSeat.wz);
-      rootRef.current.rotation.set(subtleNod, officeSeat.rotY, 0);
-      prevPosRef.current.x = officeSeat.wx;
-      prevPosRef.current.z = officeSeat.wz;
-      prevPosRef.current.rotY = officeSeat.rotY;
+    if (live.state === "inside_room" && activitySlot) {
+      const pose = computeRoomActivityPose(
+        activitySlot.room,
+        activitySlot.slotIndex,
+        activitySlot.totalInRoom,
+        t,
+        phaseSeed,
+        useGameStore.getState().timeMinutes,
+      );
+      rootRef.current.position.set(
+        pose.wx,
+        floorToWorldY(activitySlot.room.floor) + pose.wy,
+        pose.wz,
+      );
+      rootRef.current.rotation.set(0, pose.rotY, 0);
+      prevPosRef.current.x = pose.wx;
+      prevPosRef.current.z = pose.wz;
+      prevPosRef.current.rotY = pose.rotY;
 
-      // Gentle alternating typing motion on desk keyboard
-      if (leftArmRef.current) {
-        leftArmRef.current.position.y = 0.32 + Math.sin(t * 14 + phaseSeed) * 0.018;
+      if (bodyGroupRef.current) {
+        bodyGroupRef.current.rotation.set(pose.bodyPitch, 0, pose.bodyRoll);
       }
-      if (rightArmRef.current) {
-        rightArmRef.current.position.y = 0.32 + Math.sin(t * 14 + phaseSeed + Math.PI) * 0.018;
+      if (headGroupRef.current) {
+        headGroupRef.current.rotation.set(pose.headPitch, pose.headYaw, 0);
+      }
+      if (contactShadowRef.current) {
+        contactShadowRef.current.visible = Math.abs(pose.bodyPitch) <= 0.7;
+      }
+
+      if (isSeated) {
+        // Seated arm geometry starts pointing forward (+Z), whereas pose.leftArmX/rightArmX use hanging-down = 0;
+        // offsetting by +0.85 aligns -0.9 (typing/notes) level on desks, 0 resting in lap, and -1.15 raised to mouth!
+        if (leftArmRef.current) {
+          leftArmRef.current.rotation.set(pose.leftArmX + 0.85, 0, pose.leftArmZ);
+        }
+        if (rightArmRef.current) {
+          rightArmRef.current.rotation.set(pose.rightArmX + 0.85, 0, pose.rightArmZ);
+        }
+      } else {
+        if (leftLegRef.current) leftLegRef.current.rotation.x = pose.leftLegX;
+        if (rightLegRef.current) rightLegRef.current.rotation.x = pose.rightLegX;
+        if (leftWalkArmRef.current) {
+          leftWalkArmRef.current.rotation.set(pose.leftArmX, 0, pose.leftArmZ);
+        }
+        if (rightWalkArmRef.current) {
+          rightWalkArmRef.current.rotation.set(pose.rightArmX, 0, pose.rightArmZ);
+        }
       }
     } else {
       const wx = colToWorldX(live.col + (seatOffset?.col ?? 0));
@@ -311,7 +345,7 @@ const PersonMesh = React.memo(function PersonMesh({
         // Subtle impatient foot-tap while standing grounded
         rightLegRotX = -Math.max(0, Math.sin(t * 8 + phaseSeed)) * 0.16;
       } else if (live.state === "inside_room") {
-        // Lively shopping, dining, gaming & chatting gestures inside venues (never frozen!)
+        // Fallback browsing gesture if destination room lookup is momentarily unavailable
         const browseWave = Math.sin(t * 2.8 + phaseSeed);
         const reachWave = Math.sin(t * 5.2 + phaseSeed * 1.7);
         leftArmRotX = -0.32 + reachWave * 0.34;
@@ -323,11 +357,14 @@ const PersonMesh = React.memo(function PersonMesh({
 
       if (leftLegRef.current) leftLegRef.current.rotation.x = leftLegRotX;
       if (rightLegRef.current) rightLegRef.current.rotation.x = rightLegRotX;
-      if (leftWalkArmRef.current) leftWalkArmRef.current.rotation.x = leftArmRotX;
-      if (rightWalkArmRef.current) rightWalkArmRef.current.rotation.x = rightArmRotX;
+      if (leftWalkArmRef.current) leftWalkArmRef.current.rotation.set(leftArmRotX, 0, 0);
+      if (rightWalkArmRef.current) rightWalkArmRef.current.rotation.set(rightArmRotX, 0, 0);
+      if (bodyGroupRef.current) bodyGroupRef.current.rotation.set(0, 0, tiltZ);
+      if (headGroupRef.current) headGroupRef.current.rotation.set(0, 0, 0);
+      if (contactShadowRef.current) contactShadowRef.current.visible = true;
 
       rootRef.current.position.set(wx, baseY + bobY, wz);
-      rootRef.current.rotation.set(0, prevPosRef.current.rotY, tiltZ);
+      rootRef.current.rotation.set(0, prevPosRef.current.rotY, 0);
     }
 
     // Animated cartoon anger steam puffs rising above fuming commuters
@@ -404,6 +441,7 @@ const PersonMesh = React.memo(function PersonMesh({
 
       {!isSeated && (
         <mesh
+          ref={contactShadowRef}
           geometry={CONTACT_SHADOW_GEOM}
           material={CONTACT_SHADOW_MAT}
           rotation={[-Math.PI / 2, 0, 0]}
@@ -411,231 +449,401 @@ const PersonMesh = React.memo(function PersonMesh({
         />
       )}
 
-      {/* Legs (bent seated pose on office swivel chair, or standing upright when walking/waiting) */}
-      {isSeated ? (
-        <group>
-          {/* Seated thighs extending forward */}
-          <mesh
-            geometry={SEATED_THIGH_GEOM}
-            position={[-0.075, 0.1, 0.11]}
-            rotation={[Math.PI / 2, 0, 0]}
-            material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-          />
-          <mesh
-            geometry={SEATED_THIGH_GEOM}
-            position={[0.075, 0.1, 0.11]}
-            rotation={[Math.PI / 2, 0, 0]}
-            material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-          />
-          {/* Lower shins + shoes resting toward floor */}
-          <mesh
-            geometry={SEATED_SHIN_GEOM}
-            position={[-0.075, -0.01, 0.21]}
-            material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-          />
-          <mesh
-            geometry={SHOE_GEOM}
-            position={[-0.075, -0.12, 0.24]}
-            material={getToonMaterial("#0f172a")}
-          />
-          <mesh
-            geometry={SHOE_TIP_GEOM}
-            position={[-0.075, -0.11, 0.31]}
-            material={getToonMaterial("#e2e8f0")}
-          />
-          <mesh
-            geometry={SEATED_SHIN_GEOM}
-            position={[0.075, -0.01, 0.21]}
-            material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-          />
-          <mesh
-            geometry={SHOE_GEOM}
-            position={[0.075, -0.12, 0.24]}
-            material={getToonMaterial("#0f172a")}
-          />
-          <mesh
-            geometry={SHOE_TIP_GEOM}
-            position={[0.075, -0.11, 0.31]}
-            material={getToonMaterial("#e2e8f0")}
-          />
-          {/* Typing arms + skin-toned cartoon hands reaching forward onto the office keyboard */}
-          <group ref={leftArmRef} position={[-0.16, 0.32, 0.16]}>
+      {/* Articulated full-body group (pitches/rolls cleanly for swimming, sleeping, skiing, workouts while keeping rings & bubbles upright!) */}
+      <group ref={bodyGroupRef}>
+        {/* Legs (bent seated pose on chairs/booths/sofas, or articulated upright/horizontal limbs) */}
+        {isSeated ? (
+          <group>
+            {/* Seated thighs extending forward */}
             <mesh
-              geometry={SEATED_ARM_GEOM}
-              material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+              geometry={SEATED_THIGH_GEOM}
+              position={[-0.075, 0.1, 0.11]}
+              rotation={[Math.PI / 2, 0, 0]}
+              material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
             />
             <mesh
-              geometry={HAND_GEOM}
-              position={[0, -0.01, 0.13]}
-              material={getToonMaterial(person.skinColor)}
+              geometry={SEATED_THIGH_GEOM}
+              position={[0.075, 0.1, 0.11]}
+              rotation={[Math.PI / 2, 0, 0]}
+              material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
             />
-          </group>
-          <group ref={rightArmRef} position={[0.16, 0.32, 0.16]}>
+            {/* Lower shins + shoes resting toward floor */}
             <mesh
-              geometry={SEATED_ARM_GEOM}
-              material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
-            />
-            <mesh
-              geometry={HAND_GEOM}
-              position={[0, -0.01, 0.13]}
-              material={getToonMaterial(person.skinColor)}
-            />
-          </group>
-        </group>
-      ) : (
-        <>
-          {/* Articulated hip-pivoted Left & Right Legs with grounded cartoon shoes (bottom at y = 0.0!) */}
-          <group ref={leftLegRef} position={[-0.075, 0.34, 0]}>
-            <mesh
-              geometry={LEG_GEOM}
-              position={[0, -0.15, 0]}
+              geometry={SEATED_SHIN_GEOM}
+              position={[-0.075, -0.01, 0.21]}
               material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
             />
             <mesh
               geometry={SHOE_GEOM}
-              position={[0, -0.307, 0.03]}
+              position={[-0.075, -0.12, 0.24]}
               material={getToonMaterial("#0f172a")}
             />
             <mesh
               geometry={SHOE_TIP_GEOM}
-              position={[0, -0.3, 0.1]}
+              position={[-0.075, -0.11, 0.31]}
               material={getToonMaterial("#e2e8f0")}
             />
-          </group>
-          <group ref={rightLegRef} position={[0.075, 0.34, 0]}>
             <mesh
-              geometry={LEG_GEOM}
-              position={[0, -0.15, 0]}
+              geometry={SEATED_SHIN_GEOM}
+              position={[0.075, -0.01, 0.21]}
               material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
             />
             <mesh
               geometry={SHOE_GEOM}
-              position={[0, -0.307, 0.03]}
+              position={[0.075, -0.12, 0.24]}
               material={getToonMaterial("#0f172a")}
             />
             <mesh
               geometry={SHOE_TIP_GEOM}
-              position={[0, -0.3, 0.1]}
+              position={[0.075, -0.11, 0.31]}
               material={getToonMaterial("#e2e8f0")}
             />
+            {/* Shoulder-pivoted seated arms + skin-toned hands for typing, eating, popcorn & note-taking */}
+            <group ref={leftArmRef} position={[-0.16, 0.35, 0.04]}>
+              <mesh
+                geometry={SEATED_ARM_GEOM}
+                position={[0, -0.03, 0.12]}
+                material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+              />
+              <mesh
+                geometry={HAND_GEOM}
+                position={[0, -0.04, 0.25]}
+                material={getToonMaterial(person.skinColor)}
+              />
+            </group>
+            <group ref={rightArmRef} position={[0.16, 0.35, 0.04]}>
+              <mesh
+                geometry={SEATED_ARM_GEOM}
+                position={[0, -0.03, 0.12]}
+                material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+              />
+              <mesh
+                geometry={HAND_GEOM}
+                position={[0, -0.04, 0.25]}
+                material={getToonMaterial(person.skinColor)}
+              />
+            </group>
           </group>
-          {/* Swinging shoulder-pivoted Left & Right Arms with distinct skin-toned cartoon hands! */}
-          <group ref={leftWalkArmRef} position={[-0.19, 0.64, 0]}>
-            <mesh
-              geometry={WALK_ARM_GEOM}
-              position={[0, -0.1, 0]}
-              material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
-            />
-            <mesh
-              geometry={HAND_GEOM}
-              position={[0, -0.24, 0.01]}
-              material={getToonMaterial(person.skinColor)}
-            />
-          </group>
-          <group ref={rightWalkArmRef} position={[0.19, 0.64, 0]}>
-            <mesh
-              geometry={WALK_ARM_GEOM}
-              position={[0, -0.1, 0]}
-              material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
-            />
-            <mesh
-              geometry={HAND_GEOM}
-              position={[0, -0.24, 0.01]}
-              material={getToonMaterial(person.skinColor)}
-            />
-          </group>
-        </>
-      )}
+        ) : (
+          <>
+            {/* Articulated hip-pivoted Left & Right Legs with grounded cartoon shoes (bottom at y = 0.0!) */}
+            <group ref={leftLegRef} position={[-0.075, 0.34, 0]}>
+              <mesh
+                geometry={LEG_GEOM}
+                position={[0, -0.15, 0]}
+                material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
+              />
+              <mesh
+                geometry={SHOE_GEOM}
+                position={[0, -0.307, 0.03]}
+                material={getToonMaterial("#0f172a")}
+              />
+              <mesh
+                geometry={SHOE_TIP_GEOM}
+                position={[0, -0.3, 0.1]}
+                material={getToonMaterial("#e2e8f0")}
+              />
+            </group>
+            <group ref={rightLegRef} position={[0.075, 0.34, 0]}>
+              <mesh
+                geometry={LEG_GEOM}
+                position={[0, -0.15, 0]}
+                material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
+              />
+              <mesh
+                geometry={SHOE_GEOM}
+                position={[0, -0.307, 0.03]}
+                material={getToonMaterial("#0f172a")}
+              />
+              <mesh
+                geometry={SHOE_TIP_GEOM}
+                position={[0, -0.3, 0.1]}
+                material={getToonMaterial("#e2e8f0")}
+              />
+            </group>
+            {/* Swinging shoulder-pivoted Left & Right Arms with distinct skin-toned cartoon hands! */}
+            <group ref={leftWalkArmRef} position={[-0.19, 0.64, 0]}>
+              <mesh
+                geometry={WALK_ARM_GEOM}
+                position={[0, -0.1, 0]}
+                material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+              />
+              <mesh
+                geometry={HAND_GEOM}
+                position={[0, -0.24, 0.01]}
+                material={getToonMaterial(person.skinColor)}
+              />
+            </group>
+            <group ref={rightWalkArmRef} position={[0.19, 0.64, 0]}>
+              <mesh
+                geometry={WALK_ARM_GEOM}
+                position={[0, -0.1, 0]}
+                material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+              />
+              <mesh
+                geometry={HAND_GEOM}
+                position={[0, -0.24, 0.01]}
+                material={getToonMaterial(person.skinColor)}
+              />
+            </group>
+          </>
+        )}
 
-      {/* Rounded shoulders + slim collar so the miniature reads as a tailored figure */}
-      <mesh
-        geometry={SHOULDER_GEOM}
-        position={[0, isSeated ? 0.46 : 0.64, isSeated ? -0.02 : 0]}
-        scale={[1.15, 0.4, 0.68]}
-        material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
-      />
-      <mesh
-        geometry={COLLAR_GEOM}
-        position={[0, isSeated ? 0.5 : 0.7, isSeated ? -0.01 : 0.01]}
-        rotation={[Math.PI / 2, 0, 0]}
-        material={getToonMaterial(isVip ? "#fef08a" : "#1e293b")}
-      />
-
-      {/* Rounded Cartoon Torso (shimmering gold suit for VIP / VIP Inspector) */}
-      {isVip ? (
-        <mesh geometry={TORSO_GEOM} position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]} scale={[0.92, 1.04, 0.88]}>
-          <meshStandardMaterial
-            ref={vipSuitMatRef}
-            color="#fde047"
-            emissive="#f59e0b"
-            emissiveIntensity={0.55}
-            metalness={0.55}
-            roughness={0.22}
-          />
-        </mesh>
-      ) : (
+        {/* Rounded shoulders + slim collar so the miniature reads as a tailored figure */}
         <mesh
-          geometry={TORSO_GEOM}
-          position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]}
-          scale={[0.92, 1.04, 0.88]}
-          material={getToonMaterial(person.shirtColor)}
+          geometry={SHOULDER_GEOM}
+          position={[0, isSeated ? 0.46 : 0.64, isSeated ? -0.02 : 0]}
+          scale={[1.15, 0.4, 0.68]}
+          material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
         />
-      )}
-
-      {/* Head (flushes bright crimson-red when angry + expressive cartoon face decal & hair cap!) */}
-      <group position={[0, isSeated ? 0.66 : 0.84, isSeated ? 0.0 : 0]}>
         <mesh
-          geometry={HEAD_GEOM}
-          material={getToonMaterial(headColor)}
+          geometry={COLLAR_GEOM}
+          position={[0, isSeated ? 0.5 : 0.7, isSeated ? -0.01 : 0.01]}
+          rotation={[Math.PI / 2, 0, 0]}
+          material={getToonMaterial(isVip ? "#fef08a" : "#1e293b")}
         />
-        {/* Expressive front-facing cartoon facial expression (+Z forward) */}
-        {faceTex && (
-          <mesh geometry={FACE_DECAL_GEOM} position={[0, -0.005, 0.158]}>
-            <meshBasicMaterial
-              map={faceTex}
-              transparent
-              alphaTest={0.05}
-              depthWrite={false}
+
+        {/* Rounded Cartoon Torso (shimmering gold suit for VIP / VIP Inspector) */}
+        {isVip ? (
+          <mesh geometry={TORSO_GEOM} position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]} scale={[0.92, 1.04, 0.88]}>
+            <meshStandardMaterial
+              ref={vipSuitMatRef}
+              color="#fde047"
+              emissive="#f59e0b"
+              emissiveIntensity={0.55}
+              metalness={0.55}
+              roughness={0.22}
             />
           </mesh>
+        ) : (
+          <mesh
+            geometry={TORSO_GEOM}
+            position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]}
+            scale={[0.92, 1.04, 0.88]}
+            material={getToonMaterial(person.shirtColor)}
+          />
         )}
-        {/* Cute cartoon hair cap (hidden when wearing helmet/kerchief/staff cap) */}
-        {!isFirefighter && !isHousekeeper && !isSecurityGuard && !isCleaner && (
+
+        {/* Articulated Head Group (flushes bright crimson-red when angry + expressive cartoon face decal, hair & headgear!) */}
+        <group ref={headGroupRef} position={[0, isSeated ? 0.66 : 0.84, 0]}>
+          <mesh
+            geometry={HEAD_GEOM}
+            material={getToonMaterial(headColor)}
+          />
+          {/* Expressive front-facing cartoon facial expression (+Z forward) */}
+          {faceTex && (
+            <mesh geometry={FACE_DECAL_GEOM} position={[0, -0.005, 0.158]}>
+              <meshBasicMaterial
+                map={faceTex}
+                transparent
+                alphaTest={0.05}
+                depthWrite={false}
+              />
+            </mesh>
+          )}
+          {/* Cute cartoon hair cap (hidden when wearing helmet/kerchief/staff cap) */}
+          {!isFirefighter && !isHousekeeper && !isSecurityGuard && !isCleaner && (
+            <>
+              <mesh
+                geometry={HAIR_CAP_GEOM}
+                position={[0, 0.03, -0.02]}
+                rotation={[-0.12, 0, 0]}
+                scale={[1.04, 0.86, 1.02]}
+                material={getToonMaterial(hairColor)}
+              />
+              <mesh
+                geometry={HAIR_FRINGE_GEOM}
+                position={[0, 0.03, 0.12]}
+                material={getToonMaterial(hairColor)}
+              />
+              <mesh
+                geometry={HAIR_BAND_GEOM}
+                position={[0, -0.02, 0]}
+                rotation={[Math.PI / 2, 0, 0]}
+                material={getToonMaterial("#1e293b")}
+              />
+            </>
+          )}
+          {/* Security Guard peaked navy cap + gold emblem */}
+          {isSecurityGuard && (
+            <group position={[0, 0.13, 0]}>
+              <mesh geometry={CAP_CROWN_GEOM} material={getToonMaterial("#1e3a8a")} />
+              <mesh geometry={CAP_BRIM_GEOM} position={[0, -0.03, 0.12]} material={getToonMaterial("#0f172a")} />
+              <mesh geometry={GUARD_BADGE_GEOM} position={[0, 0.01, 0.165]} material={getToonMaterial("#facc15")} />
+            </group>
+          )}
+          {/* Cleaning Staff crisp teal cap */}
+          {isCleaner && (
+            <group position={[0, 0.13, 0]}>
+              <mesh geometry={CAP_CROWN_GEOM} material={getToonMaterial("#0f766e")} />
+              <mesh geometry={CAP_BRIM_GEOM} position={[0, -0.03, 0.12]} material={getToonMaterial("#134e4a")} />
+            </group>
+          )}
+          {/* Housekeeper lavender kerchief (moves with head!) */}
+          {isHousekeeper && !isVip && (
+            <mesh
+              geometry={KERCHIEF_GEOM}
+              position={[0, 0.03, 0]}
+              material={getToonMaterial("#c084fc")}
+            />
+          )}
+          {/* Firefighter red helmet with gold visor & crest (moves with head!) */}
+          {isFirefighter && !isVip && (
+            <group position={[0, 0.04, 0]}>
+              <mesh geometry={HELMET_DOME_GEOM} material={getToonMaterial("#dc2626")} />
+              <mesh
+                geometry={HELMET_BRIM_GEOM}
+                position={[0, 0.005, -0.02]}
+                material={getToonMaterial("#b91c1c")}
+              />
+              <mesh
+                geometry={HELMET_CREST_GEOM}
+                position={[0, 0.17, 0]}
+                material={getToonMaterial("#facc15")}
+              />
+              <mesh geometry={HELMET_VISOR_GEOM} position={[0, -0.03, 0.17]}>
+                <meshStandardMaterial
+                  color="#fde047"
+                  emissive="#f59e0b"
+                  emissiveIntensity={0.45}
+                  metalness={0.6}
+                  roughness={0.25}
+                />
+              </mesh>
+            </group>
+          )}
+        </group>
+
+        {/* Role accessories (briefcase rests beside chair when worker is seated at desk!) */}
+        {person.role === "worker" && !isVip && (
+          <group position={isSeated ? [0.24, -0.06, -0.02] : [0.21, 0.34, 0.04]}>
+            <mesh geometry={BRIEFCASE_GEOM} material={getToonMaterial("#78350f")} />
+            <mesh geometry={LATCH_GEOM} position={[0, 0.02, 0.04]} material={getToonMaterial("#fbbf24")} />
+            <mesh
+              geometry={CASE_HANDLE_GEOM}
+              position={[0, 0.1, 0]}
+              rotation={[Math.PI / 2, 0, 0]}
+              material={getToonMaterial("#44403c")}
+            />
+          </group>
+        )}
+        {person.role === "shopper" && !isVip && (
+          <group position={[0.21, 0.34, 0.04]}>
+            <mesh geometry={BAG_GEOM} material={getToonMaterial("#f472b6")} />
+            <mesh geometry={LATCH_GEOM} position={[0, 0.04, 0.07]} material={getToonMaterial("#fde047")} />
+            <mesh
+              geometry={BAG_STRAP_GEOM}
+              position={[-0.04, 0.16, -0.02]}
+              rotation={[0.15, 0, 0.35]}
+              material={getToonMaterial("#9d174d")}
+            />
+          </group>
+        )}
+
+        {/* HOUSEKEEPER: crisp white apron with pink pocket & mini rolling cart + mop */}
+        {person.role === "housekeeper" && !isVip && (
           <>
             <mesh
-              geometry={HAIR_CAP_GEOM}
-              position={[0, 0.03, -0.02]}
-              rotation={[-0.12, 0, 0]}
-              scale={[1.04, 0.86, 1.02]}
-              material={getToonMaterial(hairColor)}
+              geometry={APRON_GEOM}
+              position={[0, isSeated ? 0.3 : 0.43, isSeated ? 0.15 : 0.17]}
+              material={getToonMaterial("#ffffff")}
             />
             <mesh
-              geometry={HAIR_FRINGE_GEOM}
-              position={[0, 0.03, 0.12]}
-              material={getToonMaterial(hairColor)}
+              geometry={APRON_POCKET_GEOM}
+              position={[0, isSeated ? 0.24 : 0.37, isSeated ? 0.17 : 0.19]}
+              material={getToonMaterial("#f9a8d4")}
+            />
+            {[-0.07, 0.07].map((sx) => (
+              <mesh
+                key={sx}
+                geometry={APRON_STRAP_GEOM}
+                position={[sx, isSeated ? 0.47 : 0.63, isSeated ? 0.13 : 0.15]}
+                material={getToonMaterial("#ffffff")}
+              />
+            ))}
+            {!isSeated && person.state !== "riding_lift" && (
+              <group position={[0.34, 0, 0.06]}>
+                {[-0.07, 0.07].map((wx) =>
+                  [-0.055, 0.055].map((wz) => (
+                    <mesh
+                      key={`${wx}-${wz}`}
+                      geometry={MINI_CART_WHEEL_GEOM}
+                      position={[wx, 0.035, wz]}
+                      rotation={[0, 0, Math.PI / 2]}
+                      material={getToonMaterial("#1e293b")}
+                    />
+                  )),
+                )}
+                <mesh
+                  geometry={MINI_CART_BODY_GEOM}
+                  position={[0, 0.15, 0]}
+                  material={getToonMaterial("#d946ef")}
+                />
+                <mesh
+                  geometry={TOWEL_STACK_GEOM}
+                  position={[-0.02, 0.255, 0]}
+                  material={getToonMaterial("#fdf2f8")}
+                />
+                <group position={[0.11, 0.3, -0.04]} rotation={[0, 0, -0.18]}>
+                  <mesh geometry={MOP_HANDLE_GEOM} material={getToonMaterial("#a16207")} />
+                  <mesh
+                    geometry={MOP_HEAD_GEOM}
+                    position={[0, -0.31, 0]}
+                    material={getToonMaterial("#e0f2fe")}
+                  />
+                </group>
+              </group>
+            )}
+          </>
+        )}
+
+        {/* SECURITY GUARD: gold chest badge + belt walkie-talkie */}
+        {isSecurityGuard && !isVip && (
+          <>
+            <mesh
+              geometry={GUARD_BADGE_GEOM}
+              position={[0.07, isSeated ? 0.36 : 0.56, 0.155]}
+              material={getToonMaterial("#facc15")}
             />
             <mesh
-              geometry={HAIR_BAND_GEOM}
-              position={[0, -0.02, 0]}
-              rotation={[Math.PI / 2, 0, 0]}
-              material={getToonMaterial("#1e293b")}
+              geometry={RADIO_GEOM}
+              position={[0.19, 0.38, 0.06]}
+              material={getToonMaterial("#0f172a")}
             />
           </>
         )}
-        {/* Security Guard peaked navy cap + gold emblem */}
-        {isSecurityGuard && (
-          <group position={[0, 0.13, 0]}>
-            <mesh geometry={CAP_CROWN_GEOM} material={getToonMaterial("#1e3a8a")} />
-            <mesh geometry={CAP_BRIM_GEOM} position={[0, -0.03, 0.12]} material={getToonMaterial("#0f172a")} />
-            <mesh geometry={GUARD_BADGE_GEOM} position={[0, 0.01, 0.165]} material={getToonMaterial("#facc15")} />
+
+        {/* CLEANING STAFF: push-broom sweeping tool carried along patrol */}
+        {isCleaner && !isVip && !isSeated && (
+          <group position={[0.25, 0.36, 0.12]} rotation={[0.28, 0, -0.14]}>
+            <mesh geometry={MOP_HANDLE_GEOM} material={getToonMaterial("#b45309")} />
+            <mesh geometry={BROOM_HEAD_GEOM} position={[0, -0.31, 0]} material={getToonMaterial("#38bdf8")} />
           </group>
         )}
-        {/* Cleaning Staff crisp teal cap */}
-        {isCleaner && (
-          <group position={[0, 0.13, 0]}>
-            <mesh geometry={CAP_CROWN_GEOM} material={getToonMaterial("#0f766e")} />
-            <mesh geometry={CAP_BRIM_GEOM} position={[0, -0.03, 0.12]} material={getToonMaterial("#134e4a")} />
-          </group>
+
+        {/* FIREFIGHTER: reflective torso band & red extinguisher */}
+        {person.role === "firefighter" && !isVip && (
+          <>
+            <mesh
+              geometry={REFLECTIVE_BAND_GEOM}
+              position={[0, isSeated ? 0.28 : 0.44, isSeated ? -0.02 : 0]}
+            >
+              <meshStandardMaterial color="#fef08a" emissive="#facc15" emissiveIntensity={0.6} />
+            </mesh>
+            <group position={isSeated ? [0.25, 0.02, 0.02] : [0.23, 0.3, 0.05]}>
+              <mesh geometry={EXTINGUISHER_GEOM} material={getToonMaterial("#ef4444")} />
+              <mesh
+                geometry={EXTINGUISHER_CAP_GEOM}
+                position={[0, 0.12, 0]}
+                material={getToonMaterial("#1e293b")}
+              />
+              <mesh
+                geometry={EXTINGUISHER_NOZZLE_GEOM}
+                position={[0, 0.15, 0.05]}
+                material={getToonMaterial("#1e293b")}
+              />
+            </group>
+          </>
         )}
       </group>
 
@@ -653,165 +861,6 @@ const PersonMesh = React.memo(function PersonMesh({
             material={getToonMaterial("#fca5a5")}
           />
         </group>
-      )}
-
-      {/* Role accessories (briefcase rests beside chair when worker is seated at desk!) */}
-      {person.role === "worker" && !isVip && (
-        <group position={isSeated ? [0.24, -0.06, -0.02] : [0.21, 0.34, 0.04]}>
-          <mesh geometry={BRIEFCASE_GEOM} material={getToonMaterial("#78350f")} />
-          <mesh geometry={LATCH_GEOM} position={[0, 0.02, 0.04]} material={getToonMaterial("#fbbf24")} />
-          <mesh
-            geometry={CASE_HANDLE_GEOM}
-            position={[0, 0.1, 0]}
-            rotation={[Math.PI / 2, 0, 0]}
-            material={getToonMaterial("#44403c")}
-          />
-        </group>
-      )}
-      {person.role === "shopper" && !isVip && (
-        <group position={[0.21, 0.34, 0.04]}>
-          <mesh geometry={BAG_GEOM} material={getToonMaterial("#f472b6")} />
-          <mesh geometry={LATCH_GEOM} position={[0, 0.04, 0.07]} material={getToonMaterial("#fde047")} />
-          <mesh
-            geometry={BAG_STRAP_GEOM}
-            position={[-0.04, 0.16, -0.02]}
-            rotation={[0.15, 0, 0.35]}
-            material={getToonMaterial("#9d174d")}
-          />
-        </group>
-      )}
-
-      {/* HOUSEKEEPER: crisp white apron with pink pocket, lavender kerchief & mini rolling cart + mop */}
-      {person.role === "housekeeper" && !isVip && (
-        <>
-          <mesh
-            geometry={APRON_GEOM}
-            position={[0, isSeated ? 0.3 : 0.43, isSeated ? 0.15 : 0.17]}
-            material={getToonMaterial("#ffffff")}
-          />
-          <mesh
-            geometry={APRON_POCKET_GEOM}
-            position={[0, isSeated ? 0.24 : 0.37, isSeated ? 0.17 : 0.19]}
-            material={getToonMaterial("#f9a8d4")}
-          />
-          {[-0.07, 0.07].map((sx) => (
-            <mesh
-              key={sx}
-              geometry={APRON_STRAP_GEOM}
-              position={[sx, isSeated ? 0.47 : 0.63, isSeated ? 0.13 : 0.15]}
-              material={getToonMaterial("#ffffff")}
-            />
-          ))}
-          <mesh
-            geometry={KERCHIEF_GEOM}
-            position={[0, isSeated ? 0.69 : 0.87, 0]}
-            material={getToonMaterial("#c084fc")}
-          />
-          {!isSeated && person.state !== "riding_lift" && (
-            <group position={[0.34, 0, 0.06]}>
-              {[-0.07, 0.07].map((wx) =>
-                [-0.055, 0.055].map((wz) => (
-                  <mesh
-                    key={`${wx}-${wz}`}
-                    geometry={MINI_CART_WHEEL_GEOM}
-                    position={[wx, 0.035, wz]}
-                    rotation={[0, 0, Math.PI / 2]}
-                    material={getToonMaterial("#1e293b")}
-                  />
-                )),
-              )}
-              <mesh
-                geometry={MINI_CART_BODY_GEOM}
-                position={[0, 0.15, 0]}
-                material={getToonMaterial("#d946ef")}
-              />
-              <mesh
-                geometry={TOWEL_STACK_GEOM}
-                position={[-0.02, 0.255, 0]}
-                material={getToonMaterial("#fdf2f8")}
-              />
-              <group position={[0.11, 0.3, -0.04]} rotation={[0, 0, -0.18]}>
-                <mesh geometry={MOP_HANDLE_GEOM} material={getToonMaterial("#a16207")} />
-                <mesh
-                  geometry={MOP_HEAD_GEOM}
-                  position={[0, -0.31, 0]}
-                  material={getToonMaterial("#e0f2fe")}
-                />
-              </group>
-            </group>
-          )}
-        </>
-      )}
-
-      {/* SECURITY GUARD: gold chest badge + belt walkie-talkie */}
-      {isSecurityGuard && !isVip && (
-        <>
-          <mesh
-            geometry={GUARD_BADGE_GEOM}
-            position={[0.07, isSeated ? 0.36 : 0.56, 0.155]}
-            material={getToonMaterial("#facc15")}
-          />
-          <mesh
-            geometry={RADIO_GEOM}
-            position={[0.19, 0.38, 0.06]}
-            material={getToonMaterial("#0f172a")}
-          />
-        </>
-      )}
-
-      {/* CLEANING STAFF: push-broom sweeping tool carried along patrol */}
-      {isCleaner && !isVip && !isSeated && (
-        <group position={[0.25, 0.36, 0.12]} rotation={[0.28, 0, -0.14]}>
-          <mesh geometry={MOP_HANDLE_GEOM} material={getToonMaterial("#b45309")} />
-          <mesh geometry={BROOM_HEAD_GEOM} position={[0, -0.31, 0]} material={getToonMaterial("#38bdf8")} />
-        </group>
-      )}
-
-      {/* FIREFIGHTER: bright red helmet with gold visor & crest, reflective band & red extinguisher */}
-      {person.role === "firefighter" && !isVip && (
-        <>
-          <group position={[0, isSeated ? 0.7 : 0.88, 0]}>
-            <mesh geometry={HELMET_DOME_GEOM} material={getToonMaterial("#dc2626")} />
-            <mesh
-              geometry={HELMET_BRIM_GEOM}
-              position={[0, 0.005, -0.02]}
-              material={getToonMaterial("#b91c1c")}
-            />
-            <mesh
-              geometry={HELMET_CREST_GEOM}
-              position={[0, 0.17, 0]}
-              material={getToonMaterial("#facc15")}
-            />
-            <mesh geometry={HELMET_VISOR_GEOM} position={[0, -0.03, 0.17]}>
-              <meshStandardMaterial
-                color="#fde047"
-                emissive="#f59e0b"
-                emissiveIntensity={0.45}
-                metalness={0.6}
-                roughness={0.25}
-              />
-            </mesh>
-          </group>
-          <mesh
-            geometry={REFLECTIVE_BAND_GEOM}
-            position={[0, isSeated ? 0.28 : 0.44, isSeated ? -0.02 : 0]}
-          >
-            <meshStandardMaterial color="#fef08a" emissive="#facc15" emissiveIntensity={0.6} />
-          </mesh>
-          <group position={isSeated ? [0.25, 0.02, 0.02] : [0.23, 0.3, 0.05]}>
-            <mesh geometry={EXTINGUISHER_GEOM} material={getToonMaterial("#ef4444")} />
-            <mesh
-              geometry={EXTINGUISHER_CAP_GEOM}
-              position={[0, 0.12, 0]}
-              material={getToonMaterial("#1e293b")}
-            />
-            <mesh
-              geometry={EXTINGUISHER_NOZZLE_GEOM}
-              position={[0, 0.15, 0.05]}
-              material={getToonMaterial("#1e293b")}
-            />
-          </group>
-        </>
       )}
 
       {/* VIP / VIP Inspector Floating Spinning Crown + Shimmering Floor Halo */}
@@ -909,9 +958,12 @@ const PersonMesh = React.memo(function PersonMesh({
     prev.isSelected === next.isSelected &&
     prev.seatOffset?.col === next.seatOffset?.col &&
     prev.seatOffset?.row === next.seatOffset?.row &&
-    prev.officeSeat?.wx === next.officeSeat?.wx &&
-    prev.officeSeat?.wz === next.officeSeat?.wz &&
-    prev.officeSeat?.rotY === next.officeSeat?.rotY
+    prev.activitySlot?.room.id === next.activitySlot?.room.id &&
+    prev.activitySlot?.room.facing === next.activitySlot?.room.facing &&
+    prev.activitySlot?.room.variant === next.activitySlot?.room.variant &&
+    prev.activitySlot?.slotIndex === next.activitySlot?.slotIndex &&
+    prev.activitySlot?.totalInRoom === next.activitySlot?.totalInRoom &&
+    prev.activitySlot?.seated === next.activitySlot?.seated
   );
 });
 
@@ -1155,42 +1207,41 @@ export function AgentsRenderer() {
     return map;
   }, [lifts]);
 
-  // Assign every commuter currently inside a Commercial Office to a real swivel chair facing their desk & monitor!
-  const officeSeats = useMemo(() => {
-    const roomById = new Map(rooms.map((r) => [r.id, r]));
-    const countPerOffice = new Map<string, number>();
-    const map = new Map<string, OfficeSeatTarget>();
+  // Assign every commuter currently inside any room to a deterministic (room, slotIndex, totalInRoom, seated) activity slot!
+  const roomOccupantSlots = useMemo(() => {
+    const roomById = new Map<string, RoomInstance>();
+    for (let i = 0; i < rooms.length; i++) roomById.set(rooms[i].id, rooms[i]);
 
-    for (const p of people) {
+    const occupantsByRoom = new Map<string, string[]>();
+    for (let i = 0; i < people.length; i++) {
+      const p = people[i];
       if (p.state !== "inside_room" || !p.destinationRoomId) continue;
-      const room = roomById.get(p.destinationRoomId);
-      if (!room || room.type !== "commercial") continue;
+      if (!roomById.has(p.destinationRoomId)) continue;
+      let list = occupantsByRoom.get(p.destinationRoomId);
+      if (!list) {
+        list = [];
+        occupantsByRoom.set(p.destinationRoomId, list);
+      }
+      list.push(p.id);
+    }
 
-      const idx = countPerOffice.get(room.id) ?? 0;
-      countPerOffice.set(room.id, idx + 1);
-
-      const w = room.width * TILE_SIZE;
-      const d = room.depth * TILE_SIZE;
-      const isEW = room.facing === "e" || room.facing === "w";
-      const innerW = isEW ? d : w;
-      const innerD = isEW ? w : d;
-      const workstations = getCommercialWorkstations(innerW, innerD);
-      const ws = workstations[idx % workstations.length];
-      // Slight lateral offset if >6 workers share the 6 workstations simultaneously
-      const overflowTier = Math.floor(idx / workstations.length);
-      const lx = ws.chairX + (overflowTier > 0 ? (overflowTier % 2 === 1 ? 0.36 : -0.36) : 0);
-      const lz = ws.chairZ + (overflowTier > 0 ? 0.16 : 0);
-
-      const centerX = colToWorldX(room.col + (room.width - 1) / 2);
-      const centerZ = rowToWorldZ(room.row + (room.depth - 1) / 2);
-      const angle = dirToRotationY(room.facing);
-      const wx = centerX + lx * Math.cos(angle) + lz * Math.sin(angle);
-      const wz = centerZ - lx * Math.sin(angle) + lz * Math.cos(angle);
-      // Face straight toward desk/monitor (-Z in local room space -> angle + PI)
-      map.set(p.id, { wx, wz, rotY: angle + Math.PI });
+    const map = new Map<string, RoomActivitySlot>();
+    for (const [roomId, ids] of occupantsByRoom) {
+      const room = roomById.get(roomId);
+      if (!room) continue;
+      const totalInRoom = ids.length;
+      for (let idx = 0; idx < totalInRoom; idx++) {
+        const probe = computeRoomActivityPose(room, idx, totalInRoom, 0, 0, timeMinutes);
+        map.set(ids[idx], {
+          room,
+          slotIndex: idx,
+          totalInRoom,
+          seated: probe.seated,
+        });
+      }
     }
     return map;
-  }, [people, rooms]);
+  }, [people, rooms, timeMinutes]);
 
   const visiblePeople = useMemo(() => {
     if (!cutawayEnabled) return people;
@@ -1216,7 +1267,7 @@ export function AgentsRenderer() {
           isSelected={selected?.kind === "person" && selected.id === person.id}
           shaftFacingMap={shaftFacingMap}
           seatOffset={passengerSeats.get(person.id)}
-          officeSeat={officeSeats.get(person.id)}
+          activitySlot={roomOccupantSlots.get(person.id)}
           onSelect={handleSelectPerson}
         />
       ))}

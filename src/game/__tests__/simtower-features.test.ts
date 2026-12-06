@@ -623,4 +623,38 @@ describe("Classic SimTower Features QA Suite", () => {
     expect(entrance!.col).toBe(4);
     expect(entrance!.row).toBe(9);
   });
+
+  it("13. copies an entire floor and pastes it onto any selected unlocked floor with lobby/corridor mapping and Undo", () => {
+    useGameStore.setState({ funds: 120000, stars: 3, sandboxMode: false });
+    // Copy 1F from the starter tower (has corridors + commercial office + mall)
+    useGameStore.getState().setActiveFloor(1);
+    expect(useGameStore.getState().copyFloor()).toBe(true);
+    const clip = useGameStore.getState().copiedFloor;
+    expect(clip).not.toBeNull();
+    expect(clip!.sourceFloor).toBe(1);
+    expect(clip!.items.length).toBeGreaterThan(5);
+
+    // Select 3F (skipping 2F!) and paste the entire 1F blueprint onto 3F
+    useGameStore.getState().setActiveFloor(3);
+    const fundsBefore3F = useGameStore.getState().funds;
+    expect(useGameStore.getState().pasteFloor()).toBe(true);
+    const f3Rooms = useGameStore.getState().rooms.filter((r) => r.floor === 3);
+    expect(f3Rooms.some((r) => r.type === "commercial")).toBe(true);
+    expect(f3Rooms.some((r) => r.type === "corridor")).toBe(true);
+    expect(useGameStore.getState().funds).toBeLessThan(fundsBefore3F);
+
+    // Clipboard stays populated so we can paste onto 5F (Sky Lobby!) where corridors auto-convert to lobbies
+    useGameStore.getState().setActiveFloor(5);
+    expect(useGameStore.getState().pasteFloor(5)).toBe(true);
+    const f5Rooms = useGameStore.getState().rooms.filter((r) => r.floor === 5);
+    expect(f5Rooms.some((r) => r.type === "lobby")).toBe(true);
+    expect(f5Rooms.some((r) => r.type === "corridor")).toBe(false);
+
+    // Single Undo reverts the entire 5F paste atomically
+    expect(useGameStore.getState().undo()).toBe(true);
+    expect(useGameStore.getState().rooms.filter((r) => r.floor === 5)).toHaveLength(0);
+
+    useGameStore.getState().clearCopiedFloor();
+    expect(useGameStore.getState().copiedFloor).toBeNull();
+  });
 });

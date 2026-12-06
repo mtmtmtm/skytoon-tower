@@ -15,6 +15,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
+  Copy,
   CopyPlus,
   Crown,
   DoorOpen,
@@ -440,6 +442,7 @@ export function BuildDock() {
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
   const buildRotation = useGameStore((s) => s.buildRotation);
   const canUndo = useGameStore((s) => s.canUndo);
+  const copiedFloor = useGameStore((s) => s.copiedFloor);
   const showDashboard = useGameStore((s) => s.showDashboard);
 
   const setTool = useGameStore((s) => s.setTool);
@@ -450,6 +453,9 @@ export function BuildDock() {
   const toggleCutaway = useGameStore((s) => s.toggleCutaway);
   const toggleBuildRotation = useGameStore((s) => s.toggleBuildRotation);
   const cloneFloorUp = useGameStore((s) => s.cloneFloorUp);
+  const copyFloor = useGameStore((s) => s.copyFloor);
+  const pasteFloor = useGameStore((s) => s.pasteFloor);
+  const clearCopiedFloor = useGameStore((s) => s.clearCopiedFloor);
   const expandPlot = useGameStore((s) => s.expandPlot);
   const undo = useGameStore((s) => s.undo);
   const canPlaceAt = useGameStore((s) => s.canPlaceAt);
@@ -816,20 +822,72 @@ export function BuildDock() {
             </span>
           </button>
 
+          {/* Copy Floor / Paste Floor Blueprint Controls */}
+          <div className="w-full flex flex-col gap-1">
+            <div className="w-full grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => copyFloor(activeFloor)}
+                title={t(language, "copyFloorHint")}
+                className={`rounded-xl px-1 py-1.5 flex flex-col items-center justify-center gap-0.5 text-[9px] font-bold border transition-all cursor-pointer ${
+                  copiedFloor?.sourceFloor === activeFloor
+                    ? "bg-sky-500/30 border-sky-300/60 text-sky-100 shadow-sm shadow-sky-500/20"
+                    : "bg-sky-500/18 hover:bg-sky-500/32 border-sky-400/30 text-sky-200"
+                }`}
+              >
+                <Copy className="w-3 h-3" />
+                <span className="leading-none">{t(language, "copyFloor")}</span>
+              </button>
+              <button
+                type="button"
+                disabled={!copiedFloor}
+                onClick={() => pasteFloor(activeFloor)}
+                title={
+                  copiedFloor
+                    ? `${t(language, "pasteFloorHint")} (${formatFloorLabel(copiedFloor.sourceFloor)} → ${formatFloorLabel(activeFloor)})`
+                    : t(language, "pasteFloorHint")
+                }
+                className={`rounded-xl px-1 py-1.5 flex flex-col items-center justify-center gap-0.5 text-[9px] font-bold border transition-all ${
+                  !copiedFloor
+                    ? "bg-white/5 border-white/5 text-slate-500 cursor-not-allowed"
+                    : "bg-emerald-500/28 hover:bg-emerald-500/42 border-emerald-300/50 text-emerald-100 cursor-pointer shadow-sm shadow-emerald-500/20"
+                }`}
+              >
+                <ClipboardPaste className="w-3 h-3" />
+                <span className="leading-none">{t(language, "pasteFloor")}</span>
+              </button>
+            </div>
+            {copiedFloor && (
+              <div className="w-full flex items-center justify-between gap-1 rounded-lg bg-sky-500/20 border border-sky-400/35 px-1.5 py-0.5 text-[9px] font-bold text-sky-100">
+                <span className="truncate tabular-nums">
+                  {formatFloorLabel(copiedFloor.sourceFloor)} ({copiedFloor.items.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={clearCopiedFloor}
+                  title={t(language, "clearCopiedFloorHint")}
+                  className="text-sky-200/80 hover:text-white cursor-pointer shrink-0"
+                >
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* Clone Floor ↑ Button */}
           <button
             type="button"
             disabled={activeFloor >= maxUnlockedFloor}
             onClick={cloneFloorUp}
             title={t(language, "cloneFloorHint")}
-            className={`w-full rounded-xl px-1.5 py-1.5 flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold border transition-all ${
+            className={`w-full rounded-xl px-1.5 py-1 flex items-center justify-center gap-1 text-[9.5px] font-bold border transition-all ${
               activeFloor >= maxUnlockedFloor
                 ? "bg-white/5 border-white/5 text-slate-500 cursor-not-allowed"
-                : "bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/35 text-emerald-200 cursor-pointer"
+                : "bg-emerald-500/18 hover:bg-emerald-500/30 border-emerald-400/30 text-emerald-200 cursor-pointer"
             }`}
           >
-            <CopyPlus className="w-3.5 h-3.5" />
-            <span className="leading-none text-[9px]">{t(language, "cloneFloorUp")}</span>
+            <CopyPlus className="w-3 h-3" />
+            <span className="leading-none">{t(language, "cloneFloorUp")}</span>
           </button>
 
           {/* Scrollable Quick Floor Strip with Live Queue & Fire Dots */}
@@ -979,7 +1037,7 @@ export function BuildDock() {
         {mobilePanel === "floor" && (
           <div className="pointer-events-auto w-full toon-panel animate-studio-in bg-white/88 backdrop-blur-xl border border-slate-900/10 rounded-3xl p-3 space-y-2.5 text-xs shadow-xl">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={toggleCutaway}
@@ -991,6 +1049,35 @@ export function BuildDock() {
                 >
                   {cutawayEnabled ? <Layers className="w-3.5 h-3.5" /> : <Building2 className="w-3.5 h-3.5" />}
                   <span>{cutawayEnabled ? t(language, "cutawayOn") : t(language, "cutawayOff")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copyFloor(activeFloor)}
+                  className={`toon-btn rounded-xl px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1 ${
+                    copiedFloor?.sourceFloor === activeFloor
+                      ? "bg-sky-500 text-white border border-sky-400"
+                      : "bg-sky-500/15 border border-sky-500/25 text-sky-900"
+                  }`}
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>{t(language, "copyFloor")}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!copiedFloor}
+                  onClick={() => pasteFloor(activeFloor)}
+                  className={`toon-btn rounded-xl px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1 ${
+                    !copiedFloor
+                      ? "bg-slate-900/6 text-slate-400 cursor-not-allowed"
+                      : "bg-emerald-500 text-white border border-emerald-400"
+                  }`}
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>
+                    {copiedFloor
+                      ? `${t(language, "pasteFloor")} (${formatFloorLabel(copiedFloor.sourceFloor)})`
+                      : t(language, "pasteFloor")}
+                  </span>
                 </button>
                 <button
                   type="button"

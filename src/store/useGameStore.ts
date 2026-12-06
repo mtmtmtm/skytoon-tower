@@ -380,6 +380,7 @@ function hydrateTowerState(data: SerializedTowerState) {
     metrics: computeMetrics(rooms, lifts, [], [], undefined, data.timeMinutes, data.day, data.stars),
     activeFloor: 0,
     canUndo: false,
+    copiedFloor: null,
     selected: null,
     hoveredCell: null,
     lastSoundEvent: createSoundEvent("click"),
@@ -468,6 +469,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selected: null,
       hoveredCell: null,
       canUndo: false,
+      copiedFloor: null,
       cameraPreset: "iso_right",
       cameraPresetNonce: s.cameraPresetNonce + 1,
       lastSoundEvent: createSoundEvent("star_up"),
@@ -501,6 +503,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   showHelp: false,
   showSaveModal: false,
   canUndo: false,
+  copiedFloor: null,
   lastSoundEvent: null,
 
   tick: (dt) => {
@@ -945,7 +948,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   /**
-   * Factorio-style Blueprint Clone: copies the active floor's 10×10 layout one floor up!
+   * Factorio-style Blueprint Clone: copies the active floor's layout one floor up!
    */
   cloneFloorUp: () => {
     const s = get();
@@ -967,34 +970,185 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
     const sourceRooms = s.rooms.filter((r) => r.floor === s.activeFloor);
     if (!sourceRooms.length) return false;
+    const prevCopied = s.copiedFloor;
+    const items = sourceRooms.map((r) => ({
+      type: r.type,
+      col: r.col,
+      row: r.row,
+      width: r.width,
+      depth: r.depth,
+      facing: r.facing,
+      variant: r.variant,
+      ...(r.rentTier ? { rentTier: r.rentTier } : {}),
+    }));
+    set({ copiedFloor: { sourceFloor: s.activeFloor, items } });
+    const ok = get().pasteFloor(targetFloor);
+    set({ copiedFloor: prevCopied });
+    return ok;
+  },
 
+  /**
+   * Copies every room on the specified (or currently active) floor into the floor clipboard.
+   */
+  copyFloor: (floor?: number) => {
+    const s = get();
+    const sourceFloor = floor !== undefined && Number.isFinite(floor) ? Math.round(floor) : s.activeFloor;
+    const sourceRooms = s.rooms.filter((r) => r.floor === sourceFloor);
+    if (!sourceRooms.length) {
+      set({
+        lastSoundEvent: createSoundEvent("error"),
+        notifications: [
+          createNotification(
+            "info",
+            `${formatFloorLabel(sourceFloor)} is empty — nothing to copy.`,
+            `${formatFloorLabel(sourceFloor)} 目前沒有房間可複製。`,
+          ),
+          ...s.notifications,
+        ].slice(0, 12),
+      });
+      return false;
+    }
+    const items = sourceRooms.map((r) => ({
+      type: r.type,
+      col: r.col,
+      row: r.row,
+      width: r.width,
+      depth: r.depth,
+      facing: r.facing,
+      variant: r.variant,
+      ...(r.rentTier ? { rentTier: r.rentTier } : {}),
+    }));
+    set({
+      copiedFloor: { sourceFloor, items },
+      lastSoundEvent: createSoundEvent("click"),
+      notifications: [
+        createNotification(
+          "info",
+          `Copied ${formatFloorLabel(sourceFloor)} (${items.length} tiles/rooms). Select any floor and click Paste!`,
+          `已複製 ${formatFloorLabel(sourceFloor)} 整層（${items.length} 個區塊），切換到任意樓層即可貼上！`,
+        ),
+        ...s.notifications,
+      ].slice(0, 12),
+    });
+    return true;
+  },
+
+  clearCopiedFloor: () => set({ copiedFloor: null }),
+
+  /**
+   * Pastes the copied floor blueprint onto any selected unlocked floor (defaults to activeFloor).
+   * Auto-converts Lobby <-> Corridor based on destination floor, validates bounds/unlocks/occupancy,
+   * and pushes one atomic Undo snapshot.
+   */
+  pasteFloor: (targetFloorArg?: number) => {
+    const s = get();
+    const clip = s.copiedFloor;
+    if (!clip || clip.items.length === 0) {
+      set({
+        lastSoundEvent: createSoundEvent("error"),
+        notifications: [
+          createNotification(
+            "info",
+            "Copy a floor first before pasting.",
+            "請先複製任一樓層再進行貼上。",
+          ),
+          ...s.notifications,
+        ].slice(0, 12),
+      });
+      return false;
+    }
+    const targetFloor =
+      targetFloorArg !== undefined && Number.isFinite(targetFloorArg)
+        ? Math.round(targetFloorArg)
+        : s.activeFloor;
+    const maxUnlocked = getMaxUnlockedFloor(s.stars, s.sandboxMode);
+    if (targetFloor < MIN_FLOOR || targetFloor > maxUnlocked) {
+      set({
+        lastSoundEvent: createSoundEvent("error"),
+        notifications: [
+          createNotification(
+            "warning",
+            `Cannot paste onto locked floor ${formatFloorLabel(targetFloor)} (max ${formatFloorLabel(maxUnlocked)}).`,
+            `無法貼上至未解鎖的 ${formatFloorLabel(targetFloor)}（目前上限 ${formatFloorLabel(maxUnlocked)}）。`,
+          ),
+          ...s.notifications,
+        ].slice(0, 12),
+      });
+      return false;
+    }
+
+    const bounds = s.plotBounds ?? INITIAL_PLOT_BOUNDS;
+    const isLobbyFloor = targetFloor === 0 || (targetFloor > 0 && targetFloor % 5 === 0);
     const toBuild: RoomInstance[] = [];
     let totalCost = 0;
     let totalCondoSales = 0;
+    let skippedCount = 0;
 
-    for (const r of sourceRooms) {
-      const def = ROOM_DEFS[r.type];
-      if (!s.sandboxMode && s.stars < def.minStars) continue;
-      if (targetFloor < def.minFloor || targetFloor > def.maxFloor) continue;
+    for (const item of clip.items) {
+      // Automatically map Lobby <-> Corridor when pasting between lobby floors (0F, 5F, 10F...) and standard floors
+      const resolvedType: RoomType =
+        item.type === "lobby" || item.type === "corridor"
+          ? isLobbyFloor
+            ? "lobby"
+            : "corridor"
+          : item.type;
+      const def = ROOM_DEFS[resolvedType];
+      if (!s.sandboxMode && s.stars < def.minStars) {
+        skippedCount++;
+        continue;
+      }
+      if (targetFloor < def.minFloor || targetFloor > def.maxFloor) {
+        skippedCount++;
+        continue;
+      }
+      if (
+        item.col < bounds.minCol ||
+        item.row < bounds.minRow ||
+        item.col + item.width > bounds.maxCol + 1 ||
+        item.row + item.depth > bounds.maxRow + 1
+      ) {
+        skippedCount++;
+        continue;
+      }
+      if (
+        isUpperOpeningFromBelow(
+          [...s.rooms, ...toBuild],
+          targetFloor,
+          item.col,
+          item.row,
+          item.width,
+          item.depth,
+          resolvedType,
+        )
+      ) {
+        skippedCount++;
+        continue;
+      }
       if (
         occupied(
           [...s.rooms, ...toBuild],
           s.lifts,
           targetFloor,
-          r.col,
-          r.row,
-          r.width,
-          r.depth,
+          item.col,
+          item.row,
+          item.width,
+          item.depth,
+          resolvedType,
         )
       ) {
+        skippedCount++;
         continue;
       }
-      const rot: 0 | 1 = r.width === def.width ? 0 : 1;
-      const cloned = makeRoom(r.type, targetFloor, r.col, r.row, rot);
-      cloned.facing = r.facing;
+      const rot: 0 | 1 = item.width === def.width ? 0 : 1;
+      const cloned = makeRoom(resolvedType, targetFloor, item.col, item.row, rot);
+      cloned.facing = item.facing;
+      cloned.variant = item.variant;
+      if (item.rentTier && supportsRentTier(resolvedType)) {
+        cloned.rentTier = item.rentTier;
+      }
       toBuild.push(cloned);
       totalCost += def.cost;
-      if (r.type === "residential") {
+      if (resolvedType === "residential") {
         totalCondoSales += cloned.salePrice ?? CONDO_SALE_PRICE;
       }
     }
@@ -1005,8 +1159,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         notifications: [
           createNotification(
             "info",
-            "Target floor is already occupied or incompatible.",
-            "上方樓層已被佔用或無可複製房間。",
+            `${formatFloorLabel(targetFloor)} is already occupied or incompatible with the copied floorplan.`,
+            `${formatFloorLabel(targetFloor)} 已被佔用或無可貼上的相容房間。`,
           ),
           ...s.notifications,
         ].slice(0, 12),
@@ -1022,8 +1176,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         notifications: [
           createNotification(
             "warning",
-            `Need $${charge.toLocaleString()} to clone this floor.`,
-            `複製樓層藍圖需要 $${charge.toLocaleString()}。`,
+            `Need $${charge.toLocaleString()} to paste onto ${formatFloorLabel(targetFloor)}.`,
+            `貼上藍圖至 ${formatFloorLabel(targetFloor)} 需要 $${charge.toLocaleString()}。`,
           ),
           ...s.notifications,
         ].slice(0, 12),
@@ -1033,6 +1187,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     pushUndoSnapshot(s);
     const nextRooms = [...s.rooms, ...toBuild];
+    const skipNoteEn = skippedCount > 0 ? ` (${skippedCount} skipped)` : "";
+    const skipNoteZh = skippedCount > 0 ? `（略過 ${skippedCount} 個不相容或已佔用格）` : "";
     set({
       ...reconcile(s, nextRooms, s.lifts),
       funds: s.funds - charge + condoBonus,
@@ -1047,8 +1203,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       notifications: [
         createNotification(
           "success",
-          `Cloned ${toBuild.length} blueprints onto ${targetFloor}F!`,
-          `已複製 ${toBuild.length} 個區塊藍圖至 ${targetFloor}F！`,
+          `Pasted ${toBuild.length} blueprints from ${formatFloorLabel(clip.sourceFloor)} onto ${formatFloorLabel(targetFloor)}!${skipNoteEn}`,
+          `已將 ${formatFloorLabel(clip.sourceFloor)} 的 ${toBuild.length} 個區塊貼上至 ${formatFloorLabel(targetFloor)}！${skipNoteZh}`,
         ),
         ...s.notifications,
       ].slice(0, 12),
@@ -1393,6 +1549,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selected: null,
       hoveredCell: null,
       canUndo: false,
+      copiedFloor: null,
       cameraPreset: "iso_right",
       cameraPresetNonce: s.cameraPresetNonce + 1,
       lastSoundEvent: null,
@@ -1414,6 +1571,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selected: null,
       hoveredCell: null,
       canUndo: false,
+      copiedFloor: null,
       cameraPreset: "iso_right",
       cameraPresetNonce: s.cameraPresetNonce + 1,
       lastSoundEvent: null,

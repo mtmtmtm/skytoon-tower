@@ -345,6 +345,22 @@ export interface SelectedEntity {
   id: string;
 }
 
+export interface FloorBlueprintItem {
+  type: RoomType;
+  col: number;
+  row: number;
+  width: number;
+  depth: number;
+  facing: CardinalDir;
+  variant: number;
+  rentTier?: RentTier;
+}
+
+export interface FloorClipboard {
+  sourceFloor: number;
+  items: FloorBlueprintItem[];
+}
+
 export interface GameMetrics {
   year: number;
   quarter: 1 | 2 | 3 | 4;
@@ -493,6 +509,7 @@ export interface GameStoreState {
   vipInspection: VipInspectionState;
   visualEffects: VisualEffectEvent[];
   canUndo: boolean;
+  copiedFloor: FloorClipboard | null;
   notifications: GameNotification[];
   lastSoundEvent: SoundEvent | null;
 
@@ -528,6 +545,9 @@ export interface GameStoreState {
   placeAt: (floor: number, col: number, row: number) => boolean;
   demolishAt: (floor: number, col: number, row: number) => boolean;
   cloneFloorUp: () => boolean;
+  copyFloor: (floor?: number) => boolean;
+  pasteFloor: (targetFloor?: number) => boolean;
+  clearCopiedFloor: () => void;
   undo: () => boolean;
   jumpToBottleneck: () => void;
   triggerVipInspection: () => boolean;

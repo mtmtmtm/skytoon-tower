@@ -324,6 +324,36 @@ export function GameRoot() {
         useGameStore.getState().undo();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+        const hasTextSelection =
+          typeof window !== "undefined" && Boolean(window.getSelection?.()?.toString());
+        const st = useGameStore.getState();
+        if (
+          !hasTextSelection &&
+          !showShareModalRef.current &&
+          !st.showSaveModal &&
+          !st.showHelp &&
+          !st.quarterlyReport
+        ) {
+          e.preventDefault();
+          st.copyFloor(st.activeFloor);
+          return;
+        }
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
+        const st = useGameStore.getState();
+        if (
+          st.copiedFloor &&
+          !showShareModalRef.current &&
+          !st.showSaveModal &&
+          !st.showHelp &&
+          !st.quarterlyReport
+        ) {
+          e.preventDefault();
+          st.pasteFloor(st.activeFloor);
+          return;
+        }
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.repeat) return;
       // Let focused controls keep their normal keyboard activation.

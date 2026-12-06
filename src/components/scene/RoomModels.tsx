@@ -1038,6 +1038,285 @@ function getForLeaseTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+const LIVE_ANIM_TYPES: ReadonlySet<RoomType> = new Set([
+  "mall",
+  "foodcourt",
+  "hotel_restaurant",
+  "arcade",
+  "sport_center",
+  "kid_center",
+  "gym",
+  "pool",
+  "ski",
+  "garden",
+]);
+
+/**
+ * Shared-geometry live shop & venue animations so active shops look bustling and alive
+ * (rotating boutique display, rising kitchen steam + active chef, sweeping arcade claw,
+ * bouncing basketball, playful kid ball pit + mobile, gliding skier, pool float & butterflies!).
+ */
+const ShopLiveAnimations = React.memo(function ShopLiveAnimations({
+  type,
+  innerW,
+  innerD,
+  doorRotY,
+  phase,
+}: {
+  type: RoomType;
+  innerW: number;
+  innerD: number;
+  doorRotY: number;
+  phase: number;
+}) {
+  const spinRef = useRef<THREE.Group | null>(null);
+  const actorRef = useRef<THREE.Group | null>(null);
+  const armLRef = useRef<THREE.Mesh | null>(null);
+  const armRRef = useRef<THREE.Mesh | null>(null);
+  const steamRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const moverRef = useRef<THREE.Group | null>(null);
+  const mover2Ref = useRef<THREE.Group | null>(null);
+
+  useFrame(({ clock }, delta) => {
+    const t = clock.getElapsedTime() + phase;
+    const dt = Math.min(delta, 0.1);
+
+    if (type === "mall") {
+      if (spinRef.current) spinRef.current.rotation.y += dt * 1.45;
+      if (actorRef.current) {
+        actorRef.current.position.x = -innerW * 0.22 + Math.sin(t * 1.5) * 0.25;
+        actorRef.current.position.y = 0.12 + Math.abs(Math.sin(t * 4.2)) * 0.03;
+      }
+      if (armRRef.current) armRRef.current.rotation.z = 0.4 + Math.sin(t * 5.2) * 0.45;
+    } else if (type === "foodcourt" || type === "hotel_restaurant") {
+      for (let i = 0; i < 3; i++) {
+        const puff = steamRefs.current[i];
+        if (!puff) continue;
+        const c = (t * 0.65 + i * 0.333) % 1;
+        puff.position.set(
+          (i - 1) * 0.24 + Math.sin(t * 2.4 + i) * 0.09,
+          0.95 + c * 0.95,
+          -innerD * 0.28 + Math.cos(t * 2.0 + i) * 0.07,
+        );
+        const s = 0.08 + Math.sin(c * Math.PI) * 0.11;
+        puff.scale.setScalar(s);
+      }
+      if (actorRef.current) {
+        actorRef.current.position.x = Math.sin(t * 1.3) * (innerW * 0.18);
+        actorRef.current.position.y = 0.12 + Math.abs(Math.sin(t * 5.4)) * 0.035;
+      }
+      if (armLRef.current) armLRef.current.rotation.x = -0.45 + Math.sin(t * 7.2) * 0.4;
+      if (armRRef.current) armRRef.current.rotation.x = -0.45 - Math.sin(t * 7.2) * 0.4;
+    } else if (type === "arcade") {
+      if (moverRef.current) {
+        moverRef.current.position.x = innerW * 0.28 + Math.sin(t * 1.9) * 0.17;
+        moverRef.current.position.z = innerD * 0.2 + Math.cos(t * 1.4) * 0.15;
+        moverRef.current.position.y = 1.02 - Math.max(0, Math.sin(t * 2.6)) * 0.2;
+      }
+      if (spinRef.current) spinRef.current.rotation.y += dt * 2.2;
+    } else if (type === "sport_center") {
+      if (moverRef.current) {
+        const arc = (t * 0.55) % 1;
+        const dir = Math.floor(t * 0.55) % 2 === 0 ? 1 : -1;
+        const u = dir === 1 ? arc : 1 - arc;
+        const bx = (u - 0.5) * innerW * 0.72;
+        const bounce = Math.abs(Math.sin(u * Math.PI * 3)) * 1.25 + Math.sin(u * Math.PI) * 0.75;
+        moverRef.current.position.set(bx, 0.26 + bounce, Math.sin(t * 2.2) * 0.28);
+        moverRef.current.rotation.z -= dt * 6 * dir;
+      }
+    } else if (type === "kid_center") {
+      if (spinRef.current) spinRef.current.rotation.y += dt * 1.25;
+      for (let i = 0; i < 3; i++) {
+        const b = steamRefs.current[i];
+        if (!b) continue;
+        b.position.y = 0.62 + Math.abs(Math.sin(t * (3.6 + i * 0.7) + i * 1.9)) * 0.24;
+      }
+    } else if (type === "gym") {
+      if (moverRef.current) {
+        moverRef.current.position.z = -innerD * 0.04 + Math.sin(t * 5.2) * 0.34;
+      }
+      if (mover2Ref.current) {
+        mover2Ref.current.position.z = -innerD * 0.04 + Math.cos(t * 4.8) * 0.34;
+      }
+    } else if (type === "pool") {
+      if (moverRef.current) {
+        moverRef.current.position.set(
+          -innerW * 0.06 + Math.sin(t * 0.9) * (innerW * 0.16),
+          0.26 + Math.sin(t * 3.2) * 0.03,
+          Math.cos(t * 0.75) * (innerD * 0.16),
+        );
+        moverRef.current.rotation.y = t * 0.6;
+      }
+    } else if (type === "ski") {
+      if (moverRef.current) {
+        const u = (t * 0.32) % 1;
+        // Glide downhill along the 2-story alpine slope with playful slalom weaves!
+        moverRef.current.position.set(
+          (u - 0.5) * innerW * 0.72,
+          0.35 + (1 - u) * 2.65,
+          Math.sin(u * Math.PI * 4) * (innerD * 0.22),
+        );
+      }
+    } else if (type === "garden") {
+      if (moverRef.current) {
+        moverRef.current.position.set(
+          Math.cos(t * 1.8) * 0.52,
+          1.05 + Math.sin(t * 4.6) * 0.16,
+          Math.sin(t * 1.8) * 0.45,
+        );
+        moverRef.current.rotation.y = -t * 1.8;
+      }
+      if (mover2Ref.current) {
+        mover2Ref.current.position.set(
+          Math.cos(t * 1.4 + 2.5) * 0.46,
+          0.88 + Math.sin(t * 5.1 + 1) * 0.14,
+          Math.sin(t * 1.4 + 2.5) * 0.42,
+        );
+        mover2Ref.current.rotation.y = -t * 1.4;
+      }
+    }
+  });
+
+  return (
+    <group rotation={[0, doorRotY, 0]}>
+      {/* MALL: Rotating boutique fashion turntable + friendly waving clerk */}
+      {type === "mall" && (
+        <>
+          <group ref={spinRef} position={[innerW * 0.22, 0.88, -innerD * 0.22]}>
+            <mesh geometry={UNIT_CYL_GEOM} scale={[0.38, 0.06, 0.38]} material={getToonMaterial("#fde047")} />
+            <mesh geometry={UNIT_CYL_GEOM} position={[0, 0.2, 0]} scale={[0.16, 0.34, 0.16]} material={getToonMaterial("#ec4899")} />
+            <mesh geometry={UNIT_SPHERE_GEOM} position={[0, 0.43, 0]} scale={[0.14, 0.14, 0.14]} material={getToonMaterial("#fef3c7")} />
+          </group>
+          <group ref={actorRef} position={[-innerW * 0.22, 0.12, -innerD * 0.36]}>
+            <mesh geometry={UNIT_CYL_GEOM} position={[0, 0.42, 0]} scale={[0.24, 0.4, 0.24]} material={getToonMaterial("#ec4899")} />
+            <mesh geometry={UNIT_SPHERE_GEOM} position={[0, 0.72, 0]} scale={[0.22, 0.22, 0.22]} material={getToonMaterial("#fde6c4")} />
+            <mesh ref={armRRef} geometry={UNIT_BOX_GEOM} position={[0.17, 0.56, 0.06]} scale={[0.07, 0.22, 0.07]} material={getToonMaterial("#fde6c4")} />
+          </group>
+        </>
+      )}
+
+      {/* FOOD COURT & HOTEL RESTAURANT: Rising kitchen steam puffs + lively chef */}
+      {(type === "foodcourt" || type === "hotel_restaurant") && (
+        <>
+          {[0, 1, 2].map((idx) => (
+            <mesh
+              key={`st-${idx}`}
+              ref={(el) => {
+                steamRefs.current[idx] = el;
+              }}
+              geometry={UNIT_SPHERE_GEOM}
+              position={[0, 1.0, -innerD * 0.28]}
+              scale={[0.1, 0.1, 0.1]}
+            >
+              <meshBasicMaterial color="#ffffff" transparent opacity={0.55} depthWrite={false} />
+            </mesh>
+          ))}
+          <group ref={actorRef} position={[0, 0.12, -innerD * 0.36]}>
+            <mesh geometry={UNIT_CYL_GEOM} position={[0, 0.44, 0]} scale={[0.24, 0.42, 0.24]} material={getToonMaterial("#ffffff")} />
+            <mesh geometry={UNIT_SPHERE_GEOM} position={[0, 0.74, 0]} scale={[0.22, 0.22, 0.22]} material={getToonMaterial("#fde6c4")} />
+            {/* Cute puffy chef toque hat */}
+            <mesh geometry={UNIT_CYL_GEOM} position={[0, 0.9, 0]} scale={[0.22, 0.16, 0.22]} material={getToonMaterial("#ffffff")} />
+            <mesh ref={armLRef} geometry={UNIT_BOX_GEOM} position={[-0.17, 0.52, 0.1]} scale={[0.07, 0.22, 0.07]} material={getToonMaterial("#fde6c4")} />
+            <mesh ref={armRRef} geometry={UNIT_BOX_GEOM} position={[0.17, 0.52, 0.1]} scale={[0.07, 0.22, 0.07]} material={getToonMaterial("#fde6c4")} />
+          </group>
+        </>
+      )}
+
+      {/* ARCADE: Moving claw gantry + spinning neon prize star */}
+      {type === "arcade" && (
+        <>
+          <group ref={moverRef} position={[innerW * 0.28, 1.0, innerD * 0.2]}>
+            <mesh geometry={UNIT_CYL_GEOM} position={[0, 0.08, 0]} scale={[0.04, 0.2, 0.04]} material={getToonMaterial("#facc15")} />
+            <mesh geometry={UNIT_BOX_GEOM} position={[0, -0.04, 0]} scale={[0.14, 0.08, 0.14]} material={getToonMaterial("#38bdf8")} />
+          </group>
+          <group ref={spinRef} position={[-innerW * 0.26, 0.96, innerD * 0.22]}>
+            <mesh geometry={UNIT_BOX_GEOM} scale={[0.22, 0.22, 0.22]} rotation={[0.6, 0.5, 0.4]}>
+              <meshStandardMaterial color="#facc15" emissive="#f59e0b" emissiveIntensity={0.8} />
+            </mesh>
+          </group>
+        </>
+      )}
+
+      {/* INDOOR SPORT CENTER: Bouncing orange basketball arcing across court */}
+      {type === "sport_center" && (
+        <group ref={moverRef} position={[0, 0.6, 0]}>
+          <mesh geometry={UNIT_SPHERE_GEOM} scale={[0.28, 0.28, 0.28]} material={getToonMaterial("#f97316")} />
+        </group>
+      )}
+
+      {/* KID CENTER: Playfully bouncing colorful balls + spinning ceiling toy mobile */}
+      {type === "kid_center" && (
+        <>
+          {["#f43f5e", "#38bdf8", "#facc15"].map((col, idx) => (
+            <mesh
+              key={`kb-${idx}`}
+              ref={(el) => {
+                steamRefs.current[idx] = el;
+              }}
+              geometry={UNIT_SPHERE_GEOM}
+              position={[-innerW * 0.2 + (idx - 1) * 0.32, 0.65, -innerD * 0.14]}
+              scale={[0.2, 0.2, 0.2]}
+              material={getToonMaterial(col)}
+            />
+          ))}
+          <group ref={spinRef} position={[0.1, 1.75, 0]}>
+            <mesh geometry={UNIT_BOX_GEOM} scale={[0.9, 0.04, 0.04]} material={getToonMaterial("#facc15")} />
+            <mesh geometry={UNIT_SPHERE_GEOM} position={[-0.4, -0.16, 0]} scale={[0.16, 0.16, 0.16]} material={getToonMaterial("#fb7185")} />
+            <mesh geometry={UNIT_SPHERE_GEOM} position={[0.4, -0.16, 0]} scale={[0.16, 0.16, 0.16]} material={getToonMaterial("#38bdf8")} />
+          </group>
+        </>
+      )}
+
+      {/* GYM: Animated glowing pace indicators gliding along treadmills */}
+      {type === "gym" && (
+        <>
+          <group ref={moverRef} position={[-innerW * 0.24, 0.34, 0]}>
+            <mesh geometry={UNIT_SPHERE_GEOM} scale={[0.14, 0.14, 0.14]}>
+              <meshStandardMaterial color="#34d399" emissive="#10b981" emissiveIntensity={0.85} />
+            </mesh>
+          </group>
+          <group ref={mover2Ref} position={[innerW * 0.08, 0.34, 0]}>
+            <mesh geometry={UNIT_SPHERE_GEOM} scale={[0.14, 0.14, 0.14]}>
+              <meshStandardMaterial color="#38bdf8" emissive="#0ea5e9" emissiveIntensity={0.85} />
+            </mesh>
+          </group>
+        </>
+      )}
+
+      {/* POOL: Gently drifting & bobbing pink flamingo/donut swim float */}
+      {type === "pool" && (
+        <group ref={moverRef} position={[-innerW * 0.06, 0.26, 0]}>
+          <mesh rotation={[Math.PI / 2, 0, 0]} material={getToonMaterial("#fb7185")}>
+            <torusGeometry args={[0.24, 0.08, 8, 14]} />
+          </mesh>
+        </group>
+      )}
+
+      {/* INDOOR SKI SLOPE: Animated miniature alpine skier gliding down the 2-story run */}
+      {type === "ski" && (
+        <group ref={moverRef} position={[0, 1.5, 0]}>
+          <mesh geometry={UNIT_CYL_GEOM} position={[0, 0.24, 0]} scale={[0.2, 0.34, 0.2]} material={getToonMaterial("#ef4444")} />
+          <mesh geometry={UNIT_SPHERE_GEOM} position={[0, 0.48, 0]} scale={[0.18, 0.18, 0.18]} material={getToonMaterial("#fde6c4")} />
+          <mesh geometry={UNIT_BOX_GEOM} position={[0, 0.04, -0.06]} scale={[0.42, 0.04, 0.06]} material={getToonMaterial("#facc15")} />
+          <mesh geometry={UNIT_BOX_GEOM} position={[0, 0.04, 0.06]} scale={[0.42, 0.04, 0.06]} material={getToonMaterial("#facc15")} />
+        </group>
+      )}
+
+      {/* SKY GARDEN: Two fluttering colorful butterflies orbiting the tree */}
+      {type === "garden" && (
+        <>
+          <group ref={moverRef} position={[0.4, 1.0, 0]}>
+            <mesh geometry={UNIT_BOX_GEOM} scale={[0.16, 0.05, 0.12]} material={getToonMaterial("#fde047")} />
+          </group>
+          <group ref={mover2Ref} position={[-0.4, 0.9, 0]}>
+            <mesh geometry={UNIT_BOX_GEOM} scale={[0.14, 0.05, 0.1]} material={getToonMaterial("#f472b6")} />
+          </group>
+        </>
+      )}
+    </group>
+  );
+});
+
 interface RoomStatusAccentsProps {
   w: number;
   d: number;
@@ -4082,6 +4361,17 @@ const RoomMesh = React.memo(function RoomMesh({
             </sprite>
           )}
         </group>
+      )}
+
+      {/* Lively Shop & Venue Animations (active & open rooms only!) */}
+      {!lightsOff && !room.vacant && room.connected && LIVE_ANIM_TYPES.has(room.type) && (
+        <ShopLiveAnimations
+          type={room.type}
+          innerW={innerW}
+          innerD={innerD}
+          doorRotY={doorRotY}
+          phase={(room.col * 5 + room.row * 7 + room.floor * 13) * 0.41}
+        />
       )}
 
       {/* FOR LEASE vacancy shutters + badge / rent-tier $$ & $ accents */}

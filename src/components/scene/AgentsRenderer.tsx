@@ -29,10 +29,11 @@ const HAIR_CAP_GEOM = new THREE.SphereGeometry(0.174, 12, 8, 0, Math.PI * 2, 0, 
 const TORSO_GEOM = new THREE.CylinderGeometry(0.14, 0.17, 0.4, 8);
 const LEG_GEOM = new THREE.BoxGeometry(0.105, 0.3, 0.105);
 const SHOE_GEOM = new THREE.BoxGeometry(0.115, 0.065, 0.165);
-const WALK_ARM_GEOM = new THREE.BoxGeometry(0.08, 0.26, 0.08);
+const WALK_ARM_GEOM = new THREE.BoxGeometry(0.08, 0.23, 0.08);
+const HAND_GEOM = new THREE.SphereGeometry(0.052, 8, 8);
 const SEATED_THIGH_GEOM = new THREE.BoxGeometry(0.1, 0.24, 0.1);
 const SEATED_SHIN_GEOM = new THREE.BoxGeometry(0.095, 0.22, 0.095);
-const SEATED_ARM_GEOM = new THREE.BoxGeometry(0.08, 0.08, 0.26);
+const SEATED_ARM_GEOM = new THREE.BoxGeometry(0.08, 0.08, 0.22);
 const CAP_CROWN_GEOM = new THREE.CylinderGeometry(0.155, 0.17, 0.095, 10);
 const CAP_BRIM_GEOM = new THREE.BoxGeometry(0.18, 0.025, 0.14);
 const GUARD_BADGE_GEOM = new THREE.BoxGeometry(0.055, 0.055, 0.02);
@@ -111,8 +112,8 @@ const PersonMesh = React.memo(function PersonMesh({
   const rightLegRef = useRef<THREE.Group | null>(null);
   const leftWalkArmRef = useRef<THREE.Group | null>(null);
   const rightWalkArmRef = useRef<THREE.Group | null>(null);
-  const leftArmRef = useRef<THREE.Mesh | null>(null);
-  const rightArmRef = useRef<THREE.Mesh | null>(null);
+  const leftArmRef = useRef<THREE.Group | null>(null);
+  const rightArmRef = useRef<THREE.Group | null>(null);
   const steamGroupRef = useRef<THREE.Group | null>(null);
   const selectRingRef = useRef<THREE.Group | null>(null);
   const vipCrownRef = useRef<THREE.Group | null>(null);
@@ -232,6 +233,15 @@ const PersonMesh = React.memo(function PersonMesh({
       } else if (person.state === "waiting_lift" && isImpatient) {
         // Subtle impatient foot-tap while standing grounded
         rightLegRotX = -Math.max(0, Math.sin(t * 8 + phaseSeed)) * 0.16;
+      } else if (person.state === "inside_room") {
+        // Lively shopping, dining, gaming & chatting gestures inside venues (never frozen!)
+        const browseWave = Math.sin(t * 2.8 + phaseSeed);
+        const reachWave = Math.sin(t * 5.2 + phaseSeed * 1.7);
+        leftArmRotX = -0.32 + reachWave * 0.34;
+        rightArmRotX = -0.28 - Math.cos(t * 4.4 + phaseSeed) * 0.36;
+        bobY = Math.abs(Math.sin(t * 3.6 + phaseSeed)) * 0.032;
+        tiltZ = browseWave * 0.055;
+        prevPosRef.current.rotY = phaseSeed + browseWave * 0.65;
       }
 
       if (leftLegRef.current) leftLegRef.current.rotation.x = leftLegRotX;
@@ -358,21 +368,33 @@ const PersonMesh = React.memo(function PersonMesh({
             castShadow
             material={getToonMaterial("#1e293b")}
           />
-          {/* Typing arms reaching forward onto the office desk */}
-          <mesh
-            ref={leftArmRef}
-            geometry={SEATED_ARM_GEOM}
-            position={[-0.16, 0.32, 0.16]}
-            castShadow
-            material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
-          />
-          <mesh
-            ref={rightArmRef}
-            geometry={SEATED_ARM_GEOM}
-            position={[0.16, 0.32, 0.16]}
-            castShadow
-            material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
-          />
+          {/* Typing arms + skin-toned cartoon hands reaching forward onto the office keyboard */}
+          <group ref={leftArmRef} position={[-0.16, 0.32, 0.16]}>
+            <mesh
+              geometry={SEATED_ARM_GEOM}
+              castShadow
+              material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+            />
+            <mesh
+              geometry={HAND_GEOM}
+              position={[0, -0.01, 0.13]}
+              castShadow
+              material={getToonMaterial(person.skinColor)}
+            />
+          </group>
+          <group ref={rightArmRef} position={[0.16, 0.32, 0.16]}>
+            <mesh
+              geometry={SEATED_ARM_GEOM}
+              castShadow
+              material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+            />
+            <mesh
+              geometry={HAND_GEOM}
+              position={[0, -0.01, 0.13]}
+              castShadow
+              material={getToonMaterial(person.skinColor)}
+            />
+          </group>
         </group>
       ) : (
         <>
@@ -405,21 +427,33 @@ const PersonMesh = React.memo(function PersonMesh({
               material={getToonMaterial("#1e293b")}
             />
           </group>
-          {/* Swinging shoulder-pivoted Left & Right Arms */}
+          {/* Swinging shoulder-pivoted Left & Right Arms with distinct skin-toned cartoon hands! */}
           <group ref={leftWalkArmRef} position={[-0.19, 0.64, 0]}>
             <mesh
               geometry={WALK_ARM_GEOM}
-              position={[0, -0.11, 0]}
+              position={[0, -0.1, 0]}
               castShadow
               material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+            />
+            <mesh
+              geometry={HAND_GEOM}
+              position={[0, -0.24, 0.01]}
+              castShadow
+              material={getToonMaterial(person.skinColor)}
             />
           </group>
           <group ref={rightWalkArmRef} position={[0.19, 0.64, 0]}>
             <mesh
               geometry={WALK_ARM_GEOM}
-              position={[0, -0.11, 0]}
+              position={[0, -0.1, 0]}
               castShadow
               material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+            />
+            <mesh
+              geometry={HAND_GEOM}
+              position={[0, -0.24, 0.01]}
+              castShadow
+              material={getToonMaterial(person.skinColor)}
             />
           </group>
         </>

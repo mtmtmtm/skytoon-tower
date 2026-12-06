@@ -23,6 +23,7 @@ import {
   Landmark,
   Lightbulb,
   MapPin,
+  MessageSquare,
   Route,
   Shield,
   ShoppingBag,
@@ -53,6 +54,7 @@ import {
   LIFT_DEFS,
   LIFT_POLICY_INFO,
   LIFT_ZONE_INFO,
+  MAINTENANCE_REPAIR_COST,
   MIN_FLOOR,
   RENT_TIER_META,
   RESIDENTIAL_STYLES,
@@ -67,6 +69,12 @@ import {
 } from "@/game/engagement";
 import { formatDirectionLabel, formatMoney, t } from "@/game/i18n";
 import { diagnoseCarParkConnection } from "@/game/pathfinding";
+import {
+  computePersonNeedsAndThought,
+  getVenueValueFeedback,
+  INSPECTION_INTERVALS,
+  isMaintainableRoomType,
+} from "@/game/rctMechanics";
 import { getRoomActivityLabel } from "@/game/roomActivityLayout";
 import type {
   Language,
@@ -405,7 +413,7 @@ function formatRouteChipLabel(lang: Language, step: RouteStep): string {
 }
 
 export interface InspectorPanelProps {
-  onOpenStrategyHub?: (tab: "tech" | "museum" | "marketing") => void;
+  onOpenStrategyHub?: (tab: "tech" | "museum" | "marketing" | "rating") => void;
 }
 
 const NON_UPGRADEABLE_TYPES: ReadonlySet<RoomType> = new Set([
@@ -453,6 +461,9 @@ function InspectorPanelBody({ onOpenStrategyHub }: InspectorPanelProps) {
   const setRoomRentTier = useGameStore((s) => s.setRoomRentTier);
   const upgradeRoom = useGameStore((s) => s.upgradeRoom);
   const assignExhibit = useGameStore((s) => s.assignExhibit);
+  const repairRoom = useGameStore((s) => s.repairRoom);
+  const repairLift = useGameStore((s) => s.repairLift);
+  const setLiftInspection = useGameStore((s) => s.setLiftInspection);
 
   if (!selected) return null;
 
@@ -1013,6 +1024,100 @@ function InspectorPanelBody({ onOpenStrategyHub }: InspectorPanelProps) {
             );
           })()}
 
+          {/* RCT Reliability & Maintenance Card for Maintainable Venues */}
+          {isMaintainableRoomType(room.type) && (() => {
+            const rawReliability = room.reliability ?? 100;
+            const reliabilityPct = Math.max(
+              0,
+              Math.min(100, Math.round(room.brokenDown ? 0 : rawReliability)),
+            );
+            const needsRepair = Boolean(room.brokenDown) || rawReliability < 85;
+            const canAffordRepair = sandboxMode || funds >= MAINTENANCE_REPAIR_COST;
+            return (
+              <div
+                className={`border rounded-2xl p-3 space-y-2 ${
+                  room.brokenDown
+                    ? "bg-rose-50/90 border-rose-500/40 shadow-xs"
+                    : reliabilityPct < 85
+                      ? "bg-amber-50/80 border-amber-500/30"
+                      : "bg-white/75 border-slate-900/8"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-extrabold text-[11px] text-slate-900 flex items-center gap-1.5">
+                    <Wrench
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        room.brokenDown
+                          ? "text-rose-600"
+                          : reliabilityPct < 85
+                            ? "text-amber-600"
+                            : "text-emerald-600"
+                      }`}
+                    />
+                    <span>{t(language, "maintenanceTitle")}</span>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums border ${
+                      room.brokenDown || reliabilityPct < 55
+                        ? "bg-rose-500/15 text-rose-800 border-rose-500/30"
+                        : reliabilityPct < 85
+                          ? "bg-amber-500/15 text-amber-900 border-amber-500/30"
+                          : "bg-emerald-500/12 text-emerald-800 border-emerald-500/25"
+                    }`}
+                  >
+                    {reliabilityPct}%
+                  </span>
+                </div>
+
+                {room.brokenDown && (
+                  <div
+                    role="alert"
+                    className="bg-gradient-to-r from-rose-600 to-red-600 text-white rounded-xl px-2.5 py-2 flex items-center gap-2 text-[11px] font-extrabold animate-pulse shadow-sm"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-200 shrink-0" />
+                    <span className="leading-snug">{t(language, "brokenDownAlert")}</span>
+                  </div>
+                )}
+
+                <div className="h-2 bg-slate-900/8 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      room.brokenDown || reliabilityPct < 55
+                        ? "bg-gradient-to-r from-rose-500 to-red-500"
+                        : reliabilityPct < 85
+                          ? "bg-gradient-to-r from-amber-400 to-orange-400"
+                          : "bg-gradient-to-r from-emerald-400 to-teal-500"
+                    }`}
+                    style={{ width: `${Math.max(room.brokenDown ? 4 : 0, reliabilityPct)}%` }}
+                  />
+                </div>
+
+                {needsRepair && (
+                  <button
+                    type="button"
+                    disabled={!canAffordRepair}
+                    onClick={() => repairRoom(room.id)}
+                    className={`toon-btn w-full rounded-xl py-1.5 px-2.5 text-[11px] font-extrabold flex items-center justify-between gap-2 transition-all ${
+                      canAffordRepair
+                        ? room.brokenDown
+                          ? "bg-gradient-to-r from-rose-600 to-amber-500 hover:brightness-105 text-white shadow-sm cursor-pointer"
+                          : "bg-gradient-to-r from-amber-400 to-yellow-300 hover:brightness-105 text-slate-950 shadow-xs cursor-pointer"
+                        : "bg-slate-200/80 text-slate-500 cursor-not-allowed opacity-75"
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Wrench className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t(language, "repairNowBtn")}</span>
+                    </span>
+                    <span className="tabular-nums text-[10px] font-black px-1.5 py-0.5 rounded-lg bg-slate-950/15">
+                      {sandboxMode ? t(language, "free") : formatMoney(MAINTENANCE_REPAIR_COST)}
+                    </span>
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Occupancy & Satisfaction Metrics Glass Card */}
           <div className="bg-white/70 border border-slate-900/8 rounded-2xl p-3 space-y-2.5">
             {/* Occupancy Bar */}
@@ -1208,27 +1313,41 @@ function InspectorPanelBody({ onOpenStrategyHub }: InspectorPanelProps) {
           {supportsRentTier(room.type) && (() => {
             const activeTier: RentTier = room.rentTier ?? "normal";
             const activeMeta = RENT_TIER_META[activeTier];
+            const valueFeedback = getVenueValueFeedback(room);
+            const valueBadgeCls =
+              valueFeedback.sentiment === "positive"
+                ? "bg-emerald-500/15 text-emerald-800 border-emerald-500/30"
+                : valueFeedback.sentiment === "negative"
+                  ? "bg-rose-500/15 text-rose-800 border-rose-500/30"
+                  : "bg-sky-500/12 text-sky-800 border-sky-500/25";
             return (
               <div className="bg-white/70 border border-slate-900/8 rounded-2xl p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <span className="font-bold text-slate-800 flex items-center gap-1.5">
                     <Tag className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                     <span>{t(language, "rentTierTitle")}</span>
                   </span>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums border ${
-                      activeTier === "low"
-                        ? "bg-emerald-500/12 text-emerald-800 border-emerald-500/25"
-                        : activeTier === "high"
-                          ? "bg-amber-500/15 text-amber-900 border-amber-500/30"
-                          : "bg-sky-500/12 text-sky-800 border-sky-500/25"
-                    }`}
-                  >
-                    ×{activeMeta.rentMult.toFixed(2).replace(/\.00$/, "")}
-                    {activeMeta.satDelta !== 0
-                      ? ` · ${activeMeta.satDelta > 0 ? "+" : ""}${activeMeta.satDelta}☺`
-                      : ""}
-                  </span>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${valueBadgeCls}`}
+                    >
+                      {language === "zh" ? valueFeedback.labelZh : valueFeedback.labelEn}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums border ${
+                        activeTier === "low"
+                          ? "bg-emerald-500/12 text-emerald-800 border-emerald-500/25"
+                          : activeTier === "high"
+                            ? "bg-amber-500/15 text-amber-900 border-amber-500/30"
+                            : "bg-sky-500/12 text-sky-800 border-sky-500/25"
+                      }`}
+                    >
+                      ×{activeMeta.rentMult.toFixed(2).replace(/\.00$/, "")}
+                      {activeMeta.satDelta !== 0
+                        ? ` · ${activeMeta.satDelta > 0 ? "+" : ""}${activeMeta.satDelta}☺`
+                        : ""}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-900/5 border border-slate-900/6">
@@ -1521,6 +1640,73 @@ function InspectorPanelBody({ onOpenStrategyHub }: InspectorPanelProps) {
               </span>
             </div>
           )}
+
+          {/* RCT Guest Needs & Thought Card */}
+          {(() => {
+            const thoughtResult = computePersonNeedsAndThought(person, rooms, lifts, metrics);
+            const needRows = [
+              { label: t(language, "needHappiness"), value: Math.round(thoughtResult.needs.happiness) },
+              { label: t(language, "needHunger"), value: Math.round(thoughtResult.needs.hunger) },
+              { label: t(language, "needRestroom"), value: Math.round(thoughtResult.needs.restroom) },
+              { label: t(language, "needEnergy"), value: Math.round(thoughtResult.needs.energy) },
+            ];
+            const bubbleCls =
+              thoughtResult.sentiment === "positive"
+                ? "bg-emerald-50/90 border-emerald-500/30 text-emerald-950"
+                : thoughtResult.sentiment === "negative"
+                  ? "bg-rose-50/90 border-rose-500/30 text-rose-950"
+                  : "bg-sky-50/80 border-sky-500/25 text-slate-800";
+            return (
+              <div className="bg-white/75 border border-slate-900/8 rounded-2xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-extrabold text-[11px] text-slate-900 flex items-center gap-1.5">
+                    <MessageSquare className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <span>{t(language, "guestNeedsTitle")}</span>
+                  </span>
+                </div>
+
+                {/* 4 Mini Need Progress Bars */}
+                <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">
+                  {needRows.map((item) => {
+                    const val = Math.max(0, Math.min(100, item.value));
+                    const barCls =
+                      val >= 65
+                        ? "bg-gradient-to-r from-emerald-400 to-teal-500"
+                        : val >= 40
+                          ? "bg-gradient-to-r from-amber-400 to-orange-400"
+                          : "bg-gradient-to-r from-rose-500 to-red-500";
+                    const valTextCls =
+                      val >= 65
+                        ? "text-emerald-700"
+                        : val >= 40
+                          ? "text-amber-700"
+                          : "text-rose-700";
+                    return (
+                      <div key={item.label} className="space-y-1">
+                        <div className="flex items-center justify-between text-[10px] font-bold">
+                          <span className="text-slate-600 truncate">{item.label}</span>
+                          <span className={`tabular-nums font-extrabold ${valTextCls}`}>
+                            {val}%
+                          </span>
+                        </div>
+                        <div className="h-1.5 bg-slate-900/8 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-200 ${barCls}`}
+                            style={{ width: `${val}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Quoted Speech-Bubble Card */}
+                <div className={`border rounded-xl px-2.5 py-2 text-[11px] font-semibold italic leading-snug ${bubbleCls}`}>
+                  “{language === "zh" ? thoughtResult.thoughtZh : thoughtResult.thoughtEn}”
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Live Stress Bar */}
           <div className="bg-white/70 border border-slate-900/8 rounded-2xl p-3 space-y-1.5">
@@ -1834,6 +2020,139 @@ function InspectorPanelBody({ onOpenStrategyHub }: InspectorPanelProps) {
             </div>
           </div>
         </div>
+
+        {/* RCT Reliability & Inspection Card */}
+        {(() => {
+          const rawReliability = lift.reliability ?? 100;
+          const reliabilityPct = Math.max(
+            0,
+            Math.min(100, Math.round(lift.brokenDown ? 0 : rawReliability)),
+          );
+          const activeInterval = lift.inspectionInterval ?? "standard";
+          const needsRepair = Boolean(lift.brokenDown) || rawReliability < 85;
+          const canAffordRepair = sandboxMode || funds >= MAINTENANCE_REPAIR_COST;
+          return (
+            <div
+              className={`border rounded-2xl p-3 space-y-2.5 ${
+                lift.brokenDown
+                  ? "bg-rose-50/90 border-rose-500/40 shadow-xs"
+                  : reliabilityPct < 85
+                    ? "bg-amber-50/80 border-amber-500/30"
+                    : "bg-white/75 border-slate-900/8"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-extrabold text-[11px] text-slate-900 flex items-center gap-1.5">
+                  <Wrench
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      lift.brokenDown
+                        ? "text-rose-600"
+                        : reliabilityPct < 85
+                          ? "text-amber-600"
+                          : "text-emerald-600"
+                    }`}
+                  />
+                  <span>{t(language, "maintenanceTitle")}</span>
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums border ${
+                    lift.brokenDown || reliabilityPct < 55
+                      ? "bg-rose-500/15 text-rose-800 border-rose-500/30"
+                      : reliabilityPct < 85
+                        ? "bg-amber-500/15 text-amber-900 border-amber-500/30"
+                        : "bg-emerald-500/12 text-emerald-800 border-emerald-500/25"
+                  }`}
+                >
+                  {reliabilityPct}%
+                </span>
+              </div>
+
+              {lift.brokenDown && (
+                <div
+                  role="alert"
+                  className="bg-gradient-to-r from-rose-600 to-red-600 text-white rounded-xl px-2.5 py-2 flex items-center gap-2 text-[11px] font-extrabold animate-pulse shadow-sm"
+                >
+                  <AlertTriangle className="w-4 h-4 text-amber-200 shrink-0" />
+                  <span className="leading-snug">{t(language, "brokenDownAlert")}</span>
+                </div>
+              )}
+
+              <div className="h-2 bg-slate-900/8 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    lift.brokenDown || reliabilityPct < 55
+                      ? "bg-gradient-to-r from-rose-500 to-red-500"
+                      : reliabilityPct < 85
+                        ? "bg-gradient-to-r from-amber-400 to-orange-400"
+                        : "bg-gradient-to-r from-emerald-400 to-teal-500"
+                  }`}
+                  style={{ width: `${Math.max(lift.brokenDown ? 4 : 0, reliabilityPct)}%` }}
+                />
+              </div>
+
+              {/* 3 Compact Inspection Interval Pills */}
+              <div className="space-y-1">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  {t(language, "inspectionIntervalLabel")}
+                </div>
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-900/5 border border-slate-900/6">
+                  {INSPECTION_INTERVALS.map((opt) => {
+                    const isSelected = activeInterval === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => setLiftInspection(lift.id, opt.id)}
+                        className={`rounded-lg px-1 py-1.5 text-[10px] font-bold flex flex-col items-center justify-center leading-tight transition-all cursor-pointer ${
+                          isSelected
+                            ? "bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-sm"
+                            : "bg-transparent text-slate-600 hover:bg-white/80 hover:text-slate-900"
+                        }`}
+                      >
+                        <span className="truncate max-w-full">
+                          {language === "zh" ? opt.labelZh : opt.labelEn}
+                        </span>
+                        <span
+                          className={`text-[9px] font-semibold mt-0.5 tabular-nums ${
+                            isSelected ? "text-white/85" : "text-slate-400"
+                          }`}
+                        >
+                          {opt.costPerDay > 0
+                            ? `${formatMoney(opt.costPerDay)}${t(language, "perDay")}`
+                            : t(language, "free")}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {needsRepair && (
+                <button
+                  type="button"
+                  disabled={!canAffordRepair}
+                  onClick={() => repairLift(lift.id)}
+                  className={`toon-btn w-full rounded-xl py-1.5 px-2.5 text-[11px] font-extrabold flex items-center justify-between gap-2 transition-all ${
+                    canAffordRepair
+                      ? lift.brokenDown
+                        ? "bg-gradient-to-r from-rose-600 to-amber-500 hover:brightness-105 text-white shadow-sm cursor-pointer"
+                        : "bg-gradient-to-r from-amber-400 to-yellow-300 hover:brightness-105 text-slate-950 shadow-xs cursor-pointer"
+                      : "bg-slate-200/80 text-slate-500 cursor-not-allowed opacity-75"
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Wrench className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t(language, "repairNowBtn")}</span>
+                  </span>
+                  <span className="tabular-nums text-[10px] font-black px-1.5 py-0.5 rounded-lg bg-slate-950/15">
+                    {sandboxMode ? t(language, "free") : formatMoney(MAINTENANCE_REPAIR_COST)}
+                  </span>
+                </button>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Live Queues Card */}
         <section className="bg-amber-50/70 border border-amber-500/25 rounded-2xl p-3 space-y-2">

@@ -554,6 +554,18 @@ const DICT = {
     openExpeditionsBtn: "Run Expeditions",
     helpEcoMuseum:
       "Sky Museum (3×2, 1F+): Display relics found on expeditions to generate Buzz, donation income, and Research Points.",
+
+    // RCT Management UI Controls (Rating, Guest Needs & Maintenance)
+    towerRatingLabel: "Rating",
+    guestNeedsTitle: "Guest Needs & Thought",
+    needHappiness: "Happiness",
+    needHunger: "Hunger",
+    needRestroom: "Restroom",
+    needEnergy: "Patience",
+    maintenanceTitle: "Reliability & Maintenance",
+    inspectionIntervalLabel: "Inspection Cycle",
+    brokenDownAlert: "Broken Down — Service paused until repaired!",
+    repairNowBtn: "Repair Now",
   },
   zh: {
     // Brand & TopBar
@@ -1108,6 +1120,18 @@ const DICT = {
     openExpeditionsBtn: "派遣探險隊",
     helpEcoMuseum:
       "空中博物館（3×2，1F 以上）：展出探險發掘的文物，創造話題熱度、捐款箱收入與科技點數。",
+
+    // RCT Management UI Controls (Rating, Guest Needs & Maintenance)
+    towerRatingLabel: "大樓評分",
+    guestNeedsTitle: "訪客需求與心聲",
+    needHappiness: "開心度",
+    needHunger: "飽食度",
+    needRestroom: "如廁舒適",
+    needEnergy: "耐心度",
+    maintenanceTitle: "妥善率與維修保養",
+    inspectionIntervalLabel: "定檢頻率",
+    brokenDownAlert: "設備故障停機 — 維修後方可恢復運作！",
+    repairNowBtn: "立即維修",
   },
 } as const;
 

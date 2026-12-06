@@ -35,6 +35,7 @@ import {
   pickTowerPaBroadcast,
   RELIC_CATALOG,
 } from "./engagement";
+import { computeTowerRating, evaluateTowerAwards, INSPECTION_INTERVALS, isMaintainableRoomType, TOWER_AWARDS } from "./rctMechanics";
 import {
   cellKey,
   computeCarRoadPath,
@@ -96,7 +97,7 @@ export type SimulationInputState = Pick<
   | "lastSoundEvent"
 > & Partial<Pick<GameStoreState,
   "researchPoints" | "unlockedTechs" | "relicInventory" | "activeExpedition" |
-  "activeCampaign" | "paBroadcast" | "paElapsedSec"
+  "activeCampaign" | "paBroadcast" | "paElapsedSec" | "towerRatingScore" | "earnedAwards"
 >> & { quarterlyReport?: QuarterlyReport | null; plotBounds?: PlotBounds };
 
 function roomRevenueMultiplier(room: RoomInstance, techs: TechId[]): number {
@@ -110,6 +111,11 @@ export type SimulationStepResult = Omit<
   SimulationInputState,
   "speed" | "sandboxMode"
 >;
+
+function liftDailyExpense(lift: LiftShaft): number {
+  return LIFT_DEFS[lift.type].dailyUpkeep
+    + (INSPECTION_INTERVALS.find(({ id }) => id === lift.inspectionInterval)?.costPerDay ?? 0);
+}
 
 export const STREET_IN_Z = TOWER_DEPTH / 2 + 4.2,
   STREET_OUT_Z = TOWER_DEPTH / 2 + 5.4,
@@ -425,7 +431,7 @@ export function computeMetrics(
   lifts: LiftShaft[],
   people: PersonAgent[],
   cars: CarAgent[],
-  prev?: Pick<GameMetrics, "angryLeaversToday" | "servedToday">,
+  prev?: Pick<GameMetrics, "angryLeaversToday" | "servedToday" | "floorLitter">,
   timeMinutes = 480,
   day = 1,
   stars = 1,
@@ -554,7 +560,7 @@ export function computeMetrics(
 
   const dailyExpenses =
     rooms.reduce((s, r) => s + ROOM_DEFS[r.type].dailyUpkeep, 0) +
-    lifts.reduce((s, l) => s + LIFT_DEFS[l.type].dailyUpkeep, 0);
+    lifts.reduce((s, l) => s + liftDailyExpense(l), 0);
 
   const servedToday = prev?.servedToday ?? 0;
   const elapsedHours = Math.max(1, (timeMinutes % 1440) / 60);
@@ -640,6 +646,7 @@ export function computeMetrics(
     dirtyHotelCount,
     infestedHotelCount,
     floorFootfall,
+    floorLitter: prev?.floorLitter,
     floorStats,
   };
 }
@@ -812,7 +819,7 @@ export function stepSimulation(
               )
             : 0;
         return sum + rent - ROOM_DEFS[r.type].dailyUpkeep;
-      }, 0) - lifts.reduce((sum, l) => sum + LIFT_DEFS[l.type].dailyUpkeep, 0);
+      }, 0) - lifts.reduce((sum, l) => sum + liftDailyExpense(l), 0);
 
     for (const r of rooms) r.dailyRevenue = 0;
     for (const l of lifts) {
@@ -1030,7 +1037,7 @@ export function stepSimulation(
       if (staff) { people.push(staff); personMap.set(staff.id, staff); break; }
     }
   }
-  for (const metro of rooms.filter((r) => r.type === "metro" && r.connected && r.floor === -2)) {
+  for (const metro of rooms.filter((r) => r.type === "metro" && r.connected && !r.brokenDown && r.floor === -2)) {
     if ((metro.metroTrainTimer ?? 0) > 0 || Math.random() >= 0.015 * dt) continue;
     metro.metroTrainTimer = 6;
     const fare = Math.round(ROOM_DEFS.metro.baseRentOrFee * roomRevenueMultiplier(metro, techs));
@@ -1358,7 +1365,14 @@ export function stepSimulation(
                           : 18;
         p.stress = Math.max(0, p.stress - (room.type === "toilet" ? 25 : 15));
         servedToday++;
-        if (
+        if (room.brokenDown) {
+          p.staySeconds = 1;
+          p.stress = Math.min(100, p.stress + 25);
+          const warning = `Venue on floor ${room.floor} is out of order. Repair it to resume service.`;
+          if (!notifications.some(({ messageEn }) => messageEn === warning)) {
+            notifications = [createNotification("warning", warning, `${room.floor} 樓的場所設備故障，維修後才能恢復營業。`), ...notifications].slice(0, 12);
+          }
+        } else if (
           room.type === "mall" ||
           room.type === "foodcourt" ||
           room.type === "arcade" ||
@@ -1548,6 +1562,7 @@ export function stepSimulation(
     car.passengerIds = car.passengerIds.filter(
       (id) => personMap.has(id) && !remove.has(id),
     );
+    if (shaft.brokenDown) continue;
     const ownWaiters = () =>
       people.filter(
         (p) =>
@@ -1757,6 +1772,15 @@ export function stepSimulation(
     }
 
     if (car.state === "moving" && car.targetFloor !== null) {
+      const interval = shaft.inspectionInterval ?? "standard";
+      const inspection = INSPECTION_INTERVALS.find(({ id }) => id === interval)!;
+      shaft.reliability = Math.max(0, (shaft.reliability ?? 100) - dt * 0.025 * inspection.wearMult);
+      if (interval !== "frequent" && shaft.reliability <= 18 && Math.random() < 0.016 * dt) {
+        shaft.brokenDown = true;
+        car.velocity = 0;
+        notifications = [createNotification("warning", "A lift has broken down. Repair it to resume service.", "升降機故障，維修後才能恢復運作。"), ...notifications].slice(0, 12);
+        continue;
+      }
       const maxSpeed = shaft.speedFloorsPerSec * liftPowerSpeedFactor;
       const diff = car.targetFloor - car.currentFloor;
       const dist = Math.abs(diff);
@@ -2500,6 +2524,13 @@ export function stepSimulation(
             (p) => p.state === "inside_room" && p.destinationRoomId === room.id,
           ).length;
     const targeting = remaining.filter((p) => p.destinationRoomId === room.id);
+    if (isMaintainableRoomType(room.type) && !room.brokenDown && (room.occupants > 0 || (room.metroTrainTimer ?? 0) > 0)) {
+      room.reliability = Math.max(0, (room.reliability ?? 100) - dt * 0.012 * Math.max(1, room.occupants));
+      if (room.reliability <= 18 && Math.random() < 0.01 * dt) {
+        room.brokenDown = true;
+        notifications = [createNotification("warning", `Venue on floor ${room.floor} has broken down.`, `${room.floor} 樓的場所設備故障了。`), ...notifications].slice(0, 12);
+      }
+    }
     const stress = targeting.reduce((s, p) => s + p.stress, 0);
     const noiseOffset = acousticDampening && room.synergyTags?.includes("noise_penalty") ? 12 : 0;
     const synergyOffset = ((room.synergyBonus ?? 0) + noiseOffset) * 0.4;
@@ -2573,6 +2604,19 @@ export function stepSimulation(
     if (santaActive && room.connected) room.satisfaction = Math.min(100, room.satisfaction + 0.35 * dt);
   }
 
+  const floorLitter = { ...state.metrics.floorLitter };
+  const activeFloors = new Set(remaining.filter((person) => person.state === "walking" || person.state === "inside_room")
+    .map((person) => Math.round(person.floor)));
+  for (const floor of activeFloors) {
+    const footfall = liveFootfall[floor] ?? 0;
+    if (footfall >= 55) floorLitter[floor] = Math.min(100, (floorLitter[floor] ?? 0) + dt * (footfall - 50) * 0.012);
+  }
+  for (const person of remaining) {
+    if (person.role !== "cleaner" || (person.state !== "walking" && person.state !== "inside_room")) continue;
+    const floor = Math.round(person.floor);
+    floorLitter[floor] = Math.max(0, (floorLitter[floor] ?? 0) - 35 * dt);
+  }
+
   const metrics = computeMetrics(
     rooms,
     lifts,
@@ -2581,12 +2625,22 @@ export function stepSimulation(
     {
       servedToday,
       angryLeaversToday,
+      floorLitter,
     },
     timeMinutes,
     day,
     stars,
     techs,
   );
+  const rating = computeTowerRating(rooms, lifts, remaining, metrics);
+  const existingAwards = state.earnedAwards ?? [];
+  const newAwards = evaluateTowerAwards(rooms, lifts, remaining, metrics, existingAwards, rating);
+  for (const id of newAwards) {
+    const award = TOWER_AWARDS.find((entry) => entry.id === id)!;
+    const reward = `$${award.reward.toLocaleString("en-US")}`;
+    funds += award.reward;
+    notifications = [createNotification("star", `Award earned: ${award.nameEn} (+${reward})`, `獲得「${award.nameZh}」獎項（+${reward}）`), ...notifications].slice(0, 12);
+  }
 
   // Sample rolling 24h telemetry every 15 in-game minutes
   const lastSample = telemetryHistory[telemetryHistory.length - 1];
@@ -2697,6 +2751,8 @@ export function stepSimulation(
     rooms,
     lifts,
     people: remaining,
+    towerRatingScore: rating.rating,
+    earnedAwards: newAwards.length ? [...existingAwards, ...newAwards] : existingAwards,
     cars: remainingCars,
     metrics,
     telemetryHistory,

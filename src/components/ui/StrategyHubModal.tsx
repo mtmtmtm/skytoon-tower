@@ -11,10 +11,12 @@ import {
   Heart,
   Landmark,
   Megaphone,
+  MessageSquare,
   Sparkles,
+  Trophy,
   X,
 } from "lucide-react";
-import { playRelicFanfare, playResearchUnlock } from "@/game/audio";
+import { playAwardFanfare, playRelicFanfare, playResearchUnlock } from "@/game/audio";
 import { ROOM_DEFS } from "@/game/constants";
 import {
   EXPEDITION_SITES,
@@ -27,6 +29,11 @@ import {
   type TechDef,
 } from "@/game/engagement";
 import { formatMoney } from "@/game/i18n";
+import {
+  computeGuestThoughts,
+  computeTowerRating,
+  TOWER_AWARDS,
+} from "@/game/rctMechanics";
 import type {
   ActiveCampaign,
   ActiveExpedition,
@@ -37,7 +44,7 @@ import type {
 } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 
-type HubTab = "tech" | "museum" | "marketing";
+type HubTab = "tech" | "museum" | "marketing" | "rating";
 
 const TRACKS: Array<{
   branch: TechDef["branch"];
@@ -179,11 +186,13 @@ function StrategyHubOpen({
   const launchExpedition = useGameStore((s) => s.launchExpedition);
   const claimExpedition = useGameStore((s) => s.claimExpedition);
   const launchCampaign = useGameStore((s) => s.launchCampaign);
+  const earnedAwards = useGameStore((s) => s.earnedAwards);
 
   const [tab, setTab] = useState<HubTab>(initialTab);
   const [spotlight, setSpotlight] = useState<{ relicId: RelicId; nonce: number } | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const spotlightRef = useRef<HTMLDivElement>(null);
+  const knownAwardsRef = useRef<Set<string> | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -192,6 +201,19 @@ function StrategyHubOpen({
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    const next = new Set(earnedAwards ?? []);
+    const known = knownAwardsRef.current;
+    knownAwardsRef.current = next;
+    if (!known) return;
+    for (const id of next) {
+      if (!known.has(id)) {
+        playAwardFanfare(muted, masterVolume);
+        return;
+      }
+    }
+  }, [earnedAwards, muted, masterVolume]);
 
   useEffect(() => {
     const previousFocus =
@@ -252,6 +274,7 @@ function StrategyHubOpen({
     { id: "tech", en: "Tech Lab", zh: "科技", icon: FlaskConical },
     { id: "museum", en: "Museum", zh: "遠征", icon: Compass },
     { id: "marketing", en: "Marketing", zh: "行銷", icon: Megaphone },
+    { id: "rating", en: "Rating & Guests", zh: "評價與心聲", icon: Trophy },
   ];
 
   const handleUnlock = (techId: TechId) => {
@@ -288,7 +311,7 @@ function StrategyHubOpen({
                 {zh ? "科技與博物館" : "Lab & Museum"}
               </h2>
               <p className="text-[11px] font-medium text-slate-600 truncate">
-                {zh ? "研究、文物，以及恰到好處的宣傳。" : "Research, relics, and a well-timed announcement."}
+                {zh ? "研究、文物、宣傳，以及訪客的即時心聲。" : "Research, relics, publicity, and what the guests are thinking."}
               </p>
             </div>
           </div>
@@ -313,7 +336,7 @@ function StrategyHubOpen({
         </div>
 
         <div className="px-3 sm:px-4 pt-3" role="tablist" aria-label={zh ? "策略分頁" : "Strategy sections"}>
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100/80 border border-slate-900/5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-2xl bg-slate-100/80 border border-slate-900/5">
             {tabs.map((item) => {
               const selected = tab === item.id;
               const Icon = item.icon;
@@ -327,6 +350,7 @@ function StrategyHubOpen({
                   aria-controls={`strategy-panel-${item.id}`}
                   data-active-tab={selected ? "true" : undefined}
                   onClick={() => setTab(item.id)}
+                  title={zh ? item.zh : item.en}
                   className={`rounded-xl px-2 py-1.5 text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                     selected
                       ? "bg-white text-slate-950 shadow-sm border border-slate-900/10"
@@ -497,6 +521,10 @@ function StrategyHubOpen({
                 ))}
               </div>
             </div>
+          )}
+
+          {tab === "rating" && (
+            <RatingPanel zh={zh} />
           )}
         </div>
       </div>
@@ -825,5 +853,278 @@ function CampaignCard({
         </button>
       </div>
     </article>
+  );
+}
+
+const RATING_FACTORS: Array<{
+  key: "happiness" | "cleanliness" | "transit" | "scenery" | "reliability";
+  en: string;
+  zh: string;
+  bar: string;
+}> = [
+  { key: "happiness", en: "Happiness", zh: "幸福", bar: "bg-rose-500" },
+  { key: "cleanliness", en: "Cleanliness", zh: "整潔", bar: "bg-sky-500" },
+  { key: "transit", en: "Transit", zh: "交通", bar: "bg-indigo-500" },
+  { key: "scenery", en: "Scenery", zh: "景觀", bar: "bg-emerald-500" },
+  { key: "reliability", en: "Reliability", zh: "可靠", bar: "bg-amber-500" },
+];
+
+const SENTIMENT_STYLE = {
+  positive: {
+    chip: "bg-emerald-100 text-emerald-900 border-emerald-300",
+    en: "Positive",
+    zh: "好評",
+  },
+  neutral: {
+    chip: "bg-slate-100 text-slate-800 border-slate-300",
+    en: "Neutral",
+    zh: "平淡",
+  },
+  negative: {
+    chip: "bg-rose-100 text-rose-900 border-rose-300",
+    en: "Negative",
+    zh: "抱怨",
+  },
+} as const;
+
+function ratingBand(rating: number): { text: string; bar: string; shell: string; en: string; zh: string } {
+  if (rating >= 700) {
+    return {
+      text: "text-emerald-800",
+      bar: "bg-gradient-to-r from-emerald-500 to-emerald-300",
+      shell: "border-emerald-400/45 bg-emerald-50/70",
+      en: "Beloved",
+      zh: "備受喜愛",
+    };
+  }
+  if (rating >= 450) {
+    return {
+      text: "text-amber-800",
+      bar: "bg-gradient-to-r from-amber-400 to-yellow-300",
+      shell: "border-amber-400/50 bg-amber-50/70",
+      en: "Fair",
+      zh: "普通",
+    };
+  }
+  return {
+    text: "text-rose-800",
+    bar: "bg-gradient-to-r from-rose-500 to-orange-300",
+    shell: "border-rose-400/45 bg-rose-50/70",
+    en: "Poor",
+    zh: "不佳",
+  };
+}
+
+function boundedPercent(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(100, Math.max(0, value));
+}
+
+function rewardBadge(amount: number): string {
+  if (!Number.isFinite(amount)) return formatMoney(0);
+  if (amount < 0) return formatMoney(amount);
+  return `+${formatMoney(amount)}`;
+}
+
+function RatingPanel({ zh }: { zh: boolean }) {
+  const rooms = useGameStore((s) => s.rooms);
+  const lifts = useGameStore((s) => s.lifts);
+  const people = useGameStore((s) => s.people);
+  const metrics = useGameStore((s) => s.metrics);
+  const earnedAwards = useGameStore((s) => s.earnedAwards);
+  const storedRating = useGameStore((s) => s.towerRatingScore);
+
+  const live = useMemo(
+    () => ({
+      rating: computeTowerRating(rooms, lifts, people, metrics),
+      thoughts: computeGuestThoughts(rooms, lifts, people, metrics),
+    }),
+    [rooms, lifts, people, metrics],
+  );
+
+  const ratingRaw = Number.isFinite(live.rating.rating) ? live.rating.rating : storedRating;
+  const rating = Math.min(999, Math.max(0, Number.isFinite(ratingRaw) ? ratingRaw : 0));
+  const shownRating = Math.round(rating);
+  const band = ratingBand(shownRating);
+  const meterPct = Math.round((rating / 999) * 100);
+  const earned = new Set(earnedAwards ?? []);
+  const earnedCount = TOWER_AWARDS.filter((award) => earned.has(award.id)).length;
+  const factorScores = RATING_FACTORS.map((factor) => live.rating.breakdown[factor.key]);
+
+  return (
+    <div role="tabpanel" id="strategy-panel-rating" aria-labelledby="strategy-tab-rating" className="space-y-3">
+      <section className={`rounded-2xl border p-3 sm:p-4 space-y-3 ${band.shell}`}>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[10px] font-black uppercase tracking-wide text-slate-600">
+              {zh ? "大樓評價" : "Tower Rating"}
+            </p>
+            <p className={`font-black tabular-nums leading-none ${band.text}`}>
+              <span className="text-4xl sm:text-5xl">{shownRating}</span>
+              <span className="text-lg sm:text-xl text-slate-500"> / 999</span>
+            </p>
+          </div>
+          <div className="flex flex-col items-end gap-1 shrink-0">
+            <span className={`inline-flex items-center gap-1 rounded-full border border-slate-900/10 bg-white/90 px-2 py-1 text-[10px] font-black ${band.text}`}>
+              <Trophy className="w-3.5 h-3.5" />
+              {zh ? band.zh : band.en}
+            </span>
+            <span className="text-[10px] font-black text-slate-700 tabular-nums">
+              {zh ? `大樓內 ${metrics.population}` : `${metrics.population} in the tower`}
+            </span>
+          </div>
+        </div>
+        <div
+          className="h-2.5 rounded-full bg-white/80 border border-slate-900/10 overflow-hidden"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={999}
+          aria-valuenow={shownRating}
+          aria-label={zh ? "大樓評價" : "Tower rating"}
+        >
+          <div
+            className={`h-full rounded-full ${band.bar} motion-reduce:transition-none transition-[width] duration-150 ease-linear`}
+            style={{ width: `${meterPct}%` }}
+          />
+        </div>
+        <ul className="space-y-1.5" aria-label={zh ? "評價細項" : "Rating factors"}>
+          {RATING_FACTORS.map((factor, index) => {
+            const value = factorScores[index] ?? 0;
+            const pct = boundedPercent(value);
+            const label = zh ? factor.zh : factor.en;
+            return (
+              <li key={factor.key} className="flex items-center gap-2">
+                <span className="w-[4.5rem] shrink-0 text-[10px] font-black text-slate-700 truncate">{label}</span>
+                <div
+                  className="flex-1 h-1.5 rounded-full bg-white/80 border border-slate-900/10 overflow-hidden"
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(pct)}
+                  aria-label={label}
+                >
+                  <div
+                    className={`h-full rounded-full ${factor.bar} motion-reduce:transition-none transition-[width] duration-150 ease-linear`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <span className="w-8 text-right text-[10px] font-black tabular-nums text-slate-800">
+                  {Math.round(value)}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      <section className="rounded-2xl border border-slate-900/10 bg-white/75 p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+            <MessageSquare className="w-4 h-4 text-sky-600" />
+            {zh ? "訪客心聲" : "Live Guest Thoughts"}
+          </h3>
+          <span className="text-[10px] font-black text-slate-600 tabular-nums">
+            {zh ? `${live.thoughts.length} 則` : `${live.thoughts.length} live`}
+          </span>
+        </div>
+        {live.thoughts.length === 0 ? (
+          <p className="text-[11px] font-medium text-slate-600 rounded-xl border border-dashed border-slate-900/15 bg-white/70 px-3 py-4 text-center">
+            {zh
+              ? "大廳暫時安靜。還沒有人形成意見——再給他們一分鐘，他們一向很有想法。"
+              : "The lobby is quiet. Nobody has formed an opinion yet — give them a minute. They always do."}
+          </p>
+        ) : (
+          <ol className="space-y-1.5">
+            {live.thoughts.map((thought, index) => {
+              const tone = SENTIMENT_STYLE[thought.sentiment] ?? SENTIMENT_STYLE.neutral;
+              return (
+                <li
+                  key={`${thought.id}-${index}`}
+                  className="flex items-start gap-2 rounded-xl border border-slate-900/8 bg-white/90 px-2.5 py-2"
+                >
+                  <span className="w-4 shrink-0 pt-0.5 text-[10px] font-black tabular-nums text-slate-400">
+                    {index + 1}
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="text-[11px] sm:text-xs font-bold text-slate-900 leading-snug">
+                      {zh ? thought.textZh : thought.textEn}
+                    </p>
+                    <span className={`inline-flex rounded-full border px-1.5 py-0.5 text-[9px] font-black ${tone.chip}`}>
+                      {zh ? tone.zh : tone.en}
+                    </span>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-slate-900 text-white px-1.5 py-0.5 text-[10px] font-black tabular-nums">
+                    ×{thought.count}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-amber-500/25 bg-amber-50/40 p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+            <Trophy className="w-4 h-4 text-amber-600" />
+            {zh ? "大樓獎盃" : "Tower Awards"}
+          </h3>
+          <span className="text-[10px] font-black text-amber-950 tabular-nums">
+            {earnedCount}/{TOWER_AWARDS.length}
+          </span>
+        </div>
+        {TOWER_AWARDS.length === 0 ? (
+          <p className="text-[11px] font-medium text-slate-600 rounded-xl border border-dashed border-amber-500/30 bg-white/70 px-3 py-4 text-center">
+            {zh ? "獎盃櫃擦得發亮，正等著第一座獎盃。" : "The trophy case is polished and waiting."}
+          </p>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {TOWER_AWARDS.map((award) => {
+              const lit = earned.has(award.id);
+              return (
+                <article
+                  key={award.id}
+                  className={`rounded-2xl border p-3 space-y-1.5 min-w-0 ${
+                    lit
+                      ? "bg-gradient-to-br from-amber-50 via-yellow-50 to-emerald-50 border-amber-400/80 ring-1 ring-emerald-400/70 shadow-[0_0_22px_-8px_rgba(251,191,36,0.95)]"
+                      : "bg-white/60 border-dashed border-slate-300"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <h4 className="text-xs sm:text-sm font-extrabold text-slate-900 leading-tight flex items-start gap-1.5">
+                      <Trophy className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${lit ? "text-amber-500" : "text-slate-300"}`} />
+                      <span>{zh ? award.nameZh : award.nameEn}</span>
+                    </h4>
+                    {lit && (
+                      <span className="shrink-0 inline-flex items-center gap-0.5 rounded-full bg-emerald-600 text-white px-1.5 py-0.5 text-[9px] font-black">
+                        <Check className="w-3 h-3" />
+                        {zh ? "已獲得" : "Earned"}
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className={`inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-black tabular-nums ${
+                      lit
+                        ? "bg-emerald-600 text-white"
+                        : "bg-slate-100 text-slate-700 border border-slate-200"
+                    }`}
+                  >
+                    {rewardBadge(award.reward)}
+                  </span>
+                  <p className="text-[11px] font-medium text-slate-700 leading-snug">
+                    {!lit && (
+                      <span className="block text-[10px] font-black uppercase tracking-wide text-slate-500 mb-0.5">
+                        {zh ? "條件" : "Criteria"}
+                      </span>
+                    )}
+                    {zh ? award.descZh : award.descEn}
+                  </p>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
   );
 }

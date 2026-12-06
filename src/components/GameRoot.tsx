@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
 import {
+  playAwardFanfare,
   playPaChime,
   playSound,
   setAmbientAudio,
@@ -195,6 +196,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 export function GameRoot() {
   const lastSoundEvent = useGameStore((s) => s.lastSoundEvent);
   const paBroadcast = useGameStore((s) => s.paBroadcast);
+  const earnedAwards = useGameStore((s) => s.earnedAwards);
   const muted = useGameStore((s) => s.muted);
   const masterVolume = useGameStore((s) => s.masterVolume);
   const ambientEnabled = useGameStore((s) => s.ambientEnabled);
@@ -202,13 +204,14 @@ export function GameRoot() {
   const language = useGameStore((s) => s.language);
   const lastPlayedSoundIdRef = useRef<number | null>(null);
   const lastPaIdRef = useRef<number | null>(null);
+  const prevAwardCountRef = useRef<number>(earnedAwards?.length ?? 0);
   const [showShareModal, setShowShareModal] = useState(false);
   const showShareModalRef = useRef(false);
   showShareModalRef.current = showShareModal;
   const [strategyHubTab, setStrategyHubTab] = useState<
-    "tech" | "museum" | "marketing" | null
+    "tech" | "museum" | "marketing" | "rating" | null
   >(null);
-  const strategyHubTabRef = useRef<"tech" | "museum" | "marketing" | null>(null);
+  const strategyHubTabRef = useRef<"tech" | "museum" | "marketing" | "rating" | null>(null);
   strategyHubTabRef.current = strategyHubTab;
 
   useEffect(() => {
@@ -246,6 +249,16 @@ export function GameRoot() {
       playPaChime(state.muted, state.masterVolume);
     }
   }, [paBroadcast]);
+
+  // Play triumphant fanfare whenever a new RCT Tower Award is earned during play
+  useEffect(() => {
+    const count = earnedAwards?.length ?? 0;
+    if (count > prevAwardCountRef.current) {
+      const state = useGameStore.getState();
+      playAwardFanfare(state.muted, state.masterVolume);
+    }
+    prevAwardCountRef.current = count;
+  }, [earnedAwards]);
 
   // Sync gentle procedural tower breeze ambient hum with audio & simulation state
   useEffect(() => {

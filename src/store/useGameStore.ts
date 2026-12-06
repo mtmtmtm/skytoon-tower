@@ -14,6 +14,7 @@ import {
   isFootfallLeasedRoom,
   LAND_EXPANSION_COST,
   LIFT_DEFS,
+  MAINTENANCE_REPAIR_COST,
   MIN_FLOOR,
   PLOT_EXPAND_STEP,
   PLOT_LIMITS,
@@ -21,6 +22,7 @@ import {
   rotationToDir,
   STAR_REQUIREMENTS,
 } from "@/game/constants";
+import { computeTowerRating, isMaintainableRoomType, TOWER_AWARDS } from "@/game/rctMechanics";
 import {
   assignLiftBanks,
   cellKey,
@@ -357,6 +359,7 @@ function buildSavePayload(
     researchPoints: s.researchPoints,
     unlockedTechs: s.unlockedTechs,
     relicInventory: s.relicInventory,
+    earnedAwards: s.earnedAwards,
   };
 }
 
@@ -387,11 +390,14 @@ function hydrateTowerState(data: SerializedTowerState) {
     lifts,
     plotBounds,
   );
+  const metrics = computeMetrics(rooms, lifts, [], [], undefined, data.timeMinutes, data.day, data.stars, data.unlockedTechs);
   return {
     ...createEngagementState(),
     researchPoints: data.researchPoints ?? 25,
     unlockedTechs: data.unlockedTechs ?? [],
     relicInventory: data.relicInventory ?? [],
+    earnedAwards: data.earnedAwards ?? [],
+    towerRatingScore: computeTowerRating(rooms, lifts, [], metrics).rating,
     quarterlyReport: null,
     treasureFound: data.treasureFound ?? false,
     plotBounds,
@@ -408,7 +414,7 @@ function hydrateTowerState(data: SerializedTowerState) {
     telemetryHistory: [],
     vipInspection: createInitialVipInspection(),
     visualEffects: [],
-    metrics: computeMetrics(rooms, lifts, [], [], undefined, data.timeMinutes, data.day, data.stars, data.unlockedTechs),
+    metrics,
     activeFloor: 0,
     canUndo: false,
     copiedFloor: null,
@@ -423,6 +429,65 @@ const initial = createFreshTowerState();
 export const useGameStore = create<GameStoreState>((set, get) => ({
   ...initial,
   ...createEngagementState(),
+  towerRatingScore: 700,
+  earnedAwards: [],
+  repairRoom: (roomId) => {
+    const s = get();
+    const room = s.rooms.find(({ id }) => id === roomId);
+    const cost = s.sandboxMode ? 0 : MAINTENANCE_REPAIR_COST;
+    if (!room || !isMaintainableRoomType(room.type) || (!s.sandboxMode && s.funds < cost)) return false;
+    if (!room.brokenDown && (room.reliability ?? 100) >= 100) return false;
+    const condition = { reliability: 100, brokenDown: false };
+    applyPermanentExpenseToUndoHistory(cost);
+    for (const snapshot of undoStack) {
+      const previous = snapshot.rooms.find(({ id }) => id === roomId);
+      if (previous) Object.assign(previous, condition);
+    }
+    const rooms = s.rooms.map((entry) => entry.id === roomId ? { ...entry, ...condition } : entry);
+    set({
+      rooms,
+      funds: s.funds - cost,
+      towerRatingScore: computeTowerRating(rooms, s.lifts, s.people, s.metrics).rating,
+      lastSoundEvent: createSoundEvent("clean"),
+      visualEffects: appendVisualEffect(s.visualEffects, createVisualEffect("clean", room.floor, room.col, room.row, "FIXED!")),
+    });
+    return true;
+  },
+  repairLift: (shaftId) => {
+    const s = get();
+    const lift = s.lifts.find(({ id }) => id === shaftId);
+    const cost = s.sandboxMode ? 0 : MAINTENANCE_REPAIR_COST;
+    if (!lift || (!s.sandboxMode && s.funds < cost)) return false;
+    if (!lift.brokenDown && (lift.reliability ?? 100) >= 100) return false;
+    const condition = { reliability: 100, brokenDown: false };
+    applyPermanentExpenseToUndoHistory(cost);
+    for (const snapshot of undoStack) {
+      const previous = snapshot.lifts.find(({ id }) => id === shaftId);
+      if (previous) Object.assign(previous, condition);
+    }
+    const lifts = s.lifts.map((entry) => entry.id === shaftId ? { ...entry, ...condition } : entry);
+    set({
+      lifts,
+      funds: s.funds - cost,
+      towerRatingScore: computeTowerRating(s.rooms, lifts, s.people, s.metrics).rating,
+      lastSoundEvent: createSoundEvent("clean"),
+      visualEffects: appendVisualEffect(s.visualEffects, createVisualEffect("clean", Math.round(lift.car.currentFloor), lift.col, lift.row, "FIXED!")),
+    });
+    return true;
+  },
+  setLiftInspection: (shaftId, inspectionInterval) => {
+    const s = get();
+    if (!s.lifts.some(({ id }) => id === shaftId)) return;
+    const lifts = s.lifts.map((lift) => lift.id === shaftId ? { ...lift, inspectionInterval } : lift);
+    for (const snapshot of undoStack) {
+      const previous = snapshot.lifts.find(({ id }) => id === shaftId);
+      if (previous) previous.inspectionInterval = inspectionInterval;
+    }
+    set({
+      lifts,
+      metrics: computeMetrics(s.rooms, lifts, s.people, s.cars, s.metrics, s.timeMinutes, s.day, s.stars, s.unlockedTechs),
+    });
+  },
   unlockTech: (techId) => {
     const s = get();
     const tech = TECH_TREE.find(({ id }) => id === techId);
@@ -582,6 +647,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const meta = EXAMPLE_TOWERS.find((e) => e.id === id);
     set((s) => ({
       ...preset,
+      towerRatingScore: 700,
+      earnedAwards: [],
       ...createEngagementState(),
       plotBounds: preset.plotBounds ?? { ...INITIAL_PLOT_BOUNDS },
       quarterlyReport: null,
@@ -636,7 +703,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       let remaining = Math.min(dt, 10);
       while (remaining > 0) {
         const step = Math.min(remaining, 0.25);
-        set(stepSimulation(get(), step));
+        const current = get();
+        const next = stepSimulation(current, step);
+        if (next.earnedAwards && next.earnedAwards !== current.earnedAwards) {
+          const reward = TOWER_AWARDS.reduce((sum, award) =>
+            next.earnedAwards?.includes(award.id) && !current.earnedAwards.includes(award.id)
+              ? sum + award.reward : sum, 0);
+          for (const snapshot of undoStack) snapshot.funds += reward;
+        }
+        set(next);
         remaining -= step;
       }
     }
@@ -1672,6 +1747,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const demo = createDemoTowerState();
     set((s) => ({
       ...demo,
+      towerRatingScore: 700,
+      earnedAwards: [],
       ...createEngagementState(),
       plotBounds: demo.plotBounds ?? { ...INITIAL_PLOT_BOUNDS },
       quarterlyReport: null, treasureFound: false,
@@ -1695,6 +1772,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const fresh = createFreshTowerState();
     set((s) => ({
       ...fresh,
+      towerRatingScore: 700,
+      earnedAwards: [],
       ...createEngagementState(),
       plotBounds: fresh.plotBounds ?? { ...INITIAL_PLOT_BOUNDS },
       quarterlyReport: null, treasureFound: false,

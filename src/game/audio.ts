@@ -1475,3 +1475,96 @@ export function playRelicFanfare(muted: boolean, masterVolume = 1): void {
     });
   });
 }
+
+/**
+ * Bright classic tycoon award fanfare: G4 → B4 → D5 → G5, with a G-major triad under the last note.
+ * No-ops when muted, near-silent, or Web Audio is unavailable.
+ */
+export function playAwardFanfare(muted: boolean, masterVolume = 1): void {
+  playMasteredCue(muted, masterVolume, (ctx, now) => {
+    const notes = [
+      { freq: 392.0, delay: 0, dur: 0.18, gain: 0.12 },
+      { freq: 493.88, delay: 0.12, dur: 0.18, gain: 0.13 },
+      { freq: 587.33, delay: 0.24, dur: 0.2, gain: 0.14 },
+      { freq: 783.99, delay: 0.36, dur: 0.62, gain: 0.16 },
+    ];
+    for (const note of notes) {
+      const t = now + note.delay;
+      playTone(ctx, {
+        type: "triangle",
+        freqStart: note.freq,
+        startTime: t,
+        duration: note.dur,
+        peakGain: note.gain,
+        attack: 0.006,
+        filterFreq: 2800,
+      });
+      playTone(ctx, {
+        type: "sine",
+        freqStart: note.freq * 2,
+        startTime: t,
+        duration: note.dur * 0.7,
+        peakGain: note.gain * 0.32,
+        attack: 0.003,
+      });
+    }
+    for (const freq of [392.0, 493.88, 587.33]) {
+      playTone(ctx, {
+        type: "sine",
+        freqStart: freq,
+        startTime: now + 0.36,
+        duration: 0.6,
+        peakGain: 0.05,
+        attack: 0.016,
+      });
+    }
+  });
+}
+
+/**
+ * Brief mechanical clunk followed by a two-tone maintenance beep.
+ * No-ops when muted, near-silent, or Web Audio is unavailable.
+ */
+export function playBreakdownAlert(muted: boolean, masterVolume = 1): void {
+  playMasteredCue(muted, masterVolume, (ctx, now) => {
+    playTone(ctx, {
+      type: "sine",
+      freqStart: 210,
+      freqEnd: 78,
+      startTime: now,
+      duration: 0.055,
+      peakGain: 0.11,
+      attack: 0.002,
+      filterFreq: 520,
+    });
+    playTone(ctx, {
+      type: "triangle",
+      freqStart: 140,
+      freqEnd: 62,
+      startTime: now + 0.012,
+      duration: 0.07,
+      peakGain: 0.07,
+      attack: 0.002,
+      filterFreq: 380,
+    });
+    playNoiseBurst(ctx, now, 0.04, 280, 0.9, 0.06);
+    playTone(ctx, {
+      type: "sine",
+      freqStart: 880,
+      startTime: now + 0.1,
+      duration: 0.08,
+      peakGain: 0.07,
+      attack: 0.004,
+      filterFreq: 1800,
+    });
+    playTone(ctx, {
+      type: "sine",
+      freqStart: 698.46,
+      startTime: now + 0.2,
+      duration: 0.11,
+      peakGain: 0.075,
+      attack: 0.004,
+      filterFreq: 1600,
+    });
+  });
+}

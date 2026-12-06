@@ -47,6 +47,7 @@ import {
 import { LIVING_PROPS_A_TYPES, RoomLivingPropsA } from "./RoomLivingPropsA";
 import { LIVING_PROPS_B_TYPES, RoomLivingPropsB } from "./RoomLivingPropsB";
 import { MuseumInterior3D, RoomUpgradeBadge3D } from "./MuseumShowcase3D";
+import { BreakdownAlert3D, FloorLitterOverlay3D, GardenSceneryAura3D } from "./RctOperationalFx3D";
 
 // 4-bit cardinal neighbor mask flags for corridor & lobby auto-tiling
 const MASK_N = 1; // row - 1 (-Z)
@@ -4326,6 +4327,16 @@ const RoomMesh = React.memo(function RoomMesh({
         </group>
       )}
 
+      {/* RCT-style breakdown alert: pulsing hazard ring + wrench/gear + mechanical smoke */}
+      {room.brokenDown && (
+        <BreakdownAlert3D y={wallH + 0.45} phase={(room.col * 3 + room.row * 11 + room.floor * 7) * 0.37} />
+      )}
+
+      {/* RCT Scenery Beauty: drifting leaf / sparkle motes over connected Sky Gardens */}
+      {room.type === "garden" && room.connected && (
+        <GardenSceneryAura3D phase={(room.col * 5 + room.row * 3 + room.floor * 13) * 0.29} />
+      )}
+
       {/* Floating prestige crest above upgraded (Lv.2 / Lv.3) rooms */}
       {!isFlat && room.connected && room.upgradeLevel !== undefined && room.upgradeLevel >= 2 && (
         <group position={[0, 0, d / 2 - 0.12]}>
@@ -4522,6 +4533,7 @@ const RoomMesh = React.memo(function RoomMesh({
     a.connected === b.connected &&
     Boolean(a.vacant) === Boolean(b.vacant) &&
     Boolean(a.onFire) === Boolean(b.onFire) &&
+    Boolean(a.brokenDown) === Boolean(b.brokenDown) &&
     a.cleanliness === b.cleanliness &&
     a.rentTier === b.rentTier &&
     a.upgradeLevel === b.upgradeLevel &&
@@ -5329,6 +5341,7 @@ export function RoomModels() {
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
   const overlayMode = useGameStore((s) => s.overlayMode);
   const floorStats = useGameStore((s) => s.metrics.floorStats);
+  const floorLitter = useGameStore((s) => s.metrics.floorLitter);
   const timeMinutes = useGameStore((s) => s.timeMinutes);
   const plotBounds = useGameStore((s) => s.plotBounds) ?? INITIAL_PLOT_BOUNDS;
   const setSelected = useGameStore((s) => s.setSelected);
@@ -5599,8 +5612,34 @@ export function RoomModels() {
     return Array.from(set).sort((a, b) => a - b);
   }, [structRooms, cutawayEnabled, activeFloor]);
 
+  // Corridor / lobby tile coords per floor — where RCT-style litter specks can land
+  const litterSpotsByFloor = useMemo(() => {
+    const map = new Map<number, Array<{ col: number; row: number }>>();
+    for (const r of structRooms) {
+      if (r.type !== "corridor" && r.type !== "lobby") continue;
+      let list = map.get(r.floor);
+      if (!list) {
+        list = [];
+        map.set(r.floor, list);
+      }
+      for (let dc = 0; dc < r.width; dc++) {
+        for (let dr = 0; dr < r.depth; dr++) list.push({ col: r.col + dc, row: r.row + dr });
+      }
+    }
+    return map;
+  }, [structRooms]);
+
   return (
     <group>
+      {/* RCT-style corridor litter (swept away by Cleaners) */}
+      {floorLitter &&
+        visibleBuiltFloors.map((f) => {
+          const level = Math.round(floorLitter[f] ?? 0);
+          const spots = litterSpotsByFloor.get(f);
+          if (level < 25 || !spots || spots.length === 0) return null;
+          return <FloorLitterOverlay3D key={`litter-${f}`} floor={f} litterLevel={level} spots={spots} />;
+        })}
+
       {/* Structural floor plates (punches real 1x1 openings for lift wells AND stairs rising from below!) */}
       {visibleBuiltFloors.map((f) => (
         <FloorSlab

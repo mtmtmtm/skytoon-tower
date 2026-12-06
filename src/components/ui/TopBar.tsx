@@ -29,6 +29,7 @@ import {
   Smile,
   Sparkles,
   Star,
+  Trophy,
   Users,
   Volume2,
   VolumeX,
@@ -88,7 +89,7 @@ const WEATHER_PILL_META: Record<
 
 export interface TopBarProps {
   onOpenShare?: () => void;
-  onOpenStrategyHub?: (tab?: "tech" | "museum" | "marketing") => void;
+  onOpenStrategyHub?: (tab?: "tech" | "museum" | "marketing" | "rating") => void;
 }
 
 const SEASON_PILL_STYLES: Record<Season, string> = {
@@ -118,6 +119,8 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
   const researchPoints = useGameStore((s) => s.researchPoints);
   const activeExpedition = useGameStore((s) => s.activeExpedition);
   const unlockedTechs = useGameStore((s) => s.unlockedTechs);
+  const towerRatingScore = useGameStore((s) => s.towerRatingScore);
+  const earnedAwards = useGameStore((s) => s.earnedAwards);
   const rooms = useGameStore((s) => s.rooms);
   const people = useGameStore((s) => s.people);
   const metrics = useGameStore((s) => s.metrics);
@@ -272,6 +275,21 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
   const seasonLabel = getSeasonLabel(language, metrics.season);
   const seasonIcon = getSeasonIcon(metrics.season);
 
+  const ratingScore = Math.round(towerRatingScore ?? 0);
+  const awardCount = earnedAwards?.length ?? 0;
+  const ratingTone =
+    ratingScore >= 700
+      ? "bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border-emerald-600/35"
+      : ratingScore >= 450
+        ? "bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-600/35"
+        : "bg-rose-100 hover:bg-rose-200 text-rose-950 border-rose-600/35";
+  const ratingIconTone =
+    ratingScore >= 700
+      ? "text-emerald-700"
+      : ratingScore >= 450
+        ? "text-amber-700"
+        : "text-rose-700";
+
   return (
     <header className="fixed top-1.5 md:top-2.5 left-1.5 md:left-2.5 right-1.5 md:right-2.5 z-30 pointer-events-none flex flex-col gap-1.5 md:gap-2 safe-top safe-x">
       {/* === COMPACT SINGLE-ROW IPHONE / MOBILE TOPBAR (< md) — leaves 85%+ of 3D tower unobstructed! === */}
@@ -383,35 +401,55 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
               </div>
             </div>
 
-            {/* Lab & Museum Strategy Hub CTA */}
-            <button
-              type="button"
-              onClick={() => {
-                onOpenStrategyHub?.(activeExpedition?.ready ? "museum" : "tech");
-                setMobileMenuOpen(false);
-              }}
-              className={`toon-btn w-full rounded-xl py-2 px-3 text-xs font-extrabold flex items-center justify-between gap-2 relative ${
-                activeExpedition?.ready
-                  ? "bg-gradient-to-r from-amber-300 via-yellow-200 to-emerald-200 text-slate-950"
-                  : "bg-gradient-to-r from-violet-100 via-indigo-100 to-amber-100 text-slate-900"
-              }`}
-            >
-              <span className="flex items-center gap-1.5">
-                <FlaskConical className="w-4 h-4 text-indigo-700 shrink-0" />
-                <span>{t(language, "strategyHubBtn")}</span>
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="px-2 py-0.5 rounded-full bg-slate-900 text-amber-300 text-[10px] font-black tabular-nums">
-                  {Math.floor(researchPoints)} RP
+            {/* Lab & Museum Strategy Hub CTA + RCT Tower Rating Pill */}
+            <div className="flex items-stretch gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenStrategyHub?.(activeExpedition?.ready ? "museum" : "tech");
+                  setMobileMenuOpen(false);
+                }}
+                className={`toon-btn flex-1 min-w-0 rounded-xl py-2 px-3 text-xs font-extrabold flex items-center justify-between gap-2 relative ${
+                  activeExpedition?.ready
+                    ? "bg-gradient-to-r from-amber-300 via-yellow-200 to-emerald-200 text-slate-950"
+                    : "bg-gradient-to-r from-violet-100 via-indigo-100 to-amber-100 text-slate-900"
+                }`}
+              >
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <FlaskConical className="w-4 h-4 text-indigo-700 shrink-0" />
+                  <span className="truncate">{t(language, "strategyHubBtn")}</span>
                 </span>
-                {activeExpedition?.ready && (
-                  <span aria-hidden="true" className="relative flex h-2.5 w-2.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 ring-1 ring-white" />
+                <span className="flex items-center gap-1.5 shrink-0">
+                  <span className="px-2 py-0.5 rounded-full bg-slate-900 text-amber-300 text-[10px] font-black tabular-nums">
+                    {Math.floor(researchPoints)} RP
+                  </span>
+                  {activeExpedition?.ready && (
+                    <span aria-hidden="true" className="relative flex h-2.5 w-2.5">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 ring-1 ring-white" />
+                    </span>
+                  )}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenStrategyHub?.("rating");
+                  setMobileMenuOpen(false);
+                }}
+                title={`${t(language, "towerRatingLabel")}: ${ratingScore}/999${awardCount > 0 ? ` · ${awardCount} 🏆` : ""}`}
+                className={`toon-btn shrink-0 rounded-xl py-2 px-2.5 text-xs font-extrabold border flex items-center gap-1 whitespace-nowrap ${ratingTone}`}
+              >
+                <Trophy className={`w-3.5 h-3.5 shrink-0 ${ratingIconTone}`} />
+                <span className="tabular-nums font-black">{ratingScore}</span>
+                {awardCount > 0 && (
+                  <span className="px-1 rounded-md bg-slate-900/12 text-[10px] font-black tabular-nums leading-tight">
+                    {awardCount}
                   </span>
                 )}
-              </span>
-            </button>
+              </button>
+            </div>
 
             {/* Quick Action Grid */}
             <div className="grid grid-cols-3 gap-1.5">
@@ -1064,6 +1102,22 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
             >
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
               <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 ring-1 ring-white" />
+            </span>
+          )}
+        </button>
+
+        {/* RCT Tower Rating & Awards Pill */}
+        <button
+          type="button"
+          onClick={() => onOpenStrategyHub?.("rating")}
+          title={`${t(language, "towerRatingLabel")}: ${ratingScore}/999${awardCount > 0 ? ` · ${awardCount} 🏆` : ""}`}
+          className={`toon-btn rounded-xl px-2 py-1 text-xs font-extrabold border flex items-center gap-1 whitespace-nowrap cursor-pointer ${ratingTone}`}
+        >
+          <Trophy className={`w-3.5 h-3.5 shrink-0 ${ratingIconTone}`} />
+          <span className="tabular-nums font-black">{ratingScore}</span>
+          {awardCount > 0 && (
+            <span className="px-1 rounded-md bg-slate-900/12 text-[10px] font-black tabular-nums leading-tight">
+              {awardCount}
             </span>
           )}
         </button>

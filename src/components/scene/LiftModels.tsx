@@ -14,6 +14,7 @@ import {
 } from "@/game/constants";
 import type { LiftShaft } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
+import { BreakdownAlert3D } from "./RctOperationalFx3D";
 import {
   CARTOON_PALETTE,
   INK_OUTLINE_COLOR,
@@ -351,7 +352,7 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
     prevStateRef.current = car.state;
     settleClockRef.current = Math.min(2, settleClockRef.current + dt);
 
-    if (pulleyRef.current) {
+    if (pulleyRef.current && !shaft.brokenDown) {
       const vel = car.velocity ?? (car.state === "moving" ? (car.direction || 1) * shaft.speedFloorsPerSec : 0);
       if (Math.abs(vel) > 0.01) {
         pulleyRef.current.rotation.z -= dt * vel * 2.6;
@@ -583,6 +584,10 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
           </>
         )}
       </group>
+
+      {shaft.brokenDown && (
+        <BreakdownAlert3D y={topY + 0.65} phase={shaft.col * 0.7 + shaft.row * 0.5} />
+      )}
 
       {activeIntersectsShaft && (
         <mesh geometry={UNIT_BOX} position={[0, floorToWorldY(activeFloor) + 0.08, 0]} scale={[wellSize + 0.12, 0.05, wellSize + 0.12]} material={sliceMat} />

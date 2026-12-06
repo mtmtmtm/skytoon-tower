@@ -175,7 +175,18 @@ export interface PaBroadcast {
   textZh: string;
 }
 
+export type TowerAwardId =
+  | "tidiest_tower"
+  | "best_value"
+  | "fastest_transit"
+  | "best_scenery"
+  | "five_star_hospitality";
+
+export type InspectionInterval = "frequent" | "standard" | "manual";
+
 export interface RoomInstance {
+  reliability?: number;
+  brokenDown?: boolean;
   upgradeLevel?: 1 | 2 | 3;
   exhibitId?: RelicId | null;
   id: string;
@@ -229,6 +240,9 @@ export interface LiftCar {
  * Adjacent wells of the same type coordinate as a Lift Bank.
  */
 export interface LiftShaft {
+  reliability?: number;
+  brokenDown?: boolean;
+  inspectionInterval?: InspectionInterval;
   id: string;
   type: LiftType;
   col: number;
@@ -398,6 +412,7 @@ export interface FloorClipboard {
 }
 
 export interface GameMetrics {
+  floorLitter?: Record<number, number>;
   year: number;
   quarter: 1 | 2 | 3 | 4;
   season: Season;
@@ -481,6 +496,7 @@ export interface SaveSlotMeta {
 }
 
 export interface SerializedTowerState {
+  earnedAwards?: TowerAwardId[];
   researchPoints?: number;
   unlockedTechs?: TechId[];
   relicInventory?: OwnedRelic[];
@@ -500,6 +516,11 @@ export interface SerializedTowerState {
 }
 
 export interface GameStoreState {
+  towerRatingScore: number;
+  earnedAwards: TowerAwardId[];
+  repairRoom: (roomId: string) => boolean;
+  repairLift: (shaftId: string) => boolean;
+  setLiftInspection: (shaftId: string, interval: InspectionInterval) => void;
   researchPoints: number;
   unlockedTechs: TechId[];
   relicInventory: OwnedRelic[];

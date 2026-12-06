@@ -1125,6 +1125,8 @@ export function getYearAndQuarter(day: number): { year: number; quarter: 1 | 2 |
 export function getSeasonForQuarter(quarter: 1 | 2 | 3 | 4): Season {
   return (["spring", "summer", "autumn", "winter"] as const)[quarter - 1];
 }
+export const MAINTENANCE_REPAIR_COST = 350;
+
 export function supportsRentTier(type: RoomType): boolean {
   return ["commercial", "mall", "foodcourt", "hotel", "hotel_single", "cinema", "museum", "ski", "arcade", "sport_center", "kid_center", "gym", "pool", "conference", "hotel_restaurant"].includes(type);
 }

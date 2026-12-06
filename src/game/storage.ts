@@ -8,6 +8,7 @@ import {
   SAVE_STORAGE_KEY,
 } from "./constants";
 import { cellKey } from "./pathfinding";
+import { INSPECTION_INTERVALS, TOWER_AWARDS } from "./rctMechanics";
 import { getRoomUpgradeCost, getRoomUpgradeMultiplier, RELIC_CATALOG, TECH_TREE } from "./engagement";
 import type {
   LiftPolicy,
@@ -104,6 +105,7 @@ export function serializeTowerToJson(payload: SerializedTowerState): string {
     researchPoints: payload.researchPoints,
     unlockedTechs: payload.unlockedTechs,
     relicInventory: payload.relicInventory,
+    earnedAwards: payload.earnedAwards,
     ...(payload.plotBounds ? { plotBounds: payload.plotBounds } : {}),
     rooms: payload.rooms,
     lifts: payload.lifts,
@@ -131,6 +133,9 @@ export function parseAndMigrateTowerJson(
 
   if (!data || typeof data !== "object") return null;
   const d = data as SerializedTowerState;
+  const earnedAwards = Array.isArray(d.earnedAwards)
+    ? [...new Set(d.earnedAwards.filter((id) => TOWER_AWARDS.some((award) => award.id === id)))]
+    : undefined;
   const researchPoints = d.researchPoints;
   const unlockedTechs = d.unlockedTechs;
   const relicInventory = d.relicInventory;
@@ -266,6 +271,8 @@ export function parseAndMigrateTowerJson(
     }
 
     migratedRooms.push({
+      ...(r.reliability !== undefined && Number.isFinite(r.reliability) && r.reliability >= 0 && r.reliability <= 100 ? { reliability: r.reliability } : {}),
+      ...(typeof r.brokenDown === "boolean" ? { brokenDown: r.brokenDown } : {}),
       id: r.id,
       type: r.type,
       floor: r.floor,
@@ -372,6 +379,9 @@ export function parseAndMigrateTowerJson(
     );
 
     migratedLifts.push({
+      ...(l.reliability !== undefined && Number.isFinite(l.reliability) && l.reliability >= 0 && l.reliability <= 100 ? { reliability: l.reliability } : {}),
+      ...(typeof l.brokenDown === "boolean" ? { brokenDown: l.brokenDown } : {}),
+      ...(INSPECTION_INTERVALS.some(({ id }) => id === l.inspectionInterval) ? { inspectionInterval: l.inspectionInterval } : {}),
       id: l.id,
       type: l.type,
       col: l.col,
@@ -427,6 +437,7 @@ export function parseAndMigrateTowerJson(
     plotBounds,
     rooms: migratedRooms,
     lifts: migratedLifts,
+    ...(earnedAwards ? { earnedAwards } : {}),
     ...(researchPoints !== undefined ? { researchPoints } : {}),
     ...(unlockedTechs !== undefined ? { unlockedTechs: [...unlockedTechs] } : {}),
     ...(relicInventory !== undefined ? { relicInventory: relicInventory.map(({ id, relicId, foundDay }) => ({ id, relicId, foundDay })) } : {}),

@@ -108,8 +108,8 @@ const TOOL_ITEMS: ToolItem[] = [
     group: "tools",
     labelKey: "toolDemolish",
     shortcut: "X",
-    swatch: "#fda4af",
-    icon: <Trash2 className="w-4 h-4 text-rose-900" />,
+    swatch: "#fecdd3",
+    icon: <Trash2 className="w-4 h-4 text-rose-800" />,
   },
   {
     tool: "corridor",
@@ -470,7 +470,6 @@ export function BuildDock() {
   const selected = useGameStore((s) => s.selected);
   const activeToolMeta = TOOL_ITEMS.find((i) => i.tool === activeTool) ?? null;
 
-  // Auto-switch the visible build category tab whenever a tool is activated (e.g. via shortcut key)
   useEffect(() => {
     if (activeToolMeta && activeToolMeta.group !== "tools") {
       setActiveCategory(activeToolMeta.group);
@@ -487,7 +486,6 @@ export function BuildDock() {
       builtFloorsSet.add(f);
     }
   }
-  // Only show built floors in the left-hand floor selector (plus activeFloor if stepped onto a new floor to build)
   builtFloorsSet.add(activeFloor);
   const floorList: number[] = Array.from(builtFloorsSet)
     .filter((f) => f >= MIN_FLOOR && f <= maxUnlockedFloor)
@@ -506,14 +504,14 @@ export function BuildDock() {
           hoveredCell.col >= r.col &&
           hoveredCell.col < r.col + r.width &&
           hoveredCell.row >= r.row &&
-          hoveredCell.row < r.row + r.depth
+          hoveredCell.row < r.row + r.depth,
       );
       const hitLift = lifts.find(
         (l) =>
           l.col === hoveredCell.col &&
           l.row === hoveredCell.row &&
           hoveredCell.floor >= l.minFloor &&
-          hoveredCell.floor <= l.maxFloor
+          hoveredCell.floor <= l.maxFloor,
       );
       const hasTarget = Boolean(hitRoom || hitLift);
       const targetName = hitRoom
@@ -528,14 +526,16 @@ export function BuildDock() {
 
       hoverPill = (
         <div
-          className={`pointer-events-none toon-panel rounded-2xl px-3 py-1.5 text-xs font-extrabold flex items-center gap-2 ${
-            hasTarget ? "bg-rose-100 text-rose-900" : "bg-[#fffdf7] text-slate-600"
+          className={`pointer-events-none toon-panel backdrop-blur-xl rounded-full px-3.5 py-1.5 text-xs font-bold flex items-center gap-2 border shadow-lg ${
+            hasTarget
+              ? "bg-rose-50/92 border-rose-500/30 text-rose-900"
+              : "bg-white/85 border-slate-900/10 text-slate-600"
           }`}
         >
-          <span className="px-1.5 py-0.5 rounded-lg bg-slate-800 text-white text-[11px] tabular-nums">
+          <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-bold tabular-nums">
             {floorText} · {coordText}
           </span>
-          <Trash2 className="w-3.5 h-3.5" />
+          <Trash2 className="w-3.5 h-3.5 shrink-0" />
           <span>
             {hasTarget ? `${t(language, "clickToDemolish")}: ${targetName}` : targetName}
           </span>
@@ -552,23 +552,25 @@ export function BuildDock() {
 
       hoverPill = (
         <div
-          className={`pointer-events-none toon-panel rounded-2xl px-3 py-1.5 text-xs font-extrabold flex items-center gap-2 ${
-            check.ok ? "bg-emerald-100 text-emerald-950" : "bg-rose-100 text-rose-950"
+          className={`pointer-events-none toon-panel backdrop-blur-xl rounded-full px-3.5 py-1.5 text-xs font-bold flex items-center gap-2 border shadow-lg ${
+            check.ok
+              ? "bg-emerald-50/92 border-emerald-500/30 text-emerald-950"
+              : "bg-rose-50/92 border-rose-500/30 text-rose-950"
           }`}
         >
-          <span className="px-1.5 py-0.5 rounded-lg bg-slate-800 text-white text-[11px] tabular-nums">
+          <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-bold tabular-nums">
             {floorText} · {coordText}
           </span>
           {check.ok ? (
             <>
-              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>
                 {t(language, "readyToBuild")} {costText ? `· ${costText}` : ""}
               </span>
             </>
           ) : (
             <>
-              <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
               <span>{reason ?? t(language, "blocked")}</span>
             </>
           )}
@@ -643,7 +645,7 @@ export function BuildDock() {
 
   const renderGroup = (titleKey: Parameters<typeof t>[1], items: ToolItem[]) => (
     <div className="flex flex-col gap-1">
-      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 px-1">
+      <span className="text-[9px] font-bold uppercase tracking-widest text-slate-400 px-1">
         {t(language, titleKey)}
       </span>
       <div className="flex items-center gap-1.5">
@@ -668,49 +670,63 @@ export function BuildDock() {
               onMouseLeave={() =>
                 setHoveredTool((curr) => (curr?.tool === item.tool ? null : curr))
               }
-              className={`toon-btn rounded-xl px-2 py-1.5 min-w-[58px] flex flex-col items-center gap-0.5 relative ${
+              className={`toon-btn rounded-2xl px-2 py-1.5 min-w-[60px] flex flex-col items-center gap-0.5 relative transition-all duration-150 ${
                 isStarLocked
-                  ? "bg-slate-100/90 opacity-65 saturate-75 hover:opacity-85 cursor-not-allowed"
+                  ? "bg-slate-100/75 border border-slate-900/8 opacity-65 saturate-75 hover:opacity-85 cursor-not-allowed"
                   : isActive
-                    ? "bg-amber-300 -translate-y-1 ring-2 ring-slate-900"
-                    : "bg-white hover:bg-amber-50"
+                    ? "bg-gradient-to-b from-indigo-600 to-sky-600 text-white -translate-y-0.5 ring-2 ring-indigo-500/35 shadow-md shadow-indigo-600/25 cursor-pointer"
+                    : "bg-white/80 hover:bg-white border border-slate-900/8 hover:border-indigo-500/30 hover:-translate-y-0.5 cursor-pointer"
               }`}
             >
               {isStarLocked ? (
-                <span className="absolute -top-2 -right-1.5 z-10 px-1.5 py-0.5 rounded-lg bg-gradient-to-r from-amber-300 via-yellow-300 to-amber-400 border border-slate-900 text-slate-950 text-[9px] font-black leading-none flex items-center gap-0.5 shadow-[0_1px_0_#1e293b]">
+                <span className="absolute -top-1.5 -right-1 z-10 px-1.5 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-amber-400 border border-amber-600/30 text-slate-950 text-[8.5px] font-black leading-none flex items-center gap-0.5 shadow-xs">
                   <Lock className="w-2.5 h-2.5" />
                   <span>{reqStars}★</span>
                 </span>
               ) : (
                 item.shortcut && (
-                  <span className="absolute -top-1.5 -right-1 px-1 py-0 rounded-md bg-slate-800 text-white text-[9px] font-bold leading-tight">
+                  <span
+                    className={`absolute -top-1.5 -right-1 px-1.5 py-0.5 rounded-full text-[8.5px] font-bold leading-none ${
+                      isActive
+                        ? "bg-white text-indigo-700 shadow-xs"
+                        : "bg-slate-900/85 text-white"
+                    }`}
+                  >
                     {item.shortcut}
                   </span>
                 )
               )}
               <div
-                className="w-7 h-7 rounded-lg border-2 border-slate-800 flex items-center justify-center"
+                className={`w-7 h-7 rounded-xl border flex items-center justify-center shadow-inner ${
+                  isActive ? "border-white/40 ring-1 ring-white/30" : "border-slate-900/12"
+                }`}
                 style={{ backgroundColor: item.swatch }}
               >
                 {item.icon}
               </div>
-              <span className="text-[11px] font-extrabold text-slate-900 leading-tight whitespace-nowrap">
+              <span
+                className={`text-[10.5px] font-bold leading-tight whitespace-nowrap ${
+                  isActive ? "text-white" : "text-slate-800"
+                }`}
+              >
                 {t(language, item.labelKey)}
               </span>
               {item.cost !== undefined ? (
                 <span
-                  className={`text-[10px] font-bold tabular-nums leading-tight ${
-                    isStarLocked
-                      ? "text-amber-700"
-                      : unaffordable
-                        ? "text-rose-600"
-                        : "text-slate-600"
+                  className={`text-[9.5px] font-semibold tabular-nums leading-tight ${
+                    isActive
+                      ? "text-white/90"
+                      : isStarLocked
+                        ? "text-amber-700"
+                        : unaffordable
+                          ? "text-rose-600"
+                          : "text-slate-500"
                   }`}
                 >
                   {sandboxMode ? t(language, "free") : formatCompactMoney(item.cost)}
                 </span>
               ) : (
-                <span className="text-[10px] font-bold text-transparent select-none leading-tight">
+                <span className="text-[9.5px] font-semibold text-transparent select-none leading-tight">
                   -
                 </span>
               )}
@@ -725,23 +741,23 @@ export function BuildDock() {
 
   return (
     <>
-      {/* === DESKTOP ONLY (md+): Floating Vertical Elevator Floor Control Pod === */}
+      {/* === DESKTOP ONLY (md+): Sleek Dark-Glass Architectural Elevator Floor Rail === */}
       <aside
         className={`hidden md:flex fixed top-1/2 -translate-y-1/2 z-20 pointer-events-auto transition-all duration-200 ${
           showDashboard ? "left-[22.25rem]" : "left-3"
         }`}
       >
-        <div className="toon-panel bg-[#fffdf7] rounded-2xl p-2 w-[82px] flex flex-col items-center gap-1.5 max-h-[calc(100dvh-17.5rem)] overflow-y-auto mobile-scroll">
+        <div className="bg-slate-900/84 backdrop-blur-xl border border-white/14 rounded-3xl p-2 w-[84px] flex flex-col items-center gap-1.5 max-h-[calc(100dvh-17.5rem)] overflow-y-auto mobile-scroll shadow-[0_20px_44px_-12px_rgba(15,23,42,0.5)] text-white">
           {/* Slice Cutaway vs Full Tower Toggle */}
           <button
             type="button"
             onClick={toggleCutaway}
             aria-pressed={cutawayEnabled}
             title={t(language, "cutawayToggleHint")}
-            className={`toon-btn w-full rounded-xl px-1.5 py-1.5 flex flex-col items-center gap-0.5 text-[10px] font-extrabold leading-tight ${
+            className={`w-full rounded-2xl px-1.5 py-2 flex flex-col items-center gap-1 text-[10px] font-bold leading-tight transition-all cursor-pointer border ${
               cutawayEnabled
-                ? "bg-sky-300 text-slate-950 hover:bg-sky-400"
-                : "bg-indigo-500 text-white hover:bg-indigo-600"
+                ? "bg-gradient-to-b from-sky-400 to-sky-500 border-sky-300/50 text-slate-950 shadow-sm shadow-sky-500/25"
+                : "bg-gradient-to-b from-indigo-500 to-indigo-600 border-indigo-400/40 text-white shadow-sm shadow-indigo-500/25"
             }`}
           >
             {cutawayEnabled ? (
@@ -760,24 +776,24 @@ export function BuildDock() {
             disabled={activeFloor >= maxUnlockedFloor}
             onClick={() => stepActiveFloor(1)}
             title={t(language, "floorUpHint")}
-            className={`toon-btn w-full rounded-xl py-1 flex items-center justify-center gap-0.5 text-[10px] font-extrabold ${
+            className={`w-full rounded-xl py-1 flex items-center justify-center gap-1 text-[10px] font-bold border transition-colors ${
               activeFloor >= maxUnlockedFloor
-                ? "bg-slate-200 text-slate-400 cursor-not-allowed opacity-70"
-                : "bg-amber-200 hover:bg-amber-300 text-slate-900"
+                ? "bg-white/5 border-white/5 text-slate-500 cursor-not-allowed"
+                : "bg-white/10 hover:bg-white/20 border-white/12 text-white cursor-pointer"
             }`}
           >
-            <ChevronUp className="w-4 h-4" />
-            <span className="px-1 rounded bg-slate-800/85 text-white text-[9px] leading-tight">
+            <ChevronUp className="w-3.5 h-3.5" />
+            <span className="px-1 rounded bg-white/15 text-slate-200 text-[9px] leading-tight">
               E
             </span>
           </button>
 
-          {/* Bold Elevator Floor Readout */}
-          <div className="w-full rounded-xl bg-slate-900 border-2 border-slate-800 py-1.5 px-1 text-center shadow-inner">
-            <div className="text-[9px] font-bold uppercase tracking-wider text-sky-300/80 leading-none">
+          {/* Glowing Active Floor Indicator */}
+          <div className="w-full rounded-2xl bg-gradient-to-b from-amber-400/20 via-amber-500/12 to-slate-950/60 border border-amber-400/40 py-2 px-1 text-center shadow-[0_0_20px_-4px_rgba(251,191,36,0.4)]">
+            <div className="text-[8.5px] font-bold uppercase tracking-widest text-amber-200/80 leading-none">
               {t(language, "floorControlTitle")}
             </div>
-            <div className="text-lg font-black text-amber-300 tabular-nums leading-tight mt-0.5">
+            <div className="text-lg font-black text-amber-300 tabular-nums leading-tight mt-0.5 drop-shadow-[0_0_8px_rgba(251,191,36,0.5)]">
               {formatFloorLabel(activeFloor)}
             </div>
           </div>
@@ -788,36 +804,36 @@ export function BuildDock() {
             disabled={activeFloor <= MIN_FLOOR}
             onClick={() => stepActiveFloor(-1)}
             title={t(language, "floorDownHint")}
-            className={`toon-btn w-full rounded-xl py-1 flex items-center justify-center gap-0.5 text-[10px] font-extrabold ${
+            className={`w-full rounded-xl py-1 flex items-center justify-center gap-1 text-[10px] font-bold border transition-colors ${
               activeFloor <= MIN_FLOOR
-                ? "bg-slate-200 text-slate-400 cursor-not-allowed opacity-70"
-                : "bg-amber-200 hover:bg-amber-300 text-slate-900"
+                ? "bg-white/5 border-white/5 text-slate-500 cursor-not-allowed"
+                : "bg-white/10 hover:bg-white/20 border-white/12 text-white cursor-pointer"
             }`}
           >
-            <ChevronDown className="w-4 h-4" />
-            <span className="px-1 rounded bg-slate-800/85 text-white text-[9px] leading-tight">
+            <ChevronDown className="w-3.5 h-3.5" />
+            <span className="px-1 rounded bg-white/15 text-slate-200 text-[9px] leading-tight">
               Q
             </span>
           </button>
 
-          {/* Factorio-style Blueprint Clone Floor ↑ Button */}
+          {/* Clone Floor ↑ Button */}
           <button
             type="button"
             disabled={activeFloor >= maxUnlockedFloor}
             onClick={cloneFloorUp}
             title={t(language, "cloneFloorHint")}
-            className={`toon-btn w-full rounded-xl px-1.5 py-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-extrabold ${
+            className={`w-full rounded-xl px-1.5 py-1.5 flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold border transition-all ${
               activeFloor >= maxUnlockedFloor
-                ? "bg-slate-200 text-slate-400 cursor-not-allowed opacity-70"
-                : "bg-emerald-300 hover:bg-emerald-400 text-slate-950"
+                ? "bg-white/5 border-white/5 text-slate-500 cursor-not-allowed"
+                : "bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/35 text-emerald-200 cursor-pointer"
             }`}
           >
             <CopyPlus className="w-3.5 h-3.5" />
             <span className="leading-none text-[9px]">{t(language, "cloneFloorUp")}</span>
           </button>
 
-          {/* Scrollable Quick Floor Strip with Live Queue Dots */}
-          <div className="w-full max-h-36 overflow-y-auto flex flex-col gap-1 pr-0.5 pt-0.5 border-t border-slate-200">
+          {/* Scrollable Quick Floor Strip with Live Queue & Fire Dots */}
+          <div className="w-full max-h-36 overflow-y-auto mobile-scroll flex flex-col gap-1 pt-1.5 border-t border-white/10">
             {floorList.map((f) => {
               const isCurrent = f === activeFloor;
               const isBurningFloor = burningFloors.has(f);
@@ -839,12 +855,12 @@ export function BuildDock() {
                         ? `${formatFloorLabel(f)} · ${waiting} ${t(language, "queueWaitingShort")}`
                         : formatFloorLabel(f)
                   }
-                  className={`w-full rounded-lg px-1.5 py-0.5 text-[11px] font-extrabold tabular-nums flex items-center justify-between border transition-colors ${
+                  className={`w-full rounded-xl px-2 py-1 text-[10.5px] font-bold tabular-nums flex items-center justify-between border transition-all cursor-pointer ${
                     isBurningFloor
-                      ? "bg-rose-500 border-slate-900 text-white animate-pulse shadow-[0_1px_0_#1e293b]"
+                      ? "bg-rose-500 border-rose-300/60 text-white animate-pulse shadow-sm shadow-rose-500/30"
                       : isCurrent
-                        ? "bg-amber-300 border-slate-900 text-slate-950 shadow-[0_1px_0_#1e293b]"
-                        : "bg-white border-slate-300 text-slate-700 hover:bg-sky-50 hover:border-slate-700"
+                        ? "bg-amber-300 border-amber-200 text-slate-950 shadow-sm shadow-amber-400/30"
+                        : "bg-white/7 border-white/8 text-slate-200 hover:bg-white/15 hover:text-white"
                   }`}
                 >
                   <span>{formatFloorLabel(f)}</span>
@@ -852,29 +868,35 @@ export function BuildDock() {
                     <Flame className="w-3 h-3 text-amber-200 fill-amber-200 shrink-0" />
                   ) : waiting > 0 ? (
                     <span
-                      className={`inline-flex items-center gap-0.5 text-[9px] font-black px-1 rounded-full ${
+                      className={`inline-flex items-center justify-center min-w-[16px] text-[9px] font-extrabold px-1 rounded-full ${
                         isHeavy
                           ? "bg-rose-500 text-white animate-pulse"
-                          : "bg-amber-400 text-slate-950"
+                          : isCurrent
+                            ? "bg-slate-900 text-amber-300"
+                            : "bg-amber-400 text-slate-950"
                       }`}
                     >
                       {waiting}
                     </span>
                   ) : (
-                    <span className="w-1.5 h-1.5 rounded-full bg-slate-200" />
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isCurrent ? "bg-slate-900/50" : "bg-white/20"
+                      }`}
+                    />
                   )}
                 </button>
               );
             })}
           </div>
 
-          {/* Expandable Complex Land Plot Mini-Control (+N / +S / +E / +W) */}
-          <div className="w-full pt-1.5 border-t border-slate-200 flex flex-col items-center gap-1">
+          {/* Compact Expand Plot (+N / +S / +W / +E) Grid */}
+          <div className="w-full pt-1.5 border-t border-white/10 flex flex-col items-center gap-1">
             <div className="w-full flex items-center justify-between px-0.5">
-              <span className="text-[9px] font-black uppercase tracking-wider text-slate-500">
+              <span className="text-[8.5px] font-bold uppercase tracking-wider text-slate-400">
                 {t(language, "expandPlotTitle")}
               </span>
-              <span className="text-[10px] font-black text-indigo-800 tabular-nums">
+              <span className="text-[9.5px] font-extrabold text-sky-300 tabular-nums">
                 {plotCols}×{plotRows}
               </span>
             </div>
@@ -904,10 +926,10 @@ export function BuildDock() {
                               : formatMoney(LAND_EXPANSION_COST)
                           }`
                     }
-                    className={`toon-btn rounded-lg py-0.5 text-[9px] font-black tabular-nums ${
+                    className={`rounded-lg py-0.5 text-[9px] font-bold tabular-nums border transition-colors ${
                       disabled
-                        ? "bg-slate-100 text-slate-400 cursor-not-allowed opacity-65"
-                        : "bg-emerald-200 hover:bg-emerald-300 text-emerald-950"
+                        ? "bg-white/5 border-white/5 text-slate-500 cursor-not-allowed"
+                        : "bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/30 text-emerald-200 cursor-pointer"
                     }`}
                   >
                     {label}
@@ -915,24 +937,28 @@ export function BuildDock() {
                 );
               })}
             </div>
-            <div className="text-[9px] font-bold text-slate-500 tabular-nums leading-none">
+            <div className="text-[9px] font-semibold text-slate-400 tabular-nums leading-none">
               {sandboxMode ? t(language, "free") : formatCompactMoney(LAND_EXPANSION_COST)}
             </div>
           </div>
         </div>
       </aside>
 
-      {/* === COMPACT IPHONE / MOBILE BOTTOM BAR & POPOVERS (< md) — Zero Overlap! === */}
+      {/* === COMPACT IPHONE / MOBILE BOTTOM BAR & GLASS DRAWERS (< md) — Zero Overlap! === */}
       <div className="md:hidden fixed bottom-1.5 left-1.5 right-1.5 z-30 pointer-events-none flex flex-col items-center gap-1.5 safe-bottom safe-x">
-        {/* Active Build Tool Compact Banner (only when placing a room/lift & build tray is closed) */}
+        {/* Active Build Tool Compact Banner */}
         {mobilePanel === "none" && activeTool !== "select" && !selected && activeToolMeta && (
-          <div className="pointer-events-auto toon-panel bg-amber-100 rounded-2xl px-2.5 py-1 flex items-center gap-2 text-[11px] font-extrabold text-slate-900">
+          <div className="pointer-events-auto toon-panel bg-white/88 backdrop-blur-xl border border-slate-900/10 rounded-full px-3 py-1 flex items-center gap-2 text-[11px] font-bold text-slate-900 shadow-lg">
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0 border border-slate-900/15"
+              style={{ backgroundColor: activeToolMeta.swatch }}
+            />
             <span className="truncate max-w-[140px]">{t(language, activeToolMeta.labelKey)}</span>
             {activeTool !== "demolish" && (
               <button
                 type="button"
                 onClick={toggleBuildRotation}
-                className="toon-btn rounded-lg px-1.5 py-0.5 bg-white text-[10px] font-black flex items-center gap-0.5"
+                className="rounded-full px-2 py-0.5 bg-slate-900/8 text-[10px] font-bold flex items-center gap-0.5 text-slate-800"
               >
                 <RotateCw className="w-3 h-3" />
                 <span>{buildRotation * 90}°</span>
@@ -942,23 +968,25 @@ export function BuildDock() {
               type="button"
               onClick={() => setTool("select")}
               aria-label={t(language, "close")}
-              className="toon-btn rounded-lg p-0.5 bg-rose-400 text-white"
+              className="rounded-full p-0.5 bg-rose-500 text-white"
             >
               <X className="w-3 h-3" />
             </button>
           </div>
         )}
 
-        {/* Mobile Floor / Slice / Expand Plot Popover */}
+        {/* Mobile Floor / Slice / Expand Plot Glass Drawer */}
         {mobilePanel === "floor" && (
-          <div className="pointer-events-auto w-full toon-panel bg-[#fffdf7] rounded-2xl p-2.5 space-y-2 text-xs">
+          <div className="pointer-events-auto w-full toon-panel animate-studio-in bg-white/88 backdrop-blur-xl border border-slate-900/10 rounded-3xl p-3 space-y-2.5 text-xs shadow-xl">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={toggleCutaway}
-                  className={`toon-btn rounded-xl px-2.5 py-1 text-[11px] font-extrabold flex items-center gap-1 ${
-                    cutawayEnabled ? "bg-sky-300 text-slate-950" : "bg-indigo-500 text-white"
+                  className={`toon-btn rounded-xl px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1 ${
+                    cutawayEnabled
+                      ? "bg-gradient-to-b from-sky-500 to-sky-600 text-white"
+                      : "bg-gradient-to-b from-indigo-500 to-indigo-600 text-white"
                   }`}
                 >
                   {cutawayEnabled ? <Layers className="w-3.5 h-3.5" /> : <Building2 className="w-3.5 h-3.5" />}
@@ -968,10 +996,10 @@ export function BuildDock() {
                   type="button"
                   disabled={activeFloor >= maxUnlockedFloor}
                   onClick={() => cloneFloorUp()}
-                  className={`toon-btn rounded-xl px-2 py-1 text-[11px] font-extrabold flex items-center gap-1 ${
+                  className={`toon-btn rounded-xl px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1 ${
                     activeFloor >= maxUnlockedFloor
-                      ? "bg-slate-200 text-slate-400 cursor-not-allowed"
-                      : "bg-emerald-300 text-slate-950"
+                      ? "bg-slate-900/6 text-slate-400 cursor-not-allowed"
+                      : "bg-emerald-500/15 border border-emerald-500/25 text-emerald-900"
                   }`}
                 >
                   <CopyPlus className="w-3.5 h-3.5" />
@@ -981,14 +1009,14 @@ export function BuildDock() {
               <button
                 type="button"
                 onClick={() => setMobilePanel("none")}
-                className="toon-btn rounded-lg p-1 bg-white text-slate-800"
+                className="rounded-xl p-1.5 bg-slate-900/6 text-slate-700"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
             {/* Horizontal Swipeable Floor Selector */}
-            <div className="flex items-center gap-1 overflow-x-auto mobile-scroll py-0.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto mobile-scroll py-0.5">
               {floorList.map((f) => {
                 const isActive = f === activeFloor;
                 const hasFire = burningFloors.has(f);
@@ -999,12 +1027,12 @@ export function BuildDock() {
                     onClick={() => {
                       setActiveFloor(f);
                     }}
-                    className={`toon-btn shrink-0 rounded-xl px-2.5 py-1 text-[11px] font-black tabular-nums ${
+                    className={`shrink-0 rounded-xl px-2.5 py-1 text-[11px] font-bold tabular-nums border ${
                       hasFire
-                        ? "bg-rose-600 text-white"
+                        ? "bg-rose-600 border-rose-400 text-white"
                         : isActive
-                          ? "bg-amber-300 text-slate-950 ring-2 ring-slate-900"
-                          : "bg-white text-slate-800"
+                          ? "bg-slate-900 border-slate-900 text-amber-300 shadow-sm"
+                          : "bg-white/80 border-slate-900/10 text-slate-700"
                     }`}
                   >
                     {formatFloorLabel(f)}
@@ -1014,9 +1042,10 @@ export function BuildDock() {
             </div>
 
             {/* Expand Land Complex Row */}
-            <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-200">
-              <span className="text-[10px] font-black text-slate-600 tabular-nums whitespace-nowrap">
-                {t(language, "expandPlotTitle")} {plotCols}×{plotRows} ({sandboxMode ? t(language, "free") : formatCompactMoney(LAND_EXPANSION_COST)})
+            <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-900/8">
+              <span className="text-[10px] font-bold text-slate-600 tabular-nums whitespace-nowrap">
+                {t(language, "expandPlotTitle")} {plotCols}×{plotRows} (
+                {sandboxMode ? t(language, "free") : formatCompactMoney(LAND_EXPANSION_COST)})
               </span>
               <div className="flex items-center gap-1">
                 {(["n", "s", "w", "e"] as const).map((dir) => {
@@ -1027,8 +1056,10 @@ export function BuildDock() {
                       type="button"
                       disabled={!ok}
                       onClick={() => expandPlot(dir)}
-                      className={`toon-btn rounded-lg px-2 py-0.5 text-[10px] font-black ${
-                        ok ? "bg-emerald-200 text-emerald-950" : "bg-slate-200 text-slate-400 opacity-60"
+                      className={`rounded-lg px-2 py-0.5 text-[10px] font-bold border ${
+                        ok
+                          ? "bg-emerald-500/15 border-emerald-500/25 text-emerald-900"
+                          : "bg-slate-900/5 border-transparent text-slate-400 opacity-60"
                       }`}
                     >
                       +{dir.toUpperCase()}
@@ -1040,29 +1071,31 @@ export function BuildDock() {
           </div>
         )}
 
-        {/* Mobile Camera & Overlay View Popover */}
+        {/* Mobile Camera & Overlay View Glass Drawer */}
         {mobilePanel === "view" && (
-          <div className="pointer-events-auto w-full toon-panel bg-[#fffdf7] rounded-2xl p-2.5 space-y-2 text-xs">
+          <div className="pointer-events-auto w-full toon-panel animate-studio-in bg-white/88 backdrop-blur-xl border border-slate-900/10 rounded-3xl p-3 space-y-2.5 text-xs shadow-xl">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 {t(language, "overlayLabel")} &amp; Camera
               </span>
               <button
                 type="button"
                 onClick={() => setMobilePanel("none")}
-                className="toon-btn rounded-lg p-1 bg-white text-slate-800"
+                className="rounded-xl p-1.5 bg-slate-900/6 text-slate-700"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className="grid grid-cols-4 gap-1">
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-slate-900/5">
               {OVERLAY_OPTIONS.map((opt) => (
                 <button
                   key={`mov-${opt.mode}`}
                   type="button"
                   onClick={() => setOverlayMode(opt.mode)}
-                  className={`toon-btn rounded-xl py-1.5 px-1 text-[10px] font-extrabold flex flex-col items-center gap-0.5 ${
-                    overlayMode === opt.mode ? "bg-indigo-500 text-white" : "bg-white text-slate-700"
+                  className={`rounded-xl py-1.5 px-1 text-[10px] font-bold flex flex-col items-center gap-0.5 transition-all ${
+                    overlayMode === opt.mode
+                      ? "bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-sm"
+                      : "bg-transparent text-slate-600"
                   }`}
                 >
                   {opt.icon}
@@ -1079,8 +1112,10 @@ export function BuildDock() {
                     setCameraPreset(cam.preset);
                     setMobilePanel("none");
                   }}
-                  className={`toon-btn rounded-xl py-1 px-1.5 text-[10px] font-extrabold ${
-                    cameraPreset === cam.preset ? "bg-sky-400 text-slate-950" : "bg-white text-slate-700"
+                  className={`rounded-xl py-1.5 px-1.5 text-[10px] font-bold border transition-all ${
+                    cameraPreset === cam.preset
+                      ? "bg-gradient-to-b from-sky-500 to-sky-600 border-sky-500 text-white shadow-sm"
+                      : "bg-white/80 border-slate-900/8 text-slate-700"
                   }`}
                 >
                   {t(language, cam.labelKey)}
@@ -1090,20 +1125,20 @@ export function BuildDock() {
           </div>
         )}
 
-        {/* Mobile Collapsible Categorized Build Tray */}
+        {/* Mobile Collapsible Categorized Build Glass Drawer */}
         {mobilePanel === "build" && (
-          <div className="pointer-events-auto w-full toon-panel bg-[#fffdf7] rounded-2xl p-2 space-y-1.5">
-            <div className="flex items-center justify-between gap-1">
+          <div className="pointer-events-auto w-full toon-panel animate-studio-in bg-white/88 backdrop-blur-xl border border-slate-900/10 rounded-3xl p-2.5 space-y-2 shadow-xl">
+            <div className="flex items-center justify-between gap-1.5">
               <div className="flex items-center gap-1 overflow-x-auto mobile-scroll">
                 {BUILD_CATEGORIES.map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveCategory(tab.id)}
-                    className={`rounded-xl px-2 py-1 text-[10px] font-black border whitespace-nowrap flex items-center gap-1 ${
+                    className={`rounded-full px-2.5 py-1 text-[10px] font-bold whitespace-nowrap flex items-center gap-1 transition-all ${
                       activeCategory === tab.id
-                        ? "bg-amber-300 border-slate-900 text-slate-950"
-                        : "bg-white border-slate-300 text-slate-600"
+                        ? "bg-slate-900 text-white shadow-xs"
+                        : "bg-slate-900/6 text-slate-600"
                     }`}
                   >
                     {tab.icon}
@@ -1114,7 +1149,7 @@ export function BuildDock() {
               <button
                 type="button"
                 onClick={() => setMobilePanel("none")}
-                className="toon-btn rounded-lg p-1 bg-white text-slate-800 shrink-0"
+                className="rounded-xl p-1.5 bg-slate-900/6 text-slate-700 shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -1135,30 +1170,34 @@ export function BuildDock() {
                         setMobilePanel("none");
                       }
                     }}
-                    className={`toon-btn shrink-0 rounded-xl px-2 py-1 min-w-[54px] flex flex-col items-center gap-0.5 relative ${
+                    className={`shrink-0 rounded-2xl px-2 py-1.5 min-w-[56px] flex flex-col items-center gap-0.5 relative border transition-all ${
                       isStarLocked
-                        ? "bg-slate-100 opacity-60"
+                        ? "bg-slate-100/70 border-slate-900/8 opacity-60"
                         : isActive
-                          ? "bg-amber-300 ring-2 ring-slate-900"
-                          : "bg-white"
+                          ? "bg-gradient-to-b from-indigo-600 to-sky-600 border-indigo-500 text-white shadow-sm"
+                          : "bg-white/85 border-slate-900/10 text-slate-800"
                     }`}
                   >
                     {isStarLocked && (
-                      <span className="absolute -top-1.5 -right-1 px-1 rounded bg-amber-300 border border-slate-900 text-[8px] font-black">
+                      <span className="absolute -top-1.5 -right-1 px-1 rounded-full bg-amber-300 text-slate-950 text-[8px] font-black">
                         {reqStars}★
                       </span>
                     )}
                     <div
-                      className="w-6 h-6 rounded-lg border-2 border-slate-800 flex items-center justify-center"
+                      className="w-6 h-6 rounded-lg border border-slate-900/12 flex items-center justify-center"
                       style={{ backgroundColor: item.swatch }}
                     >
                       {item.icon}
                     </div>
-                    <span className="text-[10px] font-extrabold text-slate-900 whitespace-nowrap">
+                    <span className="text-[10px] font-bold whitespace-nowrap">
                       {t(language, item.labelKey)}
                     </span>
                     {item.cost !== undefined && (
-                      <span className="text-[9px] font-bold text-slate-600 tabular-nums">
+                      <span
+                        className={`text-[9px] font-semibold tabular-nums ${
+                          isActive ? "text-white/85" : "text-slate-500"
+                        }`}
+                      >
                         {sandboxMode ? t(language, "free") : formatCompactMoney(item.cost)}
                       </span>
                     )}
@@ -1169,15 +1208,15 @@ export function BuildDock() {
           </div>
         )}
 
-        {/* Always-Visible Slim 46px Mobile Action Dock */}
-        <div className="pointer-events-auto w-full toon-panel bg-[#fffdf7] rounded-2xl px-2 py-1 flex items-center justify-between gap-1">
+        {/* Always-Visible Slim 46px Mobile Glass Action Bar */}
+        <div className="pointer-events-auto w-full toon-panel bg-white/86 backdrop-blur-xl border border-slate-900/10 rounded-2xl px-2 py-1 flex items-center justify-between gap-1 shadow-lg">
           {/* Compact Floor Stepper + Floor/Plot Drawer Trigger */}
           <div className="flex items-center gap-0.5">
             <button
               type="button"
               disabled={activeFloor <= MIN_FLOOR}
               onClick={() => stepActiveFloor(-1)}
-              className="toon-btn rounded-lg p-1 bg-amber-100 text-slate-900 disabled:opacity-40"
+              className="rounded-lg p-1 bg-slate-900/6 text-slate-700 disabled:opacity-35"
               aria-label="Floor down"
             >
               <ChevronDown className="w-3.5 h-3.5" />
@@ -1185,8 +1224,10 @@ export function BuildDock() {
             <button
               type="button"
               onClick={() => setMobilePanel((p) => (p === "floor" ? "none" : "floor"))}
-              className={`toon-btn rounded-xl px-2 py-1 text-[11px] font-black tabular-nums ${
-                mobilePanel === "floor" ? "bg-sky-400 text-slate-950" : "bg-slate-900 text-white"
+              className={`rounded-xl px-2.5 py-1 text-[11px] font-extrabold tabular-nums transition-colors ${
+                mobilePanel === "floor"
+                  ? "bg-gradient-to-b from-sky-500 to-sky-600 text-white"
+                  : "bg-slate-900 text-amber-300"
               }`}
             >
               {formatFloorLabel(activeFloor)}
@@ -1195,7 +1236,7 @@ export function BuildDock() {
               type="button"
               disabled={activeFloor >= maxUnlockedFloor}
               onClick={() => stepActiveFloor(1)}
-              className="toon-btn rounded-lg p-1 bg-amber-100 text-slate-900 disabled:opacity-40"
+              className="rounded-lg p-1 bg-slate-900/6 text-slate-700 disabled:opacity-35"
               aria-label="Floor up"
             >
               <ChevronUp className="w-3.5 h-3.5" />
@@ -1211,8 +1252,10 @@ export function BuildDock() {
                 setMobilePanel("none");
               }}
               aria-label={t(language, "toolSelect")}
-              className={`toon-btn rounded-xl p-1.5 ${
-                activeTool === "select" ? "bg-amber-300 text-slate-950" : "bg-white text-slate-800"
+              className={`rounded-xl p-1.5 transition-colors ${
+                activeTool === "select"
+                  ? "bg-slate-900 text-white shadow-xs"
+                  : "bg-slate-900/6 text-slate-700"
               }`}
             >
               <MousePointer2 className="w-4 h-4" />
@@ -1220,10 +1263,10 @@ export function BuildDock() {
             <button
               type="button"
               onClick={() => setMobilePanel((p) => (p === "build" ? "none" : "build"))}
-              className={`toon-btn rounded-xl px-2.5 py-1.5 text-[11px] font-black flex items-center gap-1 ${
+              className={`rounded-xl px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1 transition-all ${
                 mobilePanel === "build" || (activeTool !== "select" && activeTool !== "demolish")
-                  ? "bg-amber-300 text-slate-950"
-                  : "bg-emerald-200 text-emerald-950"
+                  ? "bg-gradient-to-b from-indigo-600 to-sky-600 text-white shadow-xs"
+                  : "bg-emerald-500/15 text-emerald-900 border border-emerald-500/25"
               }`}
             >
               <Building2 className="w-3.5 h-3.5" />
@@ -1236,8 +1279,10 @@ export function BuildDock() {
                 setMobilePanel("none");
               }}
               aria-label={t(language, "toolDemolish")}
-              className={`toon-btn rounded-xl p-1.5 ${
-                activeTool === "demolish" ? "bg-rose-400 text-white" : "bg-rose-100 text-rose-900"
+              className={`rounded-xl p-1.5 transition-colors ${
+                activeTool === "demolish"
+                  ? "bg-rose-500 text-white shadow-xs"
+                  : "bg-rose-500/10 text-rose-700"
               }`}
             >
               <Trash2 className="w-4 h-4" />
@@ -1247,7 +1292,7 @@ export function BuildDock() {
               disabled={!canUndo}
               onClick={() => undo()}
               aria-label={t(language, "undoBtn")}
-              className="toon-btn rounded-xl p-1.5 bg-white text-slate-800 disabled:opacity-40"
+              className="rounded-xl p-1.5 bg-slate-900/6 text-slate-700 disabled:opacity-35"
             >
               <Undo2 className="w-4 h-4" />
             </button>
@@ -1258,10 +1303,10 @@ export function BuildDock() {
             type="button"
             onClick={() => setMobilePanel((p) => (p === "view" ? "none" : "view"))}
             aria-label="Camera and overlays"
-            className={`toon-btn rounded-xl px-2 py-1.5 text-[11px] font-black flex items-center gap-1 ${
+            className={`rounded-xl px-2 py-1.5 text-[11px] font-bold flex items-center gap-1 transition-colors ${
               mobilePanel === "view" || overlayMode !== "none"
-                ? "bg-indigo-500 text-white"
-                : "bg-sky-100 text-sky-950"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "bg-sky-500/12 text-sky-900"
             }`}
           >
             <Camera className="w-3.5 h-3.5" />
@@ -1269,45 +1314,44 @@ export function BuildDock() {
         </div>
       </div>
 
-      {/* === DESKTOP ONLY (md+): Full Bottom Dock Container === */}
+      {/* === DESKTOP ONLY (md+): Floating Frosted-Glass Build Studio === */}
       <div className="hidden md:flex fixed bottom-2.5 left-2.5 right-2.5 z-30 pointer-events-none flex-col items-center gap-2 safe-bottom safe-x">
-        {/* Row above dock: Tool Tooltip / Hovered Cell Pill (center) + Overlay & Camera Controls (right) */}
+        {/* Row above dock: Floating Hover Card / Cell Status Pill (center) + Translucent Overlay & Camera Segmented Controls (right) */}
         <div className="w-full flex flex-wrap items-end justify-between gap-1.5 sm:gap-2 px-0.5">
-          {/* Left spacer on wide screens to keep hover pill nicely centered */}
           <div className="hidden lg:block lg:flex-1" />
 
-          {/* Center Info Pill: Dock Hover Card takes priority over Canvas Hover Cell (hidden on tiny phones unless cell hovered) */}
+          {/* Center Floating Info Card */}
           <div className="hidden sm:flex justify-center flex-1 min-w-[200px]">
             {hoveredTip ? (
-              <div className="pointer-events-none toon-panel bg-[#fffdf7] rounded-2xl px-3.5 py-2 max-w-md text-left">
+              <div className="pointer-events-none toon-panel bg-white/88 backdrop-blur-xl border border-slate-900/10 rounded-2xl px-4 py-2.5 max-w-md text-left shadow-[0_14px_34px_-10px_rgba(15,23,42,0.22)]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-extrabold text-xs text-slate-900">{hoveredTip.title}</span>
                   <div className="flex items-center gap-1">
                     {hoveredTip.lockNote && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-black px-1.5 py-0.5 rounded-lg bg-amber-300 border border-slate-900 text-slate-950 whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-900 whitespace-nowrap">
                         <Lock className="w-2.5 h-2.5" />
                         {hoveredTip.lockNote}
                       </span>
                     )}
                     {hoveredTip.meta && (
-                      <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 whitespace-nowrap">
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-800 whitespace-nowrap">
                         {hoveredTip.meta}
                       </span>
                     )}
                   </div>
                 </div>
-                <p className="text-[11px] text-slate-600 leading-snug mt-0.5">{hoveredTip.desc}</p>
+                <p className="text-[11px] text-slate-600 leading-snug mt-1">{hoveredTip.desc}</p>
               </div>
             ) : (
               hoverPill
             )}
           </div>
 
-          {/* Right Floating Cluster: Overlay Mode + Camera Presets (horizontally swipeable on iPhone/mobile!) */}
+          {/* Right Floating Cluster: Overlay Mode + Camera Presets Segmented Controls */}
           <div className="pointer-events-auto flex items-center justify-end gap-1.5 lg:flex-1 max-w-full overflow-x-auto mobile-scroll">
-            {/* Overlay Mode Switcher */}
-            <div className="toon-panel bg-[#fffdf7] rounded-2xl p-1 flex items-center gap-1">
-              <span className="text-[10px] font-extrabold uppercase text-slate-500 pl-1.5 pr-0.5 hidden sm:inline">
+            {/* Overlay Mode Segmented Pill */}
+            <div className="toon-panel bg-white/82 backdrop-blur-xl border border-slate-900/10 rounded-2xl p-1 flex items-center gap-0.5 shadow-sm">
+              <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 pl-2 pr-1 hidden sm:inline">
                 {t(language, "overlayLabel")}
               </span>
               {OVERLAY_OPTIONS.map((opt) => {
@@ -1319,10 +1363,10 @@ export function BuildDock() {
                     onClick={() => setOverlayMode(opt.mode)}
                     aria-label={t(language, opt.labelKey)}
                     aria-pressed={active}
-                    className={`toon-btn rounded-xl px-2 py-1 text-[11px] font-extrabold flex items-center gap-1 ${
+                    className={`rounded-xl px-2 py-1 text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
                       active
-                        ? "bg-indigo-500 text-white"
-                        : "bg-white text-slate-700 hover:bg-slate-100"
+                        ? "bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-xs"
+                        : "bg-transparent text-slate-600 hover:bg-slate-900/6 hover:text-slate-900"
                     }`}
                   >
                     {opt.icon}
@@ -1332,9 +1376,9 @@ export function BuildDock() {
               })}
             </div>
 
-            {/* Camera Angle Presets */}
-            <div className="toon-panel bg-[#fffdf7] rounded-2xl p-1 flex items-center gap-1">
-              <Camera className="w-3.5 h-3.5 text-slate-600 ml-1 hidden sm:block" />
+            {/* Camera Presets Segmented Pill */}
+            <div className="toon-panel bg-white/82 backdrop-blur-xl border border-slate-900/10 rounded-2xl p-1 flex items-center gap-0.5 shadow-sm">
+              <Camera className="w-3.5 h-3.5 text-slate-400 ml-1.5 mr-0.5 hidden sm:block" />
               {CAMERA_OPTIONS.map((cam) => {
                 const active = cameraPreset === cam.preset;
                 return (
@@ -1342,10 +1386,10 @@ export function BuildDock() {
                     key={cam.preset}
                     type="button"
                     onClick={() => setCameraPreset(cam.preset)}
-                    className={`toon-btn rounded-xl px-2 py-1 text-[11px] font-extrabold whitespace-nowrap ${
+                    className={`rounded-xl px-2 py-1 text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer ${
                       active
-                        ? "bg-sky-400 text-slate-950"
-                        : "bg-white text-slate-700 hover:bg-sky-50"
+                        ? "bg-gradient-to-b from-sky-500 to-sky-600 text-white shadow-xs"
+                        : "bg-transparent text-slate-600 hover:bg-slate-900/6 hover:text-slate-900"
                     }`}
                   >
                     {t(language, cam.labelKey)}
@@ -1356,45 +1400,54 @@ export function BuildDock() {
           </div>
         </div>
 
-        {/* Main Cartoon Grouped Build Dock — compact categorized tabs (never overflows screen!) */}
-        <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2.5 py-1.5 max-w-full flex flex-col gap-1.5">
-          {/* Category Folder Tabs */}
-          <div className="flex items-center justify-center gap-1 flex-wrap">
-            {BUILD_CATEGORIES.map((cat) => {
-              const isCatActive = activeCategory === cat.id;
-              const hasActiveToolInCat = activeToolMeta?.group === cat.id;
-              const count = TOOL_ITEMS.filter((i) => i.group === cat.id).length;
-              return (
-                <button
-                  key={`dcat-${cat.id}`}
-                  type="button"
-                  onClick={() => setActiveCategory(cat.id)}
-                  aria-pressed={isCatActive}
-                  className={`toon-btn rounded-xl px-2.5 py-1 text-[11px] font-black flex items-center gap-1.5 whitespace-nowrap ${
-                    isCatActive
-                      ? "bg-amber-300 text-slate-950 ring-2 ring-slate-900"
-                      : hasActiveToolInCat
-                        ? "bg-sky-200 text-slate-950"
-                        : "bg-white text-slate-700 hover:bg-amber-50"
-                  }`}
-                >
-                  {cat.icon}
-                  <span>{t(language, cat.labelKey)}</span>
-                  <span className="text-[9px] font-extrabold px-1 rounded-md bg-slate-900/10 text-slate-700 tabular-nums">
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
+        {/* Main Frosted-Glass Architectural Build Studio Dock */}
+        <div className="pointer-events-auto toon-panel bg-white/84 backdrop-blur-xl border border-slate-900/10 rounded-3xl px-3 py-2 max-w-full flex flex-col gap-2 shadow-[0_18px_44px_-12px_rgba(15,23,42,0.22)]">
+          {/* Sleek Pill Category Tabs */}
+          <div className="flex items-center justify-center">
+            <div className="inline-flex items-center justify-center gap-1 flex-wrap p-1 rounded-2xl bg-slate-900/5 border border-slate-900/6">
+              {BUILD_CATEGORIES.map((cat) => {
+                const isCatActive = activeCategory === cat.id;
+                const hasActiveToolInCat = activeToolMeta?.group === cat.id;
+                const count = TOOL_ITEMS.filter((i) => i.group === cat.id).length;
+                return (
+                  <button
+                    key={`dcat-${cat.id}`}
+                    type="button"
+                    onClick={() => setActiveCategory(cat.id)}
+                    aria-pressed={isCatActive}
+                    className={`rounded-xl px-2.5 py-1 text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer ${
+                      isCatActive
+                        ? "bg-slate-900 text-white shadow-sm"
+                        : hasActiveToolInCat
+                          ? "bg-sky-500/15 text-sky-900 border border-sky-500/25"
+                          : "bg-transparent text-slate-600 hover:bg-white/80 hover:text-slate-900"
+                    }`}
+                  >
+                    {cat.icon}
+                    <span>{t(language, cat.labelKey)}</span>
+                    <span
+                      className={`text-[9px] font-bold px-1.5 py-0.2 rounded-full tabular-nums ${
+                        isCatActive
+                          ? "bg-white/20 text-white"
+                          : "bg-slate-900/8 text-slate-500"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Active Group Tiles + Pinned Core Actions (Select / Demolish / Rotate / Undo) */}
           <div className="max-w-full overflow-x-auto mobile-scroll">
-            <div className="flex items-end gap-2.5 w-max mx-auto">
+            <div className="flex items-end gap-2.5 w-max mx-auto px-0.5">
               {renderGroup("catTools", toolsGroup)}
-              {/* Quick Factorio Authoring Controls: Rotate (R) & Undo (Ctrl+Z) */}
+
+              {/* Quick Authoring Controls: Rotate (R) & Undo (Ctrl+Z) */}
               <div className="flex flex-col gap-1">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 px-1 tabular-nums">
+                <div className="text-[9px] font-bold uppercase tracking-widest text-slate-400 px-1 tabular-nums">
                   {buildRotation * 90}°
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -1402,32 +1455,34 @@ export function BuildDock() {
                     type="button"
                     onClick={toggleBuildRotation}
                     title={`${t(language, "rotateBtn")} (R)`}
-                    className={`toon-btn rounded-xl px-2 py-1.5 flex flex-col items-center justify-center min-w-[48px] text-[10px] font-extrabold ${
+                    className={`toon-btn rounded-2xl px-2 py-2 flex flex-col items-center justify-center min-w-[50px] text-[10px] font-bold transition-all cursor-pointer ${
                       buildRotation !== 0
-                        ? "bg-indigo-400 text-white"
-                        : "bg-white text-slate-800 hover:bg-indigo-50"
+                        ? "bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-sm"
+                        : "bg-white/80 hover:bg-white border border-slate-900/8 text-slate-700 hover:text-slate-950"
                     }`}
                   >
                     <RotateCw className="w-4 h-4" />
-                    <span className="mt-0.5 leading-none">{t(language, "rotateBtn")}</span>
+                    <span className="mt-1 leading-none">{t(language, "rotateBtn")}</span>
                   </button>
                   <button
                     type="button"
                     disabled={!canUndo}
                     onClick={() => undo()}
                     title={`${t(language, "undoBtn")} (Ctrl+Z)`}
-                    className={`toon-btn rounded-xl px-2 py-1.5 flex flex-col items-center justify-center min-w-[48px] text-[10px] font-extrabold ${
+                    className={`toon-btn rounded-2xl px-2 py-2 flex flex-col items-center justify-center min-w-[50px] text-[10px] font-bold transition-all ${
                       canUndo
-                        ? "bg-white text-slate-800 hover:bg-amber-50"
-                        : "bg-slate-100 text-slate-400 cursor-not-allowed opacity-70"
+                        ? "bg-white/80 hover:bg-white border border-slate-900/8 text-slate-700 hover:text-slate-950 cursor-pointer"
+                        : "bg-slate-900/5 border border-transparent text-slate-400 cursor-not-allowed opacity-65"
                     }`}
                   >
                     <Undo2 className="w-4 h-4" />
-                    <span className="mt-0.5 leading-none">{t(language, "undoBtn")}</span>
+                    <span className="mt-1 leading-none">{t(language, "undoBtn")}</span>
                   </button>
                 </div>
               </div>
-              <div className="w-0.5 self-stretch bg-slate-200 rounded-full my-1" />
+
+              <div className="w-px self-stretch bg-slate-900/10 my-1.5" />
+
               {renderGroup(
                 BUILD_CATEGORIES.find((c) => c.id === activeCategory)?.labelKey ?? "catPaths",
                 activeCategoryItems,

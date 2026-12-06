@@ -270,7 +270,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
   return (
     <header className="fixed top-1.5 md:top-2.5 left-1.5 md:left-2.5 right-1.5 md:right-2.5 z-30 pointer-events-none flex flex-col gap-1.5 md:gap-2 safe-top safe-x">
       {/* === COMPACT SINGLE-ROW IPHONE / MOBILE TOPBAR (< md) — leaves 85%+ of 3D tower unobstructed! === */}
-      <div className="flex md:hidden items-center justify-between gap-1 pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2 py-1" ref={mobileMenuRef}>
+      <div className="relative flex h-11 md:hidden items-center justify-between gap-1 pointer-events-auto glass-panel rounded-full px-2" ref={mobileMenuRef}>
         <div className="flex items-center gap-1.5 min-w-0">
           {/* Compact Star / TOWER pill */}
           <button
@@ -340,7 +340,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
 
         {/* Compact Mobile Quick Menu Sheet (drops cleanly under the 44px bar) */}
         {mobileMenuOpen && (
-          <div className="fixed top-14 left-2 right-2 z-50 toon-panel bg-[#fffdf7] rounded-2xl p-3 space-y-2.5 max-h-[72dvh] overflow-y-auto text-xs text-slate-800">
+          <div className="absolute top-full mt-2 left-0 right-0 z-50 glass-panel animate-studio-in rounded-2xl p-3 space-y-2.5 max-h-[72dvh] overflow-y-auto text-xs text-slate-800">
             {/* Live Status Summary Strip */}
             <div className="grid grid-cols-3 gap-1.5 text-center">
               <div className="rounded-xl bg-amber-50 border border-amber-300 py-1 px-1.5">
@@ -517,12 +517,12 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
       </div>
 
       {/* === FULL DESKTOP TOPBAR (md+) — preserved intact! === */}
-      <div className="hidden md:flex w-full flex-wrap items-start justify-between gap-2">
+      <div className="hidden md:flex w-full flex-wrap items-start justify-center gap-1.5">
       {/* Left Cluster: Brand, Stars, Cash */}
-      <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-full">
+      <div className="pointer-events-auto glass-panel rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-full">
         {/* Brand Badge */}
         <div className="flex items-center gap-1.5 pr-1">
-          <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-500 border-2 border-slate-800 flex items-center justify-center text-white shadow-[0_2px_0_#1e293b]">
+          <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-500 border border-slate-800/10 flex items-center justify-center text-white shadow-sm">
             <Building2 className="w-4 h-4" />
           </div>
           <span className="font-extrabold text-sm tracking-tight text-slate-900 hidden sm:inline">
@@ -562,7 +562,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
 
           {/* Clickable Star & VIP Inspection Popover */}
           {starPopoverOpen && (
-            <div className="absolute left-0 top-full mt-2 w-72 max-w-[calc(100vw-2rem)] toon-panel bg-[#fffdf7] rounded-2xl p-3 z-50 text-xs text-slate-800">
+            <div className="absolute left-0 top-full mt-2 w-72 max-w-[calc(100vw-2rem)] glass-panel animate-studio-in rounded-2xl p-3 z-50 text-xs text-slate-800">
               <div className="flex items-center justify-between mb-1.5">
                 <span className="font-extrabold text-slate-900">
                   {t(language, "starRating")} · {stars}★
@@ -581,7 +581,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
                     <span>{t(language, "maxStarReached")}</span>
                   </div>
                   {metrics.towerRating ? (
-                    <div className="bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-300 border-2 border-slate-900 rounded-xl p-2 flex items-center justify-center gap-1.5 font-black text-amber-950 shadow-[0_2px_0_#1e293b]">
+                    <div className="bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-300 border border-slate-900/10 rounded-xl p-2 flex items-center justify-center gap-1.5 font-black text-amber-950 shadow-sm">
                       <span>👑 {t(language, "towerRatingBadge")} · {t(language, "towerRatingUnlocked")}</span>
                     </div>
                   ) : (
@@ -703,7 +703,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
         {metrics.towerRating && (
           <div
             title={t(language, "towerRatingMilestoneHint")}
-            className="rounded-xl px-2.5 py-1 bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 border-2 border-slate-900 ring-1 ring-amber-200/80 text-amber-950 text-xs font-black flex items-center gap-1 shadow-[0_2px_0_#1e293b] whitespace-nowrap"
+            className="rounded-xl px-2.5 py-1 bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 border border-slate-900/10 ring-1 ring-amber-200/80 text-amber-950 text-xs font-black flex items-center gap-1 shadow-sm whitespace-nowrap"
           >
             <span aria-hidden="true">👑</span>
             <span className="tracking-wide">{t(language, "towerRatingBadge")}</span>
@@ -724,7 +724,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
         )}
 
         {/* Cash & Daily Net Cashflow */}
-        <div className="flex items-center gap-1.5 bg-emerald-50 border-2 border-slate-800 rounded-xl px-2.5 py-1">
+        <div className="flex items-center gap-1.5 bg-emerald-50 border border-slate-800/10 rounded-xl px-2.5 py-1">
           <Coins className="w-4 h-4 text-amber-500 shrink-0" />
           <span className="font-extrabold text-sm text-slate-900 tabular-nums">
             {sandboxMode ? t(language, "sandboxUnlimited") : formatMoney(funds)}
@@ -744,7 +744,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
       </div>
 
       {/* Center Cluster: Active Floor, Vitals + Queue Tooltip, Day/Clock/Rush + Speed */}
-      <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-full">
+      <div className="pointer-events-auto glass-panel rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-full">
         {/* Active Floor & Cutaway Quick Badge */}
         <button
           type="button"
@@ -855,7 +855,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
           </button>
 
           {/* Live Queue & Full-Lift Rejections Tooltip */}
-          <div className="invisible opacity-0 group-hover:visible group-hover:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 top-full mt-2 w-60 toon-panel bg-[#fffdf7] rounded-2xl p-2.5 z-50 text-xs text-slate-800 pointer-events-none">
+          <div className="invisible opacity-0 group-hover:visible group-hover:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 top-full mt-2 w-60 glass-panel rounded-2xl p-2.5 z-50 text-xs text-slate-800 pointer-events-none">
             <div className="font-extrabold text-slate-900 mb-1.5 flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-amber-600" />
               <span>{t(language, "liveQueuesTitle")}</span>
@@ -902,7 +902,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
 
         {/* Day, Day-of-Week, Clock, Weekend Badge & Rush Phase */}
         <div
-          className="flex items-center gap-1.5 bg-slate-100 border-2 border-slate-800 rounded-xl px-2 py-0.5"
+          className="flex items-center gap-1.5 bg-slate-100 border border-slate-800/10 rounded-xl px-2 py-0.5"
           title={metrics.isWeekend ? t(language, "weekendBadge") : t(language, "weekdayBadge")}
         >
           <span className="text-xs font-extrabold text-slate-800 tabular-nums whitespace-nowrap">
@@ -949,7 +949,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center gap-1 rounded-xl px-2.5 py-1 bg-gradient-to-r from-red-600 via-rose-500 to-amber-400 border-2 border-slate-900 text-white text-xs font-black tracking-wide animate-pulse shadow-[0_2px_0_#1e293b] whitespace-nowrap"
+            className="flex items-center gap-1 rounded-xl px-2.5 py-1 bg-gradient-to-r from-red-600 via-rose-500 to-amber-400 border border-slate-900/10 text-white text-xs font-black tracking-wide animate-pulse shadow-sm whitespace-nowrap"
           >
             <span>{t(language, "santaFlyingBadge")}</span>
           </div>
@@ -992,7 +992,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
       </div>
 
       {/* Right Cluster: Utility Actions */}
-      <div className="pointer-events-auto toon-panel bg-[#fffdf7] rounded-2xl px-2 py-1.5 flex flex-wrap items-center gap-1.5 max-w-full">
+      <div className="pointer-events-auto glass-panel rounded-2xl px-2 py-1.5 flex flex-wrap items-center gap-1.5 max-w-full">
         {/* Traffic Analytics Toggle */}
         <button
           type="button"
@@ -1071,7 +1071,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
           </button>
 
           {towerMenuOpen && (
-            <div className="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-1.5rem)] toon-panel bg-[#fffdf7] rounded-2xl p-2 z-50 flex flex-col gap-1">
+            <div className="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-1.5rem)] glass-panel animate-studio-in rounded-2xl p-2 z-50 flex flex-col gap-1">
               <button
                 type="button"
                 onClick={() => {
@@ -1154,7 +1154,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
           </button>
 
           {audioPopoverOpen && (
-            <div className="absolute right-0 top-full mt-2 w-60 max-w-[calc(100vw-2rem)] toon-panel bg-[#fffdf7] rounded-2xl p-3 z-50 space-y-2.5 text-xs text-slate-800">
+            <div className="absolute right-0 top-full mt-2 w-60 max-w-[calc(100vw-2rem)] glass-panel animate-studio-in rounded-2xl p-3 z-50 space-y-2.5 text-xs text-slate-800">
               <div className="flex items-center justify-between">
                 <span className="font-extrabold text-slate-900">
                   {t(language, "audioSettings")}
@@ -1247,7 +1247,7 @@ export function TopBar({ onOpenShare }: TopBarProps = {}) {
           <div
             role="alert"
             aria-live="assertive"
-            className="pointer-events-auto toon-panel bg-gradient-to-r from-rose-600 via-red-600 to-rose-600 text-white rounded-2xl px-3.5 py-1.5 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 border-2 border-slate-950 ring-2 ring-rose-400/70 shadow-[0_3px_0_#1e293b] max-w-full"
+            className="pointer-events-auto bg-gradient-to-r from-rose-600 via-red-600 to-rose-600 text-white rounded-2xl px-3.5 py-1.5 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 border-2 border-slate-950 ring-2 ring-rose-400/70 shadow-lg max-w-full"
           >
             <div className="flex items-center gap-1.5 font-black text-xs sm:text-sm tracking-wide animate-pulse">
               <span aria-hidden="true">🔥</span>

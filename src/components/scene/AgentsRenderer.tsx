@@ -23,9 +23,24 @@ import {
 } from "./CartoonMaterials";
 
 // Shared geometries for high-FPS cartoon agents
-const HEAD_GEOM = new THREE.SphereGeometry(0.165, 12, 12);
-const FACE_DECAL_GEOM = new THREE.PlaneGeometry(0.24, 0.24);
-const HAIR_CAP_GEOM = new THREE.SphereGeometry(0.174, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56);
+const HEAD_GEOM = new THREE.SphereGeometry(0.158, 12, 12);
+const FACE_DECAL_GEOM = new THREE.PlaneGeometry(0.23, 0.23);
+const HAIR_CAP_GEOM = new THREE.SphereGeometry(0.162, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.48);
+const HAIR_FRINGE_GEOM = new THREE.BoxGeometry(0.16, 0.04, 0.055);
+const HAIR_BAND_GEOM = new THREE.TorusGeometry(0.132, 0.014, 5, 14);
+const COLLAR_GEOM = new THREE.TorusGeometry(0.082, 0.018, 6, 12);
+const SHOULDER_GEOM = new THREE.SphereGeometry(0.15, 8, 6);
+const CONTACT_SHADOW_GEOM = new THREE.CircleGeometry(0.24, 12);
+const CONTACT_SHADOW_MAT = new THREE.MeshBasicMaterial({
+  color: "#1e293b",
+  transparent: true,
+  opacity: 0.34,
+  depthWrite: false,
+});
+const SHOE_TIP_GEOM = new THREE.BoxGeometry(0.07, 0.026, 0.04);
+const LATCH_GEOM = new THREE.BoxGeometry(0.042, 0.026, 0.016);
+const CASE_HANDLE_GEOM = new THREE.TorusGeometry(0.042, 0.009, 4, 8);
+const BAG_STRAP_GEOM = new THREE.BoxGeometry(0.026, 0.2, 0.028);
 const TORSO_GEOM = new THREE.CylinderGeometry(0.14, 0.17, 0.4, 8);
 const LEG_GEOM = new THREE.BoxGeometry(0.105, 0.3, 0.105);
 const SHOE_GEOM = new THREE.BoxGeometry(0.115, 0.065, 0.165);
@@ -68,8 +83,67 @@ const EXTINGUISHER_GEOM = new THREE.CylinderGeometry(0.055, 0.055, 0.24, 10);
 const EXTINGUISHER_CAP_GEOM = new THREE.SphereGeometry(0.055, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2);
 const EXTINGUISHER_NOZZLE_GEOM = new THREE.BoxGeometry(0.03, 0.03, 0.1);
 
-const WHEEL_GEOM = new THREE.CylinderGeometry(0.22, 0.22, 0.14, 10);
-const HEADLIGHT_GEOM = new THREE.BoxGeometry(0.14, 0.12, 0.08);
+const WHEEL_GEOM = new THREE.CylinderGeometry(0.2, 0.2, 0.12, 12);
+const HUB_GEOM = new THREE.CylinderGeometry(0.085, 0.085, 0.028, 10);
+const HEADLIGHT_GEOM = new THREE.BoxGeometry(0.1, 0.08, 0.07);
+const CAR_UNIT = new THREE.BoxGeometry(1, 1, 1);
+const CAR_SHADOW_GEOM = new THREE.PlaneGeometry(1, 1);
+const BEAM_GEOM = new THREE.ConeGeometry(0.18, 0.86, 7, 1, true);
+const CAR_SHADOW_MAT = new THREE.MeshBasicMaterial({
+  color: "#0f172a",
+  transparent: true,
+  opacity: 0.34,
+  depthWrite: false,
+});
+const CABIN_GLASS = new THREE.MeshStandardMaterial({
+  color: "#0f172a",
+  transparent: true,
+  opacity: 0.72,
+  metalness: 0.55,
+  roughness: 0.12,
+  depthWrite: false,
+});
+const BUMPER_MAT = new THREE.MeshStandardMaterial({
+  color: "#e2e8f0",
+  metalness: 0.72,
+  roughness: 0.28,
+});
+const GRILLE_MAT = new THREE.MeshStandardMaterial({
+  color: "#0f172a",
+  metalness: 0.4,
+  roughness: 0.45,
+});
+const HUB_MAT = new THREE.MeshStandardMaterial({
+  color: "#f8fafc",
+  metalness: 0.8,
+  roughness: 0.22,
+});
+const TIRE_MAT = new THREE.MeshStandardMaterial({
+  color: "#0f172a",
+  roughness: 0.85,
+  metalness: 0.05,
+});
+const TAIL_MAT = new THREE.MeshStandardMaterial({
+  color: "#fb7185",
+  emissive: "#e11d48",
+  emissiveIntensity: 1.45,
+  toneMapped: false,
+});
+const HEADLIGHT_MAT = new THREE.MeshStandardMaterial({
+  color: "#fef9c3",
+  emissive: "#fef08a",
+  emissiveIntensity: 1.1,
+  toneMapped: false,
+});
+const BEAM_MAT = new THREE.MeshBasicMaterial({
+  color: "#fff7d6",
+  transparent: true,
+  opacity: 0,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  side: THREE.DoubleSide,
+  toneMapped: false,
+});
 
 interface OfficeSeatTarget {
   wx: number;
@@ -328,6 +402,15 @@ const PersonMesh = React.memo(function PersonMesh({
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
 
+      {!isSeated && (
+        <mesh
+          geometry={CONTACT_SHADOW_GEOM}
+          material={CONTACT_SHADOW_MAT}
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[0, 0.015, 0]}
+        />
+      )}
+
       {/* Legs (bent seated pose on office swivel chair, or standing upright when walking/waiting) */}
       {isSeated ? (
         <group>
@@ -353,7 +436,12 @@ const PersonMesh = React.memo(function PersonMesh({
           <mesh
             geometry={SHOE_GEOM}
             position={[-0.075, -0.12, 0.24]}
-            material={getToonMaterial("#1e293b")}
+            material={getToonMaterial("#0f172a")}
+          />
+          <mesh
+            geometry={SHOE_TIP_GEOM}
+            position={[-0.075, -0.11, 0.31]}
+            material={getToonMaterial("#e2e8f0")}
           />
           <mesh
             geometry={SEATED_SHIN_GEOM}
@@ -363,7 +451,12 @@ const PersonMesh = React.memo(function PersonMesh({
           <mesh
             geometry={SHOE_GEOM}
             position={[0.075, -0.12, 0.24]}
-            material={getToonMaterial("#1e293b")}
+            material={getToonMaterial("#0f172a")}
+          />
+          <mesh
+            geometry={SHOE_TIP_GEOM}
+            position={[0.075, -0.11, 0.31]}
+            material={getToonMaterial("#e2e8f0")}
           />
           {/* Typing arms + skin-toned cartoon hands reaching forward onto the office keyboard */}
           <group ref={leftArmRef} position={[-0.16, 0.32, 0.16]}>
@@ -401,7 +494,12 @@ const PersonMesh = React.memo(function PersonMesh({
             <mesh
               geometry={SHOE_GEOM}
               position={[0, -0.307, 0.03]}
-              material={getToonMaterial("#1e293b")}
+              material={getToonMaterial("#0f172a")}
+            />
+            <mesh
+              geometry={SHOE_TIP_GEOM}
+              position={[0, -0.3, 0.1]}
+              material={getToonMaterial("#e2e8f0")}
             />
           </group>
           <group ref={rightLegRef} position={[0.075, 0.34, 0]}>
@@ -413,7 +511,12 @@ const PersonMesh = React.memo(function PersonMesh({
             <mesh
               geometry={SHOE_GEOM}
               position={[0, -0.307, 0.03]}
-              material={getToonMaterial("#1e293b")}
+              material={getToonMaterial("#0f172a")}
+            />
+            <mesh
+              geometry={SHOE_TIP_GEOM}
+              position={[0, -0.3, 0.1]}
+              material={getToonMaterial("#e2e8f0")}
             />
           </group>
           {/* Swinging shoulder-pivoted Left & Right Arms with distinct skin-toned cartoon hands! */}
@@ -444,9 +547,23 @@ const PersonMesh = React.memo(function PersonMesh({
         </>
       )}
 
+      {/* Rounded shoulders + slim collar so the miniature reads as a tailored figure */}
+      <mesh
+        geometry={SHOULDER_GEOM}
+        position={[0, isSeated ? 0.46 : 0.64, isSeated ? -0.02 : 0]}
+        scale={[1.15, 0.4, 0.68]}
+        material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
+      />
+      <mesh
+        geometry={COLLAR_GEOM}
+        position={[0, isSeated ? 0.5 : 0.7, isSeated ? -0.01 : 0.01]}
+        rotation={[Math.PI / 2, 0, 0]}
+        material={getToonMaterial(isVip ? "#fef08a" : "#1e293b")}
+      />
+
       {/* Rounded Cartoon Torso (shimmering gold suit for VIP / VIP Inspector) */}
       {isVip ? (
-        <mesh geometry={TORSO_GEOM} position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]}>
+        <mesh geometry={TORSO_GEOM} position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]} scale={[0.92, 1.04, 0.88]}>
           <meshStandardMaterial
             ref={vipSuitMatRef}
             color="#fde047"
@@ -460,6 +577,7 @@ const PersonMesh = React.memo(function PersonMesh({
         <mesh
           geometry={TORSO_GEOM}
           position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]}
+          scale={[0.92, 1.04, 0.88]}
           material={getToonMaterial(person.shirtColor)}
         />
       )}
@@ -483,12 +601,26 @@ const PersonMesh = React.memo(function PersonMesh({
         )}
         {/* Cute cartoon hair cap (hidden when wearing helmet/kerchief/staff cap) */}
         {!isFirefighter && !isHousekeeper && !isSecurityGuard && !isCleaner && (
-          <mesh
-            geometry={HAIR_CAP_GEOM}
-            position={[0, 0.015, -0.012]}
-            rotation={[-0.22, 0, 0]}
-            material={getToonMaterial(hairColor)}
-          />
+          <>
+            <mesh
+              geometry={HAIR_CAP_GEOM}
+              position={[0, 0.03, -0.02]}
+              rotation={[-0.12, 0, 0]}
+              scale={[1.04, 0.86, 1.02]}
+              material={getToonMaterial(hairColor)}
+            />
+            <mesh
+              geometry={HAIR_FRINGE_GEOM}
+              position={[0, 0.03, 0.12]}
+              material={getToonMaterial(hairColor)}
+            />
+            <mesh
+              geometry={HAIR_BAND_GEOM}
+              position={[0, -0.02, 0]}
+              rotation={[Math.PI / 2, 0, 0]}
+              material={getToonMaterial("#1e293b")}
+            />
+          </>
         )}
         {/* Security Guard peaked navy cap + gold emblem */}
         {isSecurityGuard && (
@@ -525,18 +657,28 @@ const PersonMesh = React.memo(function PersonMesh({
 
       {/* Role accessories (briefcase rests beside chair when worker is seated at desk!) */}
       {person.role === "worker" && !isVip && (
-        <mesh
-          geometry={BRIEFCASE_GEOM}
-          position={isSeated ? [0.24, -0.06, -0.02] : [0.21, 0.34, 0.04]}
-          material={getToonMaterial("#78350f")}
-        />
+        <group position={isSeated ? [0.24, -0.06, -0.02] : [0.21, 0.34, 0.04]}>
+          <mesh geometry={BRIEFCASE_GEOM} material={getToonMaterial("#78350f")} />
+          <mesh geometry={LATCH_GEOM} position={[0, 0.02, 0.04]} material={getToonMaterial("#fbbf24")} />
+          <mesh
+            geometry={CASE_HANDLE_GEOM}
+            position={[0, 0.1, 0]}
+            rotation={[Math.PI / 2, 0, 0]}
+            material={getToonMaterial("#44403c")}
+          />
+        </group>
       )}
       {person.role === "shopper" && !isVip && (
-        <mesh
-          geometry={BAG_GEOM}
-          position={[0.21, 0.34, 0.04]}
-          material={getToonMaterial("#f472b6")}
-        />
+        <group position={[0.21, 0.34, 0.04]}>
+          <mesh geometry={BAG_GEOM} material={getToonMaterial("#f472b6")} />
+          <mesh geometry={LATCH_GEOM} position={[0, 0.04, 0.07]} material={getToonMaterial("#fde047")} />
+          <mesh
+            geometry={BAG_STRAP_GEOM}
+            position={[-0.04, 0.16, -0.02]}
+            rotation={[0.15, 0, 0.35]}
+            material={getToonMaterial("#9d174d")}
+          />
+        </group>
       )}
 
       {/* HOUSEKEEPER: crisp white apron with pink pocket, lavender kerchief & mini rolling cart + mop */}
@@ -806,79 +948,153 @@ const CarMesh = React.memo(function CarMesh({
     carRef.current.rotation.y = live.rotationY;
   });
 
-  const headlightIntensity = 0.4 + nightGlow * 1.4;
+  const beamsOn = nightGlow > 0.2;
+  HEADLIGHT_MAT.emissiveIntensity = 0.35 + nightGlow * 1.7;
+  BEAM_MAT.opacity = beamsOn ? 0.1 + nightGlow * 0.32 : 0;
+  const bodyMat = getToonMaterial(car.color);
+  const glassTilt = car.style === "van" ? -0.28 : car.style === "hatch" ? -0.62 : -0.48;
+  const checkerA = getToonMaterial("#0f172a");
+  const checkerB = getToonMaterial("#f8fafc");
 
   return (
     <group ref={carRef} position={[car.x, car.y + 0.24, car.z]} rotation={[0, car.rotationY, 0]}>
-      {/* Main lower chassis (local +X is forward) */}
       <mesh
-        position={[0, dims.h * 0.5, 0]}
-        castShadow
-        receiveShadow
-        material={getToonMaterial(car.color)}
-      >
-        <boxGeometry args={[dims.len, dims.h, dims.w]} />
-      </mesh>
+        geometry={CAR_SHADOW_GEOM}
+        material={CAR_SHADOW_MAT}
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, -0.16, 0]}
+        scale={[dims.len * 1.05, dims.w * 1.35, 1]}
+      />
 
-      {/* Upper cabin roof */}
+      {/* Sculpted lower chassis — local +X is forward */}
       <mesh
-        position={[-0.08, dims.h + dims.roofH * 0.45, 0]}
-        castShadow
-        material={getToonMaterial("#e0f2fe")}
-      >
-        <boxGeometry args={[dims.roofLen, dims.roofH, dims.w - 0.12]} />
-      </mesh>
+        geometry={CAR_UNIT}
+        position={[0, dims.h * 0.32, 0]}
+        scale={[dims.len, dims.h * 0.64, dims.w]}
+        material={bodyMat}
+      />
+      <mesh
+        geometry={CAR_UNIT}
+        position={[dims.len * 0.16, dims.h * 0.62, 0]}
+        rotation={[0, 0, -0.14]}
+        scale={[dims.len * 0.46, dims.h * 0.26, dims.w * 0.92]}
+        material={bodyMat}
+      />
+      <mesh
+        geometry={CAR_UNIT}
+        position={[-dims.len * 0.06, dims.h + dims.roofH * 0.62, 0]}
+        scale={[dims.roofLen * 0.62, dims.roofH * 0.38, dims.w * 0.74]}
+        material={bodyMat}
+      />
 
-      {/* Taxi roof sign */}
+      {/* Sloped panoramic windshield, rear glass, and side glass band */}
+      <mesh
+        geometry={CAR_UNIT}
+        position={[dims.len * 0.16, dims.h + dims.roofH * 0.28, 0]}
+        rotation={[0, 0, glassTilt]}
+        scale={[0.045, dims.roofH * 0.92, dims.w * 0.7]}
+        material={CABIN_GLASS}
+      />
+      <mesh
+        geometry={CAR_UNIT}
+        position={[-dims.len * 0.26, dims.h + dims.roofH * 0.26, 0]}
+        rotation={[0, 0, -glassTilt * 0.7]}
+        scale={[0.04, dims.roofH * 0.72, dims.w * 0.66]}
+        material={CABIN_GLASS}
+      />
+      <mesh
+        geometry={CAR_UNIT}
+        position={[-0.02, dims.h + dims.roofH * 0.3, 0]}
+        scale={[dims.roofLen * 0.72, dims.roofH * 0.42, dims.w * 0.98]}
+        material={CABIN_GLASS}
+      />
+
+      <mesh
+        geometry={CAR_UNIT}
+        position={[dims.len * 0.5 + 0.02, dims.h * 0.22, 0]}
+        scale={[0.07, 0.1, dims.w * 0.94]}
+        material={BUMPER_MAT}
+      />
+      <mesh
+        geometry={CAR_UNIT}
+        position={[-dims.len * 0.5 - 0.01, dims.h * 0.22, 0]}
+        scale={[0.06, 0.09, dims.w * 0.9]}
+        material={BUMPER_MAT}
+      />
+      <mesh
+        geometry={CAR_UNIT}
+        position={[dims.len * 0.49, dims.h * 0.48, 0]}
+        scale={[0.03, 0.12, dims.w * 0.34]}
+        material={GRILLE_MAT}
+      />
+      {[-1, 1].map((side) => (
+        <mesh
+          key={`trim-${side}`}
+          geometry={CAR_UNIT}
+          position={[0, dims.h * 0.58, side * (dims.w / 2 + 0.008)]}
+          scale={[dims.len * 0.72, 0.022, 0.016]}
+          material={BUMPER_MAT}
+        />
+      ))}
+
       {car.style === "taxi" && (
-        <mesh position={[-0.05, dims.h + dims.roofH + 0.08, 0]}>
-          <boxGeometry args={[0.26, 0.12, 0.34]} />
-          <meshStandardMaterial color="#fde047" emissive="#facc15" emissiveIntensity={0.65} />
-        </mesh>
+        <>
+          <mesh geometry={CAR_UNIT} position={[-0.04, dims.h + dims.roofH + 0.08, 0]} scale={[0.28, 0.1, 0.36]}>
+            <meshStandardMaterial color="#fde047" emissive="#facc15" emissiveIntensity={0.7} />
+          </mesh>
+          {[-1, 1].map((side) => (
+            <group key={`check-${side}`} position={[0, dims.h * 0.48, side * (dims.w / 2 + 0.012)]}>
+              {[-0.22, -0.06, 0.1].map((x, i) => (
+                <mesh
+                  key={x}
+                  geometry={CAR_UNIT}
+                  position={[x, 0, 0]}
+                  scale={[0.14, 0.12, 0.018]}
+                  material={i % 2 === 0 ? checkerA : checkerB}
+                />
+              ))}
+            </group>
+          ))}
+        </>
       )}
 
-      {/* 4 chunky wheels */}
       {[
-        [dims.len * 0.3, -dims.w * 0.48],
-        [dims.len * 0.3, dims.w * 0.48],
-        [-dims.len * 0.3, -dims.w * 0.48],
-        [-dims.len * 0.3, dims.w * 0.48],
+        [dims.len * 0.3, -dims.w * 0.5],
+        [dims.len * 0.3, dims.w * 0.5],
+        [-dims.len * 0.3, -dims.w * 0.5],
+        [-dims.len * 0.3, dims.w * 0.5],
       ].map(([wx, wz], idx) => (
         <mesh
           key={idx}
           geometry={WHEEL_GEOM}
-          position={[wx, 0.02, wz]}
+          position={[wx, 0.04, wz]}
           rotation={[Math.PI / 2, 0, 0]}
-          castShadow
-          material={getToonMaterial("#1e293b")}
-        />
-      ))}
-
-      {/* Headlights (+X front) */}
-      {[-dims.w * 0.3, dims.w * 0.3].map((hz, idx) => (
-        <mesh
-          key={`hl-${idx}`}
-          geometry={HEADLIGHT_GEOM}
-          position={[dims.len / 2 + 0.02, dims.h * 0.55, hz]}
+          material={TIRE_MAT}
         >
-          <meshStandardMaterial
-            color="#fef9c3"
-            emissive="#fef08a"
-            emissiveIntensity={headlightIntensity}
-          />
+          <mesh geometry={HUB_GEOM} position={[0, Math.sign(wz) * 0.07, 0]} material={HUB_MAT} />
         </mesh>
       ))}
 
-      {/* Taillights (-X back) */}
-      {[-dims.w * 0.3, dims.w * 0.3].map((hz, idx) => (
-        <mesh
-          key={`tl-${idx}`}
-          geometry={HEADLIGHT_GEOM}
-          position={[-dims.len / 2 - 0.02, dims.h * 0.55, hz]}
-        >
-          <meshStandardMaterial color="#f87171" emissive="#ef4444" emissiveIntensity={0.65} />
-        </mesh>
+      {[-dims.w * 0.28, dims.w * 0.28].map((hz, idx) => (
+        <group key={`hl-${idx}`}>
+          <mesh geometry={HEADLIGHT_GEOM} position={[dims.len / 2 + 0.04, dims.h * 0.42, hz]} material={HEADLIGHT_MAT} />
+          {beamsOn && (
+            <mesh
+              geometry={BEAM_GEOM}
+              material={BEAM_MAT}
+              position={[dims.len / 2 + 0.48, dims.h * 0.4, hz]}
+              rotation={[0, 0, -Math.PI / 2]}
+            />
+          )}
+        </group>
       ))}
+
+      <mesh
+        geometry={CAR_UNIT}
+        position={[-dims.len / 2 - 0.03, dims.h * 0.46, 0]}
+        scale={[0.03, 0.07, dims.w * 0.72]}
+        material={TAIL_MAT}
+      />
     </group>
   );
 }, (prev, next) => (

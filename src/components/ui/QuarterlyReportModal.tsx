@@ -23,10 +23,10 @@ import type { QuarterlyReport, Season } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
 
 const SEASON_HEADER_GRADIENTS: Record<Season, string> = {
-  spring: "from-pink-200 via-rose-200 to-amber-200",
-  summer: "from-amber-300 via-yellow-200 to-sky-200",
-  autumn: "from-orange-300 via-amber-200 to-rose-200",
-  winter: "from-sky-300 via-cyan-200 to-indigo-200",
+  spring: "from-pink-100/85 via-rose-50/80 to-amber-100/75",
+  summer: "from-amber-100/85 via-yellow-50/80 to-sky-100/75",
+  autumn: "from-orange-100/85 via-amber-50/80 to-rose-100/75",
+  winter: "from-sky-100/85 via-cyan-50/80 to-indigo-100/75",
 };
 
 const GRADE_STAMP_STYLES: Record<
@@ -34,29 +34,29 @@ const GRADE_STAMP_STYLES: Record<
   { bg: string; text: string; ring: string }
 > = {
   S: {
-    bg: "bg-gradient-to-br from-amber-300 via-yellow-200 to-amber-400",
+    bg: "bg-gradient-to-br from-amber-300 via-yellow-300 to-amber-400",
     text: "text-amber-950",
-    ring: "ring-amber-400/70",
+    ring: "ring-amber-400/45 shadow-[0_8px_24px_-4px_rgba(251,191,36,0.55)]",
   },
   A: {
-    bg: "bg-gradient-to-br from-emerald-300 via-green-200 to-emerald-400",
+    bg: "bg-gradient-to-br from-emerald-400 via-teal-300 to-emerald-500",
     text: "text-emerald-950",
-    ring: "ring-emerald-400/70",
+    ring: "ring-emerald-400/45 shadow-[0_8px_24px_-4px_rgba(16,185,129,0.45)]",
   },
   B: {
-    bg: "bg-gradient-to-br from-sky-300 via-cyan-200 to-sky-400",
-    text: "text-sky-950",
-    ring: "ring-sky-400/70",
+    bg: "bg-gradient-to-br from-sky-400 via-cyan-300 to-indigo-400",
+    text: "text-slate-950",
+    ring: "ring-sky-400/45 shadow-[0_8px_24px_-4px_rgba(56,189,248,0.45)]",
   },
   C: {
-    bg: "bg-gradient-to-br from-amber-200 via-orange-200 to-amber-300",
+    bg: "bg-gradient-to-br from-amber-300 via-orange-300 to-amber-400",
     text: "text-amber-950",
-    ring: "ring-amber-400/60",
+    ring: "ring-amber-400/40 shadow-[0_8px_20px_-4px_rgba(251,146,60,0.4)]",
   },
   D: {
-    bg: "bg-gradient-to-br from-rose-400 via-red-300 to-rose-500",
+    bg: "bg-gradient-to-br from-rose-500 via-red-400 to-rose-600",
     text: "text-white",
-    ring: "ring-rose-400/70",
+    ring: "ring-rose-400/45 shadow-[0_8px_24px_-4px_rgba(244,63,94,0.45)]",
   },
 };
 
@@ -123,7 +123,7 @@ export function QuarterlyReportModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-md flex items-center justify-center p-4"
       onClick={dismissQuarterlyReport}
     >
       <div
@@ -131,25 +131,25 @@ export function QuarterlyReportModal() {
         ref={dialogRef}
         aria-modal="true"
         aria-labelledby="quarterly-report-title"
-        className="toon-panel bg-[#fffdf7] rounded-3xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden"
+        className="toon-panel animate-studio-in bg-white/88 backdrop-blur-2xl border border-white/60 ring-1 ring-slate-900/10 rounded-3xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Season-Tinted Header */}
+        {/* Season-Tinted Frosted Header */}
         <div
-          className={`px-5 py-3.5 bg-gradient-to-r ${headerGradient} border-b-2 border-slate-800 flex items-center justify-between gap-3`}
+          className={`px-5 py-4 bg-gradient-to-r ${headerGradient} border-b border-slate-900/8 flex items-center justify-between gap-3`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-white border-2 border-slate-800 flex items-center justify-center text-xl shadow-[0_2px_0_#1e293b] shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-white/90 border border-slate-900/10 flex items-center justify-center text-xl shadow-sm shrink-0">
               <span aria-hidden="true">{seasonIcon}</span>
             </div>
             <div className="min-w-0">
               <h2
                 id="quarterly-report-title"
-                className="font-extrabold text-base sm:text-lg text-slate-950 leading-tight truncate"
+                className="font-extrabold text-base sm:text-lg text-slate-900 leading-tight truncate"
               >
                 {t(language, "quarterReportTitle")}
               </h2>
-              <div className="mt-0.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/85 border border-slate-800/40 text-[11px] font-extrabold text-slate-800">
+              <div className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/80 border border-slate-900/10 text-[11px] font-bold text-slate-700">
                 <span>{yearQuarterLabel}</span>
                 <span className="text-slate-400">·</span>
                 <span>
@@ -162,25 +162,25 @@ export function QuarterlyReportModal() {
             type="button"
             onClick={dismissQuarterlyReport}
             aria-label={t(language, "close")}
-            className="toon-btn rounded-xl p-1.5 bg-white text-slate-900 hover:bg-slate-100 shrink-0 cursor-pointer"
+            className="toon-btn rounded-xl p-1.5 bg-white/80 hover:bg-white border border-slate-900/10 text-slate-600 hover:text-slate-950 shrink-0 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Report Body */}
-        <div className="p-5 space-y-4 overflow-y-auto text-xs text-slate-800">
-          {/* Bold Letter Grade Stamp Banner */}
-          <div className="bg-slate-50 border-2 border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+        <div className="p-5 space-y-3.5 overflow-y-auto text-xs text-slate-800">
+          {/* Executive Grade Stamp Banner */}
+          <div className="bg-slate-900/[0.03] border border-slate-900/8 rounded-2xl p-4 flex items-center justify-between gap-3">
             <div className="space-y-1">
-              <div className="inline-flex items-center gap-1 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                <Award className="w-3.5 h-3.5 text-amber-600" />
+              <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <Award className="w-3.5 h-3.5 text-amber-500" />
                 <span>{t(language, "quarterGradeLabel")}</span>
               </div>
-              <div className="text-sm font-black text-slate-900">
+              <div className="text-sm font-extrabold text-slate-900">
                 {yearQuarterLabel} · {seasonLabel}
               </div>
-              <div className="inline-flex items-center gap-1 text-[11px] font-extrabold text-slate-600">
+              <div className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600">
                 {netProfit >= 0 ? (
                   <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
                 ) : (
@@ -193,36 +193,36 @@ export function QuarterlyReportModal() {
               </div>
             </div>
 
-            {/* Tilted Cartoon Letter Grade Stamp */}
+            {/* Glowing Architectural Grade Medallion */}
             <div
               aria-label={`${t(language, "quarterGradeLabel")}: ${grade}`}
-              className={`w-16 h-16 rounded-2xl border-[3px] border-slate-900 ring-4 ${gradeStyle.ring} ${gradeStyle.bg} ${gradeStyle.text} flex items-center justify-center font-black text-4xl leading-none -rotate-6 shadow-[0_3px_0_#1e293b] shrink-0 select-none`}
+              className={`w-16 h-16 rounded-2xl border border-white/60 ring-4 ${gradeStyle.ring} ${gradeStyle.bg} ${gradeStyle.text} flex items-center justify-center font-black text-4xl leading-none -rotate-3 shrink-0 select-none`}
             >
               {grade}
             </div>
           </div>
 
           {/* Financial Ledger */}
-          <div className="bg-emerald-50/75 border-2 border-slate-800 rounded-2xl p-3.5 space-y-2">
-            <div className="flex items-center justify-between text-xs font-extrabold">
+          <div className="bg-emerald-50/55 border border-emerald-500/20 rounded-2xl p-4 space-y-2">
+            <div className="flex items-center justify-between text-xs font-bold">
               <span className="text-slate-600 flex items-center gap-1.5">
                 <Coins className="w-4 h-4 text-amber-500" />
                 <span>{t(language, "quarterIncomeLabel")}</span>
               </span>
-              <span className="text-emerald-700 tabular-nums text-sm">
+              <span className="text-emerald-700 tabular-nums text-sm font-extrabold">
                 +{formatMoney(income)}
               </span>
             </div>
-            <div className="flex items-center justify-between text-xs font-extrabold">
+            <div className="flex items-center justify-between text-xs font-bold">
               <span className="text-slate-600">{t(language, "quarterUpkeepLabel")}</span>
-              <span className="text-rose-700 tabular-nums text-sm">
+              <span className="text-rose-600 tabular-nums text-sm font-extrabold">
                 -{formatMoney(upkeep)}
               </span>
             </div>
-            <div className="pt-2 border-t-2 border-dashed border-slate-300 flex items-center justify-between text-sm font-black">
+            <div className="pt-2 border-t border-emerald-500/20 flex items-center justify-between text-sm font-extrabold">
               <span className="text-slate-900">{t(language, "quarterNetLabel")}</span>
               <span
-                className={`tabular-nums text-base ${
+                className={`tabular-nums text-base font-black ${
                   netProfit >= 0 ? "text-emerald-800" : "text-rose-700"
                 }`}
               >
@@ -235,27 +235,27 @@ export function QuarterlyReportModal() {
           {/* Tower Vitals Grid */}
           <div className="grid grid-cols-3 gap-2">
             {/* Population */}
-            <div className="bg-sky-50 border-2 border-slate-800 rounded-2xl p-2.5 text-center space-y-1">
-              <div className="flex items-center justify-center gap-1 text-[10px] font-extrabold text-slate-600">
+            <div className="bg-sky-50/70 border border-sky-500/20 rounded-2xl p-3 text-center space-y-1">
+              <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600">
                 <Users className="w-3.5 h-3.5 text-sky-600" />
                 <span>{t(language, "quarterPopLabel")}</span>
               </div>
-              <div className="text-lg font-black text-slate-950 tabular-nums">
+              <div className="text-lg font-black text-slate-900 tabular-nums">
                 {population}
               </div>
             </div>
 
             {/* Avg Satisfaction */}
             <div
-              className={`border-2 border-slate-800 rounded-2xl p-2.5 text-center space-y-1 ${
+              className={`border rounded-2xl p-3 text-center space-y-1 ${
                 satRounded >= 72
-                  ? "bg-emerald-50"
+                  ? "bg-emerald-50/70 border-emerald-500/20"
                   : satRounded >= 50
-                    ? "bg-amber-50"
-                    : "bg-rose-50"
+                    ? "bg-amber-50/75 border-amber-500/25"
+                    : "bg-rose-50/75 border-rose-500/25"
               }`}
             >
-              <div className="flex items-center justify-center gap-1 text-[10px] font-extrabold text-slate-600">
+              <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600">
                 <Smile
                   className={`w-3.5 h-3.5 ${
                     satRounded >= 72
@@ -273,7 +273,7 @@ export function QuarterlyReportModal() {
                     ? "text-emerald-800"
                     : satRounded >= 50
                       ? "text-amber-800"
-                      : "text-rose-800"
+                      : "text-rose-700"
                 }`}
               >
                 {satRounded}%
@@ -282,11 +282,13 @@ export function QuarterlyReportModal() {
 
             {/* Vacant Rooms */}
             <div
-              className={`border-2 border-slate-800 rounded-2xl p-2.5 text-center space-y-1 ${
-                vacantCount > 0 ? "bg-rose-50" : "bg-emerald-50"
+              className={`border rounded-2xl p-3 text-center space-y-1 ${
+                vacantCount > 0
+                  ? "bg-rose-50/75 border-rose-500/25"
+                  : "bg-emerald-50/70 border-emerald-500/20"
               }`}
             >
-              <div className="flex items-center justify-center gap-1 text-[10px] font-extrabold text-slate-600">
+              <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600">
                 <AlertTriangle
                   className={`w-3.5 h-3.5 ${
                     vacantCount > 0 ? "text-rose-600" : "text-emerald-600"
@@ -309,9 +311,9 @@ export function QuarterlyReportModal() {
             type="button"
             data-primary-cta="true"
             onClick={dismissQuarterlyReport}
-            className="toon-btn w-full rounded-2xl py-2.5 px-4 bg-gradient-to-r from-amber-300 via-yellow-300 to-amber-400 hover:brightness-105 text-slate-950 font-black text-sm flex items-center justify-center gap-2 cursor-pointer"
+            className="toon-btn w-full rounded-2xl py-2.5 px-4 bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md shadow-indigo-500/25 cursor-pointer"
           >
-            <Sparkles className="w-4 h-4 text-amber-900" />
+            <Sparkles className="w-4 h-4 text-amber-300" />
             <span>{t(language, "quarterContinueBtn")}</span>
           </button>
         </div>

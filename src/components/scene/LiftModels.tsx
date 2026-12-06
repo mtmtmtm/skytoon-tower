@@ -1,12 +1,11 @@
 "use client";
 
-import React, { useCallback, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import { ThreeEvent, useFrame } from "@react-three/fiber";
 import { Edges } from "@react-three/drei";
 import * as THREE from "three";
 import {
   FLOOR_HEIGHT,
-  LIFT_DEFS,
   TILE_SIZE,
   colToWorldX,
   floorToWorldY,
@@ -24,13 +23,208 @@ import {
 } from "./CartoonMaterials";
 
 const EMPTY_WAITING: Record<number, number> = {};
-const LANTERN_TRI_GEOM = new THREE.ConeGeometry(0.085, 0.14, 3);
-// Shared unit hazard-stripe block for Service lift frames & cabin trim (scaled per use)
+
+const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+const UNIT_PLANE = new THREE.PlaneGeometry(1, 1);
+const LANTERN_TRI_GEOM = new THREE.ConeGeometry(0.07, 0.12, 3);
 const HAZARD_BLOCK_GEOM = new THREE.BoxGeometry(1, 1, 1);
+const CABLE_GEOM = new THREE.CylinderGeometry(0.022, 0.022, 1, 6);
+const SHEAVE_GEOM = new THREE.CylinderGeometry(0.26, 0.26, 0.09, 16);
+const STANCHION_GEOM = new THREE.CylinderGeometry(0.026, 0.032, 0.2, 8);
+const STANCHION_CAP_GEOM = new THREE.SphereGeometry(0.038, 8, 6);
+
 const SERVICE_AMBER = "#f59e0b";
 const SERVICE_STEEL = "#475569";
 const SERVICE_DARK = "#1e293b";
 const HAZARD_SEGMENTS = 6;
+
+const ANODIZED = "#0f172a";
+const CHAMPAGNE = "#d97706";
+const CHAMPAGNE_LIT = "#fbbf24";
+const COBALT = "#0284c7";
+const SAPPHIRE = "#38bdf8";
+const BRUSHED_SILVER = "#cbd5e1";
+
+const GLASS_GOLD = new THREE.MeshStandardMaterial({
+  color: "#fde68a",
+  transparent: true,
+  opacity: 0.2,
+  metalness: 0.08,
+  roughness: 0.04,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const GLASS_SAPPHIRE = new THREE.MeshStandardMaterial({
+  color: "#7dd3fc",
+  transparent: true,
+  opacity: 0.18,
+  metalness: 0.12,
+  roughness: 0.04,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const GLASS_STEEL = new THREE.MeshStandardMaterial({
+  color: "#cbd5e1",
+  transparent: true,
+  opacity: 0.26,
+  metalness: 0.28,
+  roughness: 0.18,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const DOOR_GLASS = new THREE.MeshStandardMaterial({
+  color: CARTOON_PALETTE.glassTint,
+  transparent: true,
+  opacity: 0.4,
+  metalness: 0.42,
+  roughness: 0.06,
+  depthWrite: false,
+});
+const SKYLIGHT_GLASS = new THREE.MeshStandardMaterial({
+  color: "#e0f2fe",
+  emissive: "#bae6fd",
+  emissiveIntensity: 0.35,
+  transparent: true,
+  opacity: 0.46,
+  metalness: 0.18,
+  roughness: 0.04,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const QUEUE_GLASS = new THREE.MeshStandardMaterial({
+  color: "#f8fafc",
+  transparent: true,
+  opacity: 0.32,
+  metalness: 0.48,
+  roughness: 0.1,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const CEILING_WARM = new THREE.MeshStandardMaterial({
+  color: "#fffbeb",
+  emissive: "#fde047",
+  emissiveIntensity: 1.35,
+});
+const CEILING_COOL = new THREE.MeshStandardMaterial({
+  color: "#e0f2fe",
+  emissive: SAPPHIRE,
+  emissiveIntensity: 1.2,
+});
+const CEILING_AMBER = new THREE.MeshStandardMaterial({
+  color: "#fef3c7",
+  emissive: SERVICE_AMBER,
+  emissiveIntensity: 1.05,
+});
+const INTERIOR_WARM = new THREE.MeshBasicMaterial({
+  color: "#fde68a",
+  transparent: true,
+  opacity: 0.55,
+  depthWrite: false,
+});
+const INTERIOR_COOL = new THREE.MeshBasicMaterial({
+  color: "#bae6fd",
+  transparent: true,
+  opacity: 0.4,
+  depthWrite: false,
+});
+const INTERIOR_AMBER = new THREE.MeshBasicMaterial({
+  color: "#fcd34d",
+  transparent: true,
+  opacity: 0.38,
+  depthWrite: false,
+});
+const SPEED_RAIL_MAT = new THREE.MeshStandardMaterial({
+  color: SAPPHIRE,
+  emissive: COBALT,
+  emissiveIntensity: 1.85,
+  toneMapped: false,
+});
+const SHEAVE_BRASS = new THREE.MeshStandardMaterial({
+  color: CHAMPAGNE,
+  emissive: "#b45309",
+  emissiveIntensity: 0.22,
+  metalness: 0.78,
+  roughness: 0.28,
+});
+const SHEAVE_STEEL = new THREE.MeshStandardMaterial({
+  color: "#e2e8f0",
+  metalness: 0.84,
+  roughness: 0.22,
+});
+const SPOKE_DARK = new THREE.MeshStandardMaterial({
+  color: "#1e293b",
+  metalness: 0.6,
+  roughness: 0.35,
+});
+const CABLE_MAT = new THREE.MeshStandardMaterial({
+  color: "#94a3b8",
+  metalness: 0.7,
+  roughness: 0.32,
+});
+const LANTERN_UP_ON = new THREE.MeshStandardMaterial({
+  color: "#4ade80",
+  emissive: "#22c55e",
+  emissiveIntensity: 2.1,
+  toneMapped: false,
+});
+const LANTERN_DN_ON = new THREE.MeshStandardMaterial({
+  color: "#fbbf24",
+  emissive: "#f59e0b",
+  emissiveIntensity: 2.1,
+  toneMapped: false,
+});
+const LANTERN_OFF = new THREE.MeshStandardMaterial({
+  color: "#334155",
+  emissive: "#000000",
+  emissiveIntensity: 0,
+});
+const LOAD_TRACK = new THREE.MeshStandardMaterial({
+  color: "#1e293b",
+  metalness: 0.4,
+  roughness: 0.45,
+});
+const LOAD_GREEN = new THREE.MeshStandardMaterial({
+  color: "#4ade80",
+  emissive: "#22c55e",
+  emissiveIntensity: 1.15,
+  toneMapped: false,
+});
+const LOAD_AMBER = new THREE.MeshStandardMaterial({
+  color: "#fbbf24",
+  emissive: "#f59e0b",
+  emissiveIntensity: 1.1,
+  toneMapped: false,
+});
+const LOAD_RED = new THREE.MeshStandardMaterial({
+  color: "#ef4444",
+  emissive: "#dc2626",
+  emissiveIntensity: 1.2,
+  toneMapped: false,
+});
+const WAIT_GREEN = new THREE.MeshBasicMaterial({ color: "#22c55e" });
+const WAIT_AMBER = new THREE.MeshBasicMaterial({ color: "#f59e0b" });
+const WAIT_RED = new THREE.MeshBasicMaterial({ color: "#ef4444" });
+const SLICE_GOLD = new THREE.MeshStandardMaterial({
+  color: CHAMPAGNE_LIT,
+  emissive: CHAMPAGNE,
+  emissiveIntensity: 0.6,
+  transparent: true,
+  opacity: 0.72,
+});
+const SLICE_BLUE = new THREE.MeshStandardMaterial({
+  color: SAPPHIRE,
+  emissive: COBALT,
+  emissiveIntensity: 0.7,
+  transparent: true,
+  opacity: 0.72,
+});
+const SLICE_AMBER = new THREE.MeshStandardMaterial({
+  color: SERVICE_AMBER,
+  emissive: "#d97706",
+  emissiveIntensity: 0.55,
+  transparent: true,
+  opacity: 0.72,
+});
 
 /** Row of alternating amber/black hazard-stripe blocks centered on the origin along X. */
 function HazardStripe({
@@ -86,14 +280,24 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
     () => (shaft.type === "service" ? getBadgeTexture("SVC", SERVICE_AMBER, SERVICE_DARK, "#fef3c7") : null),
     [shaft.type],
   );
+  const selectMat = useMemo(
+    () => new THREE.MeshBasicMaterial({ color: "#7dd3fc", wireframe: true, transparent: true, opacity: 0.75 }),
+    [],
+  );
+  const fullGlowMat = useMemo(
+    () => new THREE.MeshBasicMaterial({ color: "#ef4444", transparent: true, opacity: 0.85 }),
+    [],
+  );
+  useEffect(() => () => {
+    selectMat.dispose();
+    fullGlowMat.dispose();
+  }, [selectMat, fullGlowMat]);
+
   const downPosRef = useRef<{ x: number; y: number } | null>(null);
   const pulleyRef = useRef<THREE.Mesh | null>(null);
-  const selectRef = useRef<THREE.MeshBasicMaterial | null>(null);
-  const fullGlowRef = useRef<THREE.MeshBasicMaterial | null>(null);
-
   const carGroupRef = useRef<THREE.Group | null>(null);
-  const leftDoorRef = useRef<THREE.Mesh | null>(null);
-  const rightDoorRef = useRef<THREE.Mesh | null>(null);
+  const leftDoorRef = useRef<THREE.Group | null>(null);
+  const rightDoorRef = useRef<THREE.Group | null>(null);
   const cableRef = useRef<THREE.Mesh | null>(null);
   const prevStateRef = useRef<string>(shaft.car.state);
   const prevDirRef = useRef<number>(shaft.car.direction || 1);
@@ -101,14 +305,23 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
 
   const isExpress = shaft.type === "express";
   const isService = shaft.type === "service";
-  const accentColor = (LIFT_DEFS[shaft.type] ?? LIFT_DEFS.standard).color;
-  // Service lifts: gunmetal steel cabin & frame with hazard-amber trim
-  const cabinColor = isService ? SERVICE_STEEL : accentColor;
+  const frameColor = isExpress ? BRUSHED_SILVER : isService ? SERVICE_STEEL : CHAMPAGNE;
+  const trimColor = isExpress ? SAPPHIRE : isService ? SERVICE_AMBER : CHAMPAGNE_LIT;
+  const frameMat = getToonMaterial(frameColor);
+  const trimMat = getToonMaterial(trimColor);
+  const darkMat = getToonMaterial(ANODIZED);
+  const shaftGlass = isExpress ? GLASS_SAPPHIRE : isService ? GLASS_STEEL : GLASS_GOLD;
+  const ceilingMat = isExpress ? CEILING_COOL : isService ? CEILING_AMBER : CEILING_WARM;
+  const interiorMat = isExpress ? INTERIOR_COOL : isService ? INTERIOR_AMBER : INTERIOR_WARM;
+  const sheaveMat = isExpress || isService ? SHEAVE_STEEL : SHEAVE_BRASS;
+  const sliceMat = isExpress ? SLICE_BLUE : isService ? SLICE_AMBER : SLICE_GOLD;
+  const cabinColor = isService ? SERVICE_STEEL : isExpress ? "#334155" : "#92400e";
+  const cabinMat = getToonMaterial(cabinColor);
+
   const shaftX = colToWorldX(shaft.col);
   const shaftZ = rowToWorldZ(shaft.row);
   const doorRotY = dirToRotationY(shaft.doorFacing);
 
-  // ALWAYS show the entire lift well and live lift car position regardless of floor slice!
   const visibleMaxFloor = shaft.maxFloor;
   const activeIntersectsShaft =
     cutawayEnabled && activeFloor >= shaft.minFloor && activeFloor <= shaft.maxFloor;
@@ -122,13 +335,13 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
   const carW = wellSize - 0.34;
   const carH = FLOOR_HEIGHT - 0.38;
   const carD = wellSize - 0.34;
+  const midY = baseY + shaftHeight / 2;
 
   useFrame(({ clock }, delta) => {
     const t = clock.getElapsedTime();
     const dt = Math.min(delta, 0.1);
     const car = shaft.car;
 
-    // Trigger subtle damped floor-leveling settle when the cabin brakes to a stop
     if (car.state === "moving" && car.direction !== 0) {
       prevDirRef.current = car.direction;
     }
@@ -141,25 +354,22 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
     if (pulleyRef.current) {
       const vel = car.velocity ?? (car.state === "moving" ? (car.direction || 1) * shaft.speedFloorsPerSec : 0);
       if (Math.abs(vel) > 0.01) {
-        // Hoist pulley spins proportionally to real lift velocity (accelerates up & winds down smoothly!)
         pulleyRef.current.rotation.z -= dt * vel * 2.6;
       }
     }
-    if (selectRef.current && isSelected) {
-      selectRef.current.opacity = 0.55 + Math.sin(t * 5.5) * 0.25;
+    if (isSelected) {
+      selectMat.opacity = 0.45 + Math.sin(t * 5.5) * 0.28;
     }
-    if (fullGlowRef.current && car.isFull) {
-      fullGlowRef.current.opacity = 0.72 + Math.sin(t * 8) * 0.25;
+    if (car.isFull) {
+      fullGlowMat.opacity = 0.72 + Math.sin(t * 8) * 0.25;
     }
 
-    // Damped spring leveling bounce (~0.045 units over 0.3s) for real elevator weight feel
     const settleT = settleClockRef.current;
     const settleOffset =
       settleT < 0.45
         ? Math.sin(settleT * 19) * Math.exp(-settleT * 9.5) * 0.055 * prevDirRef.current
         : 0;
 
-    // Smoothly track single LiftCar position, doors & tension cable
     const carY = floorToWorldY(car.currentFloor) + 0.14 + settleOffset;
     if (carGroupRef.current) {
       carGroupRef.current.position.y = carY;
@@ -181,8 +391,8 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
   });
 
   const car = shaft.car;
-  const capPips = Math.min(car.capacity, 10);
-  const filledPips = Math.round((car.passengerIds.length / Math.max(1, car.capacity)) * capPips);
+  const load = car.passengerIds.length / Math.max(1, car.capacity);
+  const loadMat = car.isFull ? LOAD_RED : load >= 0.65 ? LOAD_AMBER : LOAD_GREEN;
 
   const servedFloors: number[] = [];
   for (let f = shaft.minFloor; f <= visibleMaxFloor; f++) {
@@ -211,6 +421,15 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
     }
   };
 
+  const trackW = carW * 0.72;
+  const fillW = trackW * load;
+  const post: [number, number][] = [
+    [-halfWell + 0.07, -halfWell + 0.07],
+    [halfWell - 0.07, -halfWell + 0.07],
+    [-halfWell + 0.07, halfWell - 0.07],
+    [halfWell - 0.07, halfWell - 0.07],
+  ];
+
   return (
     <group
       position={[shaftX, 0, shaftZ]}
@@ -218,110 +437,157 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
     >
-      {/* 4 vertical corner guide posts */}
-      {[
-        [-halfWell + 0.08, -halfWell + 0.08],
-        [halfWell - 0.08, -halfWell + 0.08],
-        [-halfWell + 0.08, halfWell - 0.08],
-        [halfWell - 0.08, halfWell - 0.08],
-      ].map(([px, pz], idx) => (
+      {post.map(([px, pz], idx) => (
         <mesh
           key={idx}
-          position={[px, baseY + shaftHeight / 2, pz]}
-          castShadow
-          material={getToonMaterial(isService ? SERVICE_AMBER : "#334155")}
-        >
-          <boxGeometry args={[isService ? 0.16 : 0.13, shaftHeight, isService ? 0.16 : 0.13]} />
-        </mesh>
+          geometry={UNIT_BOX}
+          position={[px, midY, pz]}
+          scale={[0.09, shaftHeight, 0.09]}
+          material={frameMat}
+        />
       ))}
-
-      {/* Back solid shaft wall (-Z in local space, opposite doorway +Z) */}
-      <mesh
-        position={[0, baseY + shaftHeight / 2, -halfWell + 0.05]}
-        receiveShadow
-        material={getToonMaterial(isExpress ? "#1e3a5f" : isService ? "#334155" : "#475569")}
-      >
-        <boxGeometry args={[wellSize, shaftHeight, 0.1]} />
-      </mesh>
-
-      {/* Side frosted glass panels so lift car is clearly visible from bird's-eye angle */}
-      {[-halfWell + 0.04, halfWell - 0.04].map((sx, idx) => (
-        <mesh key={idx} position={[sx, baseY + shaftHeight / 2, 0]}>
-          <boxGeometry args={[0.06, shaftHeight, wellSize - 0.16]} />
-          <meshStandardMaterial
-            color={isExpress ? "#7dd3fc" : isService ? "#94a3b8" : "#fde68a"}
-            transparent
-            opacity={0.18}
-            depthWrite={false}
-          />
-        </mesh>
-      ))}
-
-      {/* Pit floor pad */}
-      <mesh
-        position={[0, baseY + 0.06, 0]}
-        receiveShadow
-        material={getToonMaterial("#334155")}
-      >
-        <boxGeometry args={[wellSize, 0.12, wellSize]} />
-      </mesh>
-
-      {/* Top motor penthouse with crisp comic ink outlines — ALWAYS visible */}
-      <group position={[0, topY, 0]}>
+      {post.map(([px, pz], idx) => (
         <mesh
+          key={`cap-${idx}`}
+          geometry={UNIT_BOX}
+          position={[px, midY, pz]}
+          scale={[0.045, shaftHeight, 0.045]}
+          material={trimMat}
+        />
+      ))}
+
+      {isExpress &&
+        [-1, 1].map((side) => (
+          <mesh
+            key={`rail-${side}`}
+            geometry={UNIT_BOX}
+            position={[side * (halfWell - 0.12), midY, halfWell - 0.08]}
+            scale={[0.04, shaftHeight * 0.985, 0.035]}
+            material={SPEED_RAIL_MAT}
+          />
+        ))}
+
+      {isService ? (
+        <mesh
+          geometry={UNIT_BOX}
+          position={[0, midY, -halfWell + 0.05]}
+          scale={[wellSize, shaftHeight, 0.08]}
+          material={getToonMaterial("#334155")}
+        />
+      ) : (
+        <mesh
+          geometry={UNIT_BOX}
+          position={[0, midY, -halfWell + 0.04]}
+          scale={[wellSize - 0.16, shaftHeight - 0.08, 0.04]}
+          material={shaftGlass}
+        />
+      )}
+
+      {[-halfWell + 0.04, halfWell - 0.04].map((sx, idx) => (
+        <group key={`side-${idx}`}>
+          <mesh
+            geometry={UNIT_BOX}
+            position={[sx, midY, 0]}
+            scale={[0.035, shaftHeight - 0.06, wellSize - 0.22]}
+            material={shaftGlass}
+          />
+          <mesh
+            geometry={UNIT_BOX}
+            position={[sx, midY, 0]}
+            scale={[0.05, 0.035, wellSize - 0.18]}
+            material={trimMat}
+          />
+        </group>
+      ))}
+
+      <mesh
+        geometry={UNIT_BOX}
+        position={[0, baseY + 0.05, 0]}
+        scale={[wellSize, 0.1, wellSize]}
+        material={darkMat}
+      />
+      <mesh
+        geometry={UNIT_BOX}
+        position={[0, baseY + 0.11, 0]}
+        scale={[wellSize - 0.28, 0.025, wellSize - 0.28]}
+        material={trimMat}
+      />
+
+      <group position={[0, topY, 0]}>
+        <mesh geometry={UNIT_BOX} position={[0, 0.05, 0]} scale={[wellSize + 0.18, 0.1, wellSize + 0.18]} material={frameMat}>
+          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+        </mesh>
+        {post.map(([px, pz], idx) => (
+          <mesh
+            key={`ph-${idx}`}
+            geometry={UNIT_BOX}
+            position={[px, 0.36, pz]}
+            scale={[0.07, 0.52, 0.07]}
+            material={frameMat}
+          />
+        ))}
+        <mesh
+          geometry={UNIT_BOX}
           position={[0, 0.34, 0]}
-          castShadow
-          material={getToonMaterial(accentColor)}
+          scale={[wellSize - 0.22, 0.46, wellSize - 0.22]}
+          material={shaftGlass}
+        />
+        <mesh
+          geometry={UNIT_BOX}
+          position={[0, 0.6, 0]}
+          scale={[wellSize + 0.06, 0.045, wellSize + 0.06]}
+          material={darkMat}
+        />
+        <mesh
+          geometry={UNIT_BOX}
+          position={[0, 0.66, 0]}
+          scale={[wellSize - 0.34, 0.035, wellSize - 0.34]}
+          material={SKYLIGHT_GLASS}
+        />
+        <mesh
+          ref={pulleyRef}
+          geometry={SHEAVE_GEOM}
+          material={sheaveMat}
+          position={[0, 0.34, 0.02]}
+          rotation={[Math.PI / 2, 0, 0]}
         >
-          <boxGeometry args={[wellSize + 0.12, 0.68, wellSize + 0.12]} />
-          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+          {[0, Math.PI / 2].map((rot) => (
+            <mesh
+              key={rot}
+              geometry={UNIT_BOX}
+              material={SPOKE_DARK}
+              rotation={[0, rot, 0]}
+              scale={[0.4, 0.028, 0.04]}
+            />
+          ))}
         </mesh>
-        <mesh position={[0, 0.72, 0]} material={getToonMaterial("#1e293b")}>
-          <boxGeometry args={[wellSize - 0.25, 0.12, wellSize - 0.25]} />
-          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-        </mesh>
-        {/* Service lift: hazard-striped penthouse band + crisp "SVC" shaft badge */}
+        <mesh
+          geometry={UNIT_BOX}
+          position={[wellSize * 0.28, 0.3, -0.08]}
+          scale={[0.22, 0.18, 0.2]}
+          material={darkMat}
+        />
         {isService && (
           <>
             <HazardStripe
               length={wellSize + 0.16}
-              height={0.14}
-              depth={0.04}
-              position={[0, 0.1, (wellSize + 0.12) / 2 + 0.02]}
+              height={0.1}
+              depth={0.035}
+              position={[0, 0.12, (wellSize + 0.12) / 2 + 0.02]}
             />
             {svcBadgeTex && (
-              <sprite position={[0, 1.22, 0]} scale={[1.1, 0.5, 1]}>
+              <sprite position={[0, 0.92, 0]} scale={[1.1, 0.5, 1]}>
                 <spriteMaterial map={svcBadgeTex} transparent depthTest={false} />
               </sprite>
             )}
           </>
         )}
-        {/* Spinning hoist pulley */}
-        <mesh
-          ref={pulleyRef}
-          position={[0, 0.34, halfWell - 0.04]}
-          rotation={[Math.PI / 2, 0, 0]}
-          material={getToonMaterial("#f8fafc")}
-        >
-          <cylinderGeometry args={[0.24, 0.24, 0.12, 12]} />
-        </mesh>
       </group>
 
-      {/* Subtle floor-slice ring where the full shaft intersects activeFloor */}
       {activeIntersectsShaft && (
-        <mesh position={[0, floorToWorldY(activeFloor) + 0.08, 0]}>
-          <boxGeometry args={[wellSize + 0.14, 0.08, wellSize + 0.14]} />
-          <meshStandardMaterial
-            color={accentColor}
-            emissive={accentColor}
-            emissiveIntensity={0.55}
-            transparent
-            opacity={0.75}
-          />
-        </mesh>
+        <mesh geometry={UNIT_BOX} position={[0, floorToWorldY(activeFloor) + 0.08, 0]} scale={[wellSize + 0.12, 0.05, wellSize + 0.12]} material={sliceMat} />
       )}
 
-      {/* Per-floor doorway thresholds, directional hall lanterns (▲ / ▼), queue mats & pressure bar */}
       {servedFloors.map((f) => {
         const fy = floorToWorldY(f);
         const waiting = waitingByFloor[f] ?? 0;
@@ -341,253 +607,200 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
             (car.targetFloor === null || car.targetFloor <= f)) ||
             (car.state === "doors_open" && isAtFloor));
 
+        const queueMat = getToonMaterial(
+          waiting >= car.capacity ? "#fecaca" : isExpress ? "#e0f2fe" : isService ? "#e2e8f0" : "#fef3c7",
+        );
+        const waitMat = waiting >= car.capacity ? WAIT_RED : waiting >= 3 ? WAIT_AMBER : WAIT_GREEN;
+
         return (
           <group key={f} position={[0, fy, 0]}>
-            {/* Doorway threshold sill facing +Z */}
             <mesh
-              position={[0, 0.08, halfWell - 0.04]}
-              material={getToonMaterial(accentColor)}
-            >
-              <boxGeometry args={[wellSize - 0.12, 0.1, 0.18]} />
-            </mesh>
-
-            {/* Service lift: gunmetal header beam with hazard-amber stripes framing each landing */}
+              geometry={UNIT_BOX}
+              position={[0, 0.07, halfWell - 0.05]}
+              scale={[wellSize - 0.18, 0.07, 0.14]}
+              material={trimMat}
+            />
+            <mesh
+              geometry={UNIT_BOX}
+              position={[0, FLOOR_HEIGHT - 0.08, halfWell - 0.04]}
+              scale={[wellSize - 0.04, 0.07, 0.08]}
+              material={isService ? getToonMaterial(SERVICE_STEEL) : frameMat}
+            />
             {isService && (
-              <>
-                <mesh
-                  position={[0, FLOOR_HEIGHT - 0.1, halfWell - 0.02]}
-                  material={getToonMaterial(SERVICE_STEEL)}
-                >
-                  <boxGeometry args={[wellSize, 0.16, 0.12]} />
-                </mesh>
-                <HazardStripe
-                  length={wellSize - 0.1}
-                  height={0.1}
-                  depth={0.03}
-                  position={[0, FLOOR_HEIGHT - 0.1, halfWell + 0.055]}
-                />
-              </>
+              <HazardStripe
+                length={wellSize - 0.12}
+                height={0.07}
+                depth={0.028}
+                position={[0, FLOOR_HEIGHT - 0.08, halfWell + 0.02]}
+              />
             )}
 
-            {/* Hall Lantern Header Box with crisp ▲ / ▼ directional indicators */}
-            <group position={[0, FLOOR_HEIGHT - 0.42, halfWell + 0.07]}>
-              <mesh material={getToonMaterial("#1e293b")}>
-                <boxGeometry args={[0.62, 0.24, 0.08]} />
-              </mesh>
-              {/* ▲ UP Lantern */}
+            <group position={[0, FLOOR_HEIGHT - 0.26, halfWell + 0.015]}>
+              <mesh geometry={UNIT_BOX} scale={[0.7, 0.16, 0.04]} material={darkMat} />
               <mesh
                 geometry={LANTERN_TRI_GEOM}
-                position={[-0.14, 0.01, 0.06]}
-                rotation={[0, 0, 0]}
-              >
-                <meshStandardMaterial
-                  color={approachingUp ? "#4ade80" : "#334155"}
-                  emissive={approachingUp ? "#22c55e" : "#000000"}
-                  emissiveIntensity={approachingUp ? 1.8 : 0}
-                />
-              </mesh>
-              {/* ▼ DOWN Lantern */}
+                position={[-0.15, 0.01, 0.018]}
+                material={approachingUp ? LANTERN_UP_ON : LANTERN_OFF}
+              />
               <mesh
                 geometry={LANTERN_TRI_GEOM}
-                position={[0.14, -0.01, 0.06]}
+                position={[0.15, -0.01, 0.018]}
                 rotation={[0, 0, Math.PI]}
-              >
-                <meshStandardMaterial
-                  color={approachingDown ? "#fbbf24" : "#334155"}
-                  emissive={approachingDown ? "#f59e0b" : "#000000"}
-                  emissiveIntensity={approachingDown ? 1.8 : 0}
-                />
-              </mesh>
+                material={approachingDown ? LANTERN_DN_ON : LANTERN_OFF}
+              />
             </group>
 
-            {/* Queue runway carpet extending out in front of the lift doors (+Z) */}
             {showMat && (
-              <group position={[0, 0.17, halfWell + 0.92]}>
+              <group position={[0, 0.02, halfWell + 0.88]}>
                 <mesh
+                  geometry={UNIT_PLANE}
                   rotation={[-Math.PI / 2, 0, 0]}
-                  receiveShadow
-                  material={getToonMaterial(
-                    waiting >= car.capacity
-                      ? "#fecaca"
-                      : isExpress
-                        ? "#e0f2fe"
-                        : isService
-                          ? "#cbd5e1"
-                          : "#fef3c7",
-                  )}
-                >
-                  <planeGeometry args={[TILE_SIZE * 0.62, 1.55]} />
-                </mesh>
-                {/* Stanchion lane rails flanking the queue line */}
-                {[-TILE_SIZE * 0.31, TILE_SIZE * 0.31].map((rx, idx) => (
-                  <mesh
-                    key={idx}
-                    position={[rx, 0.14, 0]}
-                    material={getToonMaterial(accentColor)}
-                  >
-                    <boxGeometry args={[0.05, 0.22, 1.4]} />
-                  </mesh>
+                  scale={[TILE_SIZE * 0.56, 1.42, 1]}
+                  material={queueMat}
+                />
+                {[-1, 1].map((side) => (
+                  <group key={side} position={[side * TILE_SIZE * 0.28, 0, 0]}>
+                    {[-0.58, 0.58].map((z) => (
+                      <group key={z} position={[0, 0.1, z]}>
+                        <mesh geometry={STANCHION_GEOM} material={darkMat} />
+                        <mesh geometry={STANCHION_CAP_GEOM} position={[0, 0.11, 0]} material={trimMat} />
+                      </group>
+                    ))}
+                    <mesh
+                      geometry={UNIT_BOX}
+                      position={[0, 0.16, 0]}
+                      scale={[0.018, 0.14, 1.16]}
+                      material={QUEUE_GLASS}
+                    />
+                  </group>
                 ))}
               </group>
             )}
 
-            {/* Waiting crowd pressure bar above hall lantern */}
             {waiting > 0 && (
-              <mesh position={[0, FLOOR_HEIGHT - 0.16, halfWell + 0.08]}>
-                <boxGeometry
-                  args={[Math.min(wellSize - 0.3, 0.35 + waiting * 0.14), 0.14, 0.1]}
-                />
-                <meshBasicMaterial
-                  color={waiting >= car.capacity ? "#ef4444" : waiting >= 3 ? "#f59e0b" : "#22c55e"}
-                />
-              </mesh>
+              <mesh
+                geometry={UNIT_BOX}
+                position={[0, FLOOR_HEIGHT - 0.12, halfWell + 0.06]}
+                scale={[Math.min(wellSize - 0.36, 0.32 + waiting * 0.12), 0.07, 0.045]}
+                material={waitMat}
+              />
             )}
           </group>
         );
       })}
 
-      {/* Tension cable from shaft top to single car — ALWAYS visible */}
-      <mesh ref={cableRef} position={[0, baseY + 1, 0]}>
-        <cylinderGeometry args={[0.035, 0.035, 1, 6]} />
-        <meshBasicMaterial color="#94a3b8" />
-      </mesh>
+      <mesh ref={cableRef} geometry={CABLE_GEOM} material={CABLE_MAT} position={[0, baseY + 1, 0]} />
 
-      {/* Strictly ONE Lift Car per Lift Well — ALWAYS visible at its live floor position */}
       <group ref={carGroupRef} position={[0, floorToWorldY(car.currentFloor) + 0.14, 0]}>
-          {/* Cabin floor */}
-          <mesh position={[0, 0.06, 0]} castShadow material={getToonMaterial("#334155")}>
-            <boxGeometry args={[carW, 0.12, carD]} />
-          </mesh>
+        <mesh geometry={UNIT_BOX} position={[0, 0.05, 0]} scale={[carW, 0.1, carD]} material={darkMat} />
+        <mesh geometry={UNIT_BOX} position={[0, 0.11, 0]} scale={[carW - 0.18, 0.02, carD - 0.18]} material={trimMat} />
 
-          {/* Cabin back & side walls with crisp comic ink outlines */}
-          <mesh
-            position={[0, carH / 2, -carD / 2 + 0.06]}
-            castShadow
-            material={getToonMaterial(cabinColor)}
-          >
-            <boxGeometry args={[carW, carH, 0.1]} />
-            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-          </mesh>
-          {[-carW / 2 + 0.05, carW / 2 - 0.05].map((sx, idx) => (
+        <mesh
+          geometry={UNIT_BOX}
+          position={[0, carH / 2, -carD / 2 + 0.05]}
+          scale={[carW, carH, 0.07]}
+          material={cabinMat}
+        >
+          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+        </mesh>
+        <mesh
+          geometry={UNIT_PLANE}
+          position={[0, carH * 0.55, -carD / 2 + 0.1]}
+          scale={[carW * 0.72, carH * 0.5, 1]}
+          material={interiorMat}
+        />
+
+        {[-1, 1].map((side) => (
+          <group key={`cab-${side}`}>
             <mesh
-              key={idx}
-              position={[sx, carH / 2, 0]}
-              castShadow
-              material={getToonMaterial(cabinColor)}
-            >
-              <boxGeometry args={[0.09, carH, carD - 0.12]} />
-              <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-            </mesh>
-          ))}
+              geometry={UNIT_BOX}
+              position={[side * (carW / 2 - 0.035), carH / 2, 0]}
+              scale={[0.05, carH, carD - 0.1]}
+              material={frameMat}
+            />
+            <mesh
+              geometry={UNIT_BOX}
+              position={[side * (carW / 2 - 0.02), carH / 2, 0]}
+              scale={[0.02, carH - 0.28, carD - 0.36]}
+              material={shaftGlass}
+            />
+          </group>
+        ))}
 
-          {/* Service cabin: hazard-amber kick-plate trim on back wall & amber roof rail */}
-          {isService && (
-            <>
-              <HazardStripe
-                length={carW - 0.1}
-                height={0.16}
-                depth={0.03}
-                position={[0, 0.24, -carD / 2 + 0.125]}
-              />
-              <mesh position={[0, carH + 0.02, 0]} material={getToonMaterial(SERVICE_AMBER)}>
-                <boxGeometry args={[carW + 0.1, 0.05, carD + 0.1]} />
-              </mesh>
-            </>
-          )}
+        {isService && (
+          <>
+            <HazardStripe
+              length={carW - 0.12}
+              height={0.1}
+              depth={0.025}
+              position={[0, 0.22, -carD / 2 + 0.1]}
+            />
+            <mesh geometry={UNIT_BOX} position={[0, carH + 0.02, 0]} scale={[carW + 0.06, 0.035, carD + 0.06]} material={trimMat} />
+          </>
+        )}
 
-          {/* Illuminated cabin ceiling */}
+        <mesh
+          geometry={UNIT_BOX}
+          position={[0, carH - 0.05, 0]}
+          scale={[carW + 0.04, 0.08, carD + 0.04]}
+          material={darkMat}
+        >
+          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+        </mesh>
+        <mesh
+          geometry={UNIT_BOX}
+          position={[0, carH - 0.1, 0]}
+          scale={[carW * 0.62, 0.035, carD * 0.42]}
+          material={ceilingMat}
+        />
+
+        <group ref={leftDoorRef} position={[-carW * 0.23, carH / 2, carD / 2 - 0.02]}>
+          <mesh geometry={UNIT_BOX} scale={[carW * 0.44, carH - 0.26, 0.04]} material={DOOR_GLASS} />
+          <mesh geometry={UNIT_BOX} position={[-carW * 0.2, 0, 0]} scale={[0.028, carH - 0.22, 0.06]} material={trimMat} />
+          <mesh geometry={UNIT_BOX} position={[carW * 0.2, 0, 0]} scale={[0.022, carH - 0.22, 0.055]} material={trimMat} />
+          <mesh geometry={UNIT_BOX} position={[0, (carH - 0.26) / 2 - 0.01, 0]} scale={[carW * 0.44, 0.028, 0.055]} material={trimMat} />
+        </group>
+        <group ref={rightDoorRef} position={[carW * 0.23, carH / 2, carD / 2 - 0.02]}>
+          <mesh geometry={UNIT_BOX} scale={[carW * 0.44, carH - 0.26, 0.04]} material={DOOR_GLASS} />
+          <mesh geometry={UNIT_BOX} position={[carW * 0.2, 0, 0]} scale={[0.028, carH - 0.22, 0.06]} material={trimMat} />
+          <mesh geometry={UNIT_BOX} position={[-carW * 0.2, 0, 0]} scale={[0.022, carH - 0.22, 0.055]} material={trimMat} />
+          <mesh geometry={UNIT_BOX} position={[0, (carH - 0.26) / 2 - 0.01, 0]} scale={[carW * 0.44, 0.028, 0.055]} material={trimMat} />
+        </group>
+
+        <mesh
+          geometry={UNIT_BOX}
+          position={[0, carH + 0.08, carD / 2 + 0.01]}
+          scale={[trackW, 0.05, 0.04]}
+          material={LOAD_TRACK}
+        />
+        {fillW > 0.02 && (
           <mesh
-            position={[0, carH - 0.07, 0]}
-            castShadow
-            material={getToonMaterial("#1e293b")}
-          >
-            <boxGeometry args={[carW + 0.06, 0.14, carD + 0.06]} />
-            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-          </mesh>
-          <mesh position={[0, carH - 0.16, 0]}>
-            <boxGeometry args={[carW - 0.35, 0.06, carD - 0.35]} />
-            <meshStandardMaterial
-              color="#fef9c3"
-              emissive="#fde047"
-              emissiveIntensity={0.85}
-            />
-          </mesh>
+            geometry={UNIT_BOX}
+            position={[-trackW / 2 + fillW / 2, carH + 0.08, carD / 2 + 0.03]}
+            scale={[fillW, 0.034, 0.045]}
+            material={loadMat}
+          />
+        )}
 
-          {/* Sliding glass front doors (+Z) */}
-          <mesh ref={leftDoorRef} position={[-carW * 0.23, carH / 2, carD / 2 - 0.04]}>
-            <boxGeometry args={[carW * 0.45, carH - 0.22, 0.07]} />
-            <meshStandardMaterial
-              color={CARTOON_PALETTE.glassTint}
-              transparent
-              opacity={0.62}
-              metalness={0.1}
-              roughness={0.2}
-            />
-          </mesh>
-          <mesh ref={rightDoorRef} position={[carW * 0.23, carH / 2, carD / 2 - 0.04]}>
-            <boxGeometry args={[carW * 0.45, carH - 0.22, 0.07]} />
-            <meshStandardMaterial
-              color={CARTOON_PALETTE.glassTint}
-              transparent
-              opacity={0.62}
-              metalness={0.1}
-              roughness={0.2}
-            />
-          </mesh>
-
-          {/* Capacity pips along cabin roof front */}
-          {Array.from({ length: capPips }).map((_, i) => {
-            const px = ((i - (capPips - 1) / 2) / Math.max(1, capPips)) * (carW - 0.28);
-            const lit = i < filledPips;
-            return (
-              <mesh key={i} position={[px, carH + 0.08, carD / 2 - 0.04]}>
-                <boxGeometry args={[0.13, 0.13, 0.13]} />
-                <meshBasicMaterial
-                  color={
-                    car.isFull
-                      ? "#ef4444"
-                      : lit
-                        ? "#22c55e"
-                        : "#475569"
-                  }
-                />
-              </mesh>
-            );
-          })}
-
-          {/* Bright coral-red FULL beacon & billboard when cabin is at capacity */}
-          {car.isFull && (
-            <group position={[0, carH + 0.36, 0]}>
-              <mesh>
-                <boxGeometry args={[carW * 0.85, 0.14, carD * 0.85]} />
-                <meshBasicMaterial
-                  ref={fullGlowRef}
-                  color="#ef4444"
-                  transparent
-                  opacity={0.85}
-                />
-              </mesh>
-              {fullBadgeTex && (
-                <sprite position={[0, 0.38, 0]} scale={[1.25, 0.56, 1]}>
-                  <spriteMaterial map={fullBadgeTex} transparent depthTest={false} />
-                </sprite>
-              )}
-            </group>
-          )}
+        {car.isFull && (
+          <group position={[0, carH + 0.28, 0]}>
+            <mesh geometry={UNIT_BOX} scale={[carW * 0.78, 0.08, carD * 0.7]} material={fullGlowMat} />
+            {fullBadgeTex && (
+              <sprite position={[0, 0.32, 0]} scale={[1.25, 0.56, 1]}>
+                <spriteMaterial map={fullBadgeTex} transparent depthTest={false} />
+              </sprite>
+            )}
+          </group>
+        )}
       </group>
 
-      {/* Pulsing selection highlight */}
       {isSelected && (
-        <mesh position={[0, baseY + shaftHeight / 2, 0]}>
-          <boxGeometry args={[wellSize + 0.26, shaftHeight + 0.22, wellSize + 0.26]} />
-          <meshBasicMaterial
-            ref={selectRef}
-            color="#38bdf8"
-            wireframe
-            transparent
-            opacity={0.75}
-          />
-        </mesh>
+        <mesh
+          geometry={UNIT_BOX}
+          position={[0, midY, 0]}
+          scale={[wellSize + 0.22, shaftHeight + 0.16, wellSize + 0.22]}
+          material={selectMat}
+        />
       )}
     </group>
   );
@@ -614,7 +827,6 @@ export function LiftModels() {
     [demolishAt],
   );
 
-  // Player-built Sky Lobbies (floor > 0) so Express lifts render mats & hall lanterns there
   const skyLobbyFloors = useMemo(() => {
     const set = new Set<number>();
     for (const r of rooms) {
@@ -625,7 +837,6 @@ export function LiftModels() {
     return set;
   }, [rooms]);
 
-  // Count waiting queues per (shaftId, floor)
   const waitingMap = useMemo(() => {
     const map: Record<string, Record<number, number>> = {};
     for (const p of people) {

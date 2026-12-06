@@ -16,7 +16,7 @@ import type { CameraPreset, PlotBounds, Season, WeatherType } from "@/game/types
 import { getMainEntranceLobby } from "@/game/simulation";
 import { useGameStore } from "@/store/useGameStore";
 import { getSkyPalette } from "./CartoonMaterials";
-import { EnvironmentBackdrop } from "./EnvironmentBackdrop";
+import { EnvironmentBackdrop, getSunOrbPosition } from "./EnvironmentBackdrop";
 import { RoomModels, getPlotFrame } from "./RoomModels";
 import { LiftModels } from "./LiftModels";
 import { AgentsRenderer } from "./AgentsRenderer";
@@ -68,19 +68,93 @@ const RAIN_SKY = new THREE.Color("#7b8ea3");
 const RAIN_FOG = new THREE.Color("#9aa9b8");
 const HEAT_SUN = new THREE.Color("#ffb347");
 const HEAT_SKY = new THREE.Color("#ffd8a8");
+const RAIN_ZENITH = new THREE.Color("#5f7085");
+const _sunDir = new THREE.Vector3();
+
+// ---------------------------------------------------------------------------
+// Procedural Atmospheric Sky Dome — one inverted low-poly sphere, one tiny shader, zero textures.
+// ---------------------------------------------------------------------------
+const SKY_DOME_RADIUS = 300;
+const SKY_DOME_GEOM = new THREE.SphereGeometry(SKY_DOME_RADIUS, 32, 16);
+
+const SKY_DOME_VERT = /* glsl */ `
+  varying vec3 vDir;
+  void main() {
+    vDir = normalize(position);
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+    gl_Position.z = gl_Position.w; // pin to the far plane so the dome never clips scenery
+  }
+`;
+
+const SKY_DOME_FRAG = /* glsl */ `
+  uniform vec3 topColor;
+  uniform vec3 midColor;
+  uniform vec3 bottomColor;
+  uniform vec3 sunColor;
+  uniform vec3 sunDir;
+  uniform float sunGlow;
+  uniform float horizonSharpness;
+  varying vec3 vDir;
+
+  // Cheap screen-space dither to kill gradient banding
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+
+  void main() {
+    vec3 dir = normalize(vDir);
+    float h = dir.y;
+    // Above horizon: luminous horizon glow easing into deep zenith
+    float up = pow(clamp(h, 0.0, 1.0), horizonSharpness);
+    vec3 col = mix(midColor, topColor, smoothstep(0.0, 1.0, up));
+    // Below horizon: soft haze settling into the ground tone
+    float down = smoothstep(0.0, 0.35, -h);
+    col = mix(col, bottomColor, down);
+    // Warm atmospheric sun bloom around the sun direction
+    float s = max(dot(dir, normalize(sunDir)), 0.0);
+    col += sunColor * (pow(s, 48.0) * 0.55 + pow(s, 6.0) * 0.16) * sunGlow;
+    col += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
+    gl_FragColor = vec4(col, 1.0);
+    #include <colorspace_fragment>
+  }
+`;
+
+function createSkyDomeMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      topColor: { value: new THREE.Color("#3b8be0") },
+      midColor: { value: new THREE.Color("#cbe8fb") },
+      bottomColor: { value: new THREE.Color("#f1f5f6") },
+      sunColor: { value: new THREE.Color("#fff6e0") },
+      sunDir: { value: new THREE.Vector3(0.4, 0.6, 0.5) },
+      sunGlow: { value: 1 },
+      horizonSharpness: { value: 0.55 },
+    },
+    vertexShader: SKY_DOME_VERT,
+    fragmentShader: SKY_DOME_FRAG,
+    side: THREE.BackSide,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+    toneMapped: false,
+  });
+}
 
 function SceneAtmosphere() {
-  const { scene } = useThree();
+  const { scene, camera } = useThree();
   const dirLightRef = useRef<THREE.DirectionalLight | null>(null);
   const fillLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const rimLightRef = useRef<THREE.DirectionalLight | null>(null);
   const indoorNightLightRef = useRef<THREE.PointLight | null>(null);
   const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
+  const skyDomeRef = useRef<THREE.Mesh | null>(null);
+  const skyMat = useMemo(() => createSkyDomeMaterial(), []);
+  useEffect(() => () => skyMat.dispose(), [skyMat]);
 
   const bgColorRef = useRef(new THREE.Color("#82d4ff"));
   const fogRef = useRef<THREE.Fog | null>(null);
 
   useEffect(() => {
-    const fog = new THREE.Fog("#bce8ff", 78, 260);
+    const fog = new THREE.Fog("#c7e3f6", 86, 300);
     scene.fog = fog;
     scene.background = bgColorRef.current;
     fogRef.current = fog;
@@ -131,8 +205,37 @@ function SceneAtmosphere() {
     bgColorRef.current.lerp(RAIN_SKY, g.rain * 0.55 * dayWeight).lerp(HEAT_SKY, g.heat * 0.22 * dayWeight);
     scene.background = bgColorRef.current;
     if (fogRef.current) {
-      fogRef.current.color.set(sky.fogColor).lerp(g.fog, g.fogAmt * dayWeight).lerp(RAIN_FOG, g.rain * 0.5);
-      fogRef.current.near = 78 - g.rain * 30;
+      fogRef.current.color
+        .set(sky.horizonColor)
+        .lerp(_gradeColor.set(sky.fogColor), 0.5)
+        .lerp(g.fog, g.fogAmt * dayWeight)
+        .lerp(RAIN_FOG, g.rain * 0.5);
+      fogRef.current.near = 86 - g.rain * 34;
+    }
+
+    // Gradient sky dome follows the camera so it always fills the view (single draw call)
+    const dome = skyDomeRef.current;
+    if (dome) {
+      dome.position.copy(camera.position);
+      const u = skyMat.uniforms;
+      (u.topColor.value as THREE.Color)
+        .set(sky.zenithColor)
+        .lerp(g.sky, g.skyAmt * 0.6 * dayWeight)
+        .lerp(RAIN_ZENITH, g.rain * 0.6 * dayWeight);
+      (u.midColor.value as THREE.Color)
+        .set(sky.horizonColor)
+        .lerp(g.fog, g.fogAmt * 0.5 * dayWeight)
+        .lerp(RAIN_FOG, g.rain * 0.55 * dayWeight)
+        .lerp(HEAT_SKY, g.heat * 0.3 * dayWeight);
+      (u.bottomColor.value as THREE.Color)
+        .set(sky.groundColor)
+        .lerp(RAIN_FOG, g.rain * 0.5 * dayWeight);
+      (u.sunColor.value as THREE.Color).set(sky.sunColor).lerp(HEAT_SUN, g.heat * 0.5);
+      // Bloom exactly around the visible sun orb (falls back to the key-light direction at night)
+      if (getSunOrbPosition(state.timeMinutes, _sunDir)) _sunDir.sub(camera.position).normalize();
+      else _sunDir.set(sky.sunPosition[0], sky.sunPosition[1], sky.sunPosition[2]).normalize();
+      (u.sunDir.value as THREE.Vector3).copy(_sunDir);
+      u.sunGlow.value = (1 - sky.nightGlow * 0.85) * (1 - g.rain * 0.75) * (1 + g.heat * 0.5);
     }
 
     if (dirLightRef.current) {
@@ -146,37 +249,53 @@ function SceneAtmosphere() {
         .lerp(g.sun, g.sunAmt * dayWeight)
         .lerp(HEAT_SUN, g.heat * 0.45 * dayWeight);
       dirLightRef.current.intensity =
-        sky.sunIntensity * (1 + (g.sunMul - 1) * dayWeight) * (1 - g.rain * 0.38) * (1 + g.heat * 0.12);
+        sky.sunIntensity * 1.08 * (1 + (g.sunMul - 1) * dayWeight) * (1 - g.rain * 0.38) * (1 + g.heat * 0.12);
     }
 
     if (hemiLightRef.current) {
+      // Soft cool-blue sky bounce from above, warm travertine bounce from the ground
       hemiLightRef.current.color.set(sky.hemiSkyColor).lerp(g.hemi, g.hemiAmt * dayWeight);
       hemiLightRef.current.groundColor.set(sky.hemiGroundColor);
       // Keep tower interiors clearly readable even at night
-      hemiLightRef.current.intensity = sky.hemiIntensity + sky.nightGlow * 0.32;
+      hemiLightRef.current.intensity = sky.hemiIntensity * 1.05 + sky.nightGlow * 0.32;
+    }
+
+    if (rimLightRef.current) {
+      // Subtle warm rim backlight opposite the sun: crisp silhouettes, golden at dusk
+      rimLightRef.current.position.set(-sky.sunPosition[0] * 0.8, 22, -32);
+      rimLightRef.current.color.set(sky.nightGlow > 0.5 ? "#8ea2e6" : "#ffd9a8");
+      rimLightRef.current.intensity = (0.35 + (1 - Math.abs(sky.nightGlow - 0.45) * 2) * 0.25) * (1 - g.rain * 0.5);
     }
 
     if (fillLightRef.current) {
-      // Warm interior dollhouse fill switches on cleanly at night!
-      fillLightRef.current.intensity = 0.55 + sky.nightGlow * 0.85;
-      fillLightRef.current.color.set(sky.nightGlow > 0.2 ? "#fde68a" : "#fff7ed");
+      // Warm interior dollhouse fill switches on cleanly at golden hour & night!
+      fillLightRef.current.intensity = 0.5 + sky.nightGlow * 0.8;
+      fillLightRef.current.color.set(sky.nightGlow > 0.2 ? "#fcd9a0" : "#fff7ed");
     }
 
     if (indoorNightLightRef.current) {
       const focusY = state.cutawayEnabled ? floorToWorldY(state.activeFloor) + 3.2 : 8.5;
       indoorNightLightRef.current.position.set(0, focusY, 4.5);
-      indoorNightLightRef.current.intensity = sky.nightGlow * 55;
+      indoorNightLightRef.current.intensity = sky.nightGlow * 58;
     }
   });
 
   return (
     <>
-      <hemisphereLight ref={hemiLightRef} args={["#d8f3ff", "#c7b299", 1.05]} />
+      <mesh
+        ref={skyDomeRef}
+        geometry={SKY_DOME_GEOM}
+        material={skyMat}
+        frustumCulled={false}
+        renderOrder={-1000}
+        raycast={() => null}
+      />
+      <hemisphereLight ref={hemiLightRef} args={["#d6eeff", "#cdb594", 1.05]} />
       <directionalLight
         ref={dirLightRef}
         position={[24, 42, 28]}
-        intensity={1.95}
-        color="#fff8e1"
+        intensity={2.0}
+        color="#fff6e0"
         castShadow
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
@@ -192,14 +311,15 @@ function SceneAtmosphere() {
       <directionalLight
         ref={fillLightRef}
         position={[-16, 28, 26]}
-        intensity={0.65}
+        intensity={0.6}
         color="#fff7ed"
       />
+      <directionalLight ref={rimLightRef} position={[-20, 22, -32]} intensity={0.4} color="#ffd9a8" />
       {/* Warm golden indoor tower lighting that switches on automatically at dusk/night */}
       <pointLight
         ref={indoorNightLightRef}
         position={[0, 6, 4.5]}
-        color="#fef08a"
+        color="#fcd38d"
         intensity={0}
         distance={46}
         decay={1.4}
@@ -207,6 +327,7 @@ function SceneAtmosphere() {
     </>
   );
 }
+
 
 /**
  * Smooth OrbitControls with preset transitions + gentle elevation tracking when slicing floors.
@@ -396,8 +517,20 @@ function CameraRig() {
 }
 
 /**
- * Crisp 10x10 2D floorplate architectural grid & glowing perimeter frame on activeFloor.
+ * Crisp luminous architectural blueprint grid on activeFloor: fine tile lines, stronger major
+ * lines every 5 tiles, a glowing perimeter rim and pulsing L-shaped corner ticks.
  */
+const GRID_TICK_MAT = new THREE.MeshBasicMaterial({
+  color: "#fbbf24",
+  transparent: true,
+  opacity: 0.9,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  toneMapped: false,
+});
+const GRID_TICK_BASEMENT = new THREE.Color("#38bdf8");
+const GRID_TICK_UPPER = new THREE.Color("#fbbf24");
+
 function FloorplateGridGuides() {
   const activeTool = useGameStore((s) => s.activeTool);
   const activeFloor = useGameStore((s) => s.activeFloor);
@@ -418,27 +551,31 @@ function FloorplateGridGuides() {
 
   const showFullGrid = activeTool !== "select" || cutawayEnabled;
   const isBuildMode = activeTool !== "select";
+  const rimMatRef = useRef<THREE.LineBasicMaterial | null>(null);
 
-  const gridGeom = useMemo(() => {
+  const { gridGeom, majorGeom } = useMemo(() => {
     const halfW = frame.w / 2;
     const halfD = frame.d / 2;
-    const verts: number[] = [];
+    const minor: number[] = [];
+    const major: number[] = [];
 
     // Vertical (North-South) lines across columns
     for (let c = 0; c <= cols; c++) {
       const x = -halfW + c * TILE_SIZE;
-      verts.push(x, 0, -halfD, x, 0, halfD);
+      ((minCol + c) % 5 === 0 ? major : minor).push(x, 0, -halfD, x, 0, halfD);
     }
     // Horizontal (East-West) lines across rows
     for (let r = 0; r <= rows; r++) {
       const z = -halfD + r * TILE_SIZE;
-      verts.push(-halfW, 0, z, halfW, 0, z);
+      ((minRow + r) % 5 === 0 ? major : minor).push(-halfW, 0, z, halfW, 0, z);
     }
 
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
-    return geom;
-  }, [frame, cols, rows]);
+    const g1 = new THREE.BufferGeometry();
+    g1.setAttribute("position", new THREE.Float32BufferAttribute(minor, 3));
+    const g2 = new THREE.BufferGeometry();
+    g2.setAttribute("position", new THREE.Float32BufferAttribute(major, 3));
+    return { gridGeom: g1, majorGeom: g2 };
+  }, [frame, cols, rows, minCol, minRow]);
 
   const borderGeom = useMemo(() => {
     const halfW = frame.w / 2 + 0.08;
@@ -454,58 +591,118 @@ function FloorplateGridGuides() {
     return geom;
   }, [frame]);
 
-  useEffect(() => () => { gridGeom.dispose(); borderGeom.dispose(); }, [gridGeom, borderGeom]);
+  useEffect(
+    () => () => {
+      gridGeom.dispose();
+      majorGeom.dispose();
+      borderGeom.dispose();
+    },
+    [gridGeom, majorGeom, borderGeom],
+  );
+
+  useFrame(({ clock }) => {
+    if (!showFullGrid) return;
+    const pulse = 0.72 + Math.sin(clock.getElapsedTime() * 2.4) * 0.22;
+    GRID_TICK_MAT.opacity = pulse;
+    GRID_TICK_MAT.color.copy(activeFloor < 0 ? GRID_TICK_BASEMENT : GRID_TICK_UPPER);
+    if (rimMatRef.current) rimMatRef.current.opacity = 0.65 + pulse * 0.3;
+  });
 
   if (!showFullGrid) return null;
 
   const y = floorToWorldY(activeFloor) + 0.165;
+  const tickLen = Math.min(1.6, TILE_SIZE * 0.8);
+  const tickT = 0.07;
+  const hx = TOWER_WIDTH / 2 + 0.16;
+  const hz = TOWER_DEPTH / 2 + 0.16;
+  const corners: Array<[number, number]> = [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ];
 
   return (
     <group position={[frame.cx, y, frame.cz]}>
-      {/* Subtle translucent floorplate base hint so empty tiles on activeFloor are easy to click */}
+      {/* Subtle translucent blueprint wash so empty tiles on activeFloor are easy to click */}
       {isBuildMode && (
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]} raycast={() => null}>
           <planeGeometry args={[TOWER_WIDTH, TOWER_DEPTH]} />
           <meshBasicMaterial
-            color={activeFloor < 0 ? "#93c5fd" : "#fef9c3"}
+            color={activeFloor < 0 ? "#1e3a5f" : "#e0f2fe"}
             transparent
-            opacity={0.14}
+            opacity={activeFloor < 0 ? 0.2 : 0.16}
             depthWrite={false}
           />
         </mesh>
       )}
 
-      {/* 10x10 tile grid */}
+      {/* Fine tile grid */}
       <lineSegments geometry={gridGeom}>
         <lineBasicMaterial
-          color={isBuildMode ? "#0284c7" : "#475569"}
+          color={isBuildMode ? "#38bdf8" : "#64748b"}
           transparent
-          opacity={isBuildMode ? 0.55 : 0.22}
+          opacity={isBuildMode ? 0.42 : 0.18}
+          depthWrite={false}
+        />
+      </lineSegments>
+      {/* Major blueprint lines every 5 tiles */}
+      <lineSegments geometry={majorGeom} position={[0, 0.004, 0]}>
+        <lineBasicMaterial
+          color={isBuildMode ? "#7dd3fc" : "#94a3b8"}
+          transparent
+          opacity={isBuildMode ? 0.8 : 0.32}
+          depthWrite={false}
         />
       </lineSegments>
 
-      {/* Active floor rim highlight */}
+      {/* Active floor luminous rim */}
       <lineSegments geometry={borderGeom} position={[0, 0.02, 0]}>
         <lineBasicMaterial
-          color={activeFloor < 0 ? "#38bdf8" : "#f59e0b"}
+          ref={rimMatRef}
+          color={activeFloor < 0 ? "#38bdf8" : "#fbbf24"}
           transparent
           opacity={0.85}
+          depthWrite={false}
         />
       </lineSegments>
 
-      {/* Tiny front-entrance arrow marker on Ground floor */}
+      {/* Glowing L-shaped corner ticks */}
+      {corners.map(([sx, sz]) => (
+        <group key={`tick-${sx}-${sz}`} position={[sx * hx, 0.03, sz * hz]}>
+          <mesh
+            geometry={UNIT_TICK_GEOM}
+            material={GRID_TICK_MAT}
+            position={[-sx * (tickLen / 2 - tickT / 2), 0, 0]}
+            scale={[tickLen, 0.02, tickT]}
+            raycast={() => null}
+          />
+          <mesh
+            geometry={UNIT_TICK_GEOM}
+            material={GRID_TICK_MAT}
+            position={[0, 0, -sz * (tickLen / 2 - tickT / 2)]}
+            scale={[tickT, 0.02, tickLen]}
+            raycast={() => null}
+          />
+        </group>
+      ))}
+
+      {/* Front-entrance chevron marker on Ground floor */}
       {activeFloor === 0 && (
         <mesh
           position={[colToWorldX(entranceCol) - frame.cx, 0.02, TOWER_DEPTH / 2 + 0.55]}
           rotation={[-Math.PI / 2, 0, 0]}
+          material={GRID_TICK_MAT}
+          raycast={() => null}
         >
           <circleGeometry args={[0.45, 3]} />
-          <meshBasicMaterial color="#f59e0b" transparent opacity={0.75} />
         </mesh>
       )}
     </group>
   );
 }
+const UNIT_TICK_GEOM = new THREE.BoxGeometry(1, 1, 1);
+
 
 /**
  * Lightweight instanced seasonal particles around the tower exterior:

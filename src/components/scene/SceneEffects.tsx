@@ -42,6 +42,30 @@ const PUFF_DIRECTIONS = Array.from({ length: 8 }, (_, i) => {
 // Shared particle geometries for themed SimTower bursts (fire / clean / metro / wedding)
 const EMBER_GEOM = new THREE.OctahedronGeometry(0.11, 0);
 const SPARKLE_GEOM = new THREE.OctahedronGeometry(0.09, 0);
+const GOLD_SPARK_COLORS = ["#fde047", "#fbbf24", "#fffbeb", "#f59e0b"] as const;
+const BADGE_BACK_GEOM = new THREE.PlaneGeometry(1.52, 0.58);
+const BADGE_RULE_GEOM = new THREE.BoxGeometry(1.22, 0.03, 0.02);
+const BADGE_BACK_MAT = new THREE.MeshBasicMaterial({
+  color: "#0f172a",
+  transparent: true,
+  opacity: 0.72,
+  depthWrite: false,
+});
+const BADGE_RULE_MAT = new THREE.MeshBasicMaterial({ color: "#fde047", toneMapped: false });
+const HELI_POD = new THREE.BoxGeometry(0.7, 0.2, 0.3);
+const HELI_TAIL = new THREE.BoxGeometry(0.58, 0.05, 0.05);
+const ROTOR_BLADE = new THREE.BoxGeometry(1.5, 0.02, 0.055);
+const DROP_GEOM = new THREE.SphereGeometry(0.05, 6, 5);
+const WASH_GEOM = new THREE.RingGeometry(0.38, 0.68, 22);
+const HELI_BODY_MAT = new THREE.MeshStandardMaterial({ color: "#dc2626", emissive: "#7f1d1d", emissiveIntensity: 0.3 });
+const HELI_ROTOR_MAT = new THREE.MeshStandardMaterial({ color: "#0f172a", metalness: 0.45, roughness: 0.35 });
+const DROP_MAT = new THREE.MeshBasicMaterial({
+  color: "#7dd3fc",
+  transparent: true,
+  opacity: 0.8,
+  depthWrite: false,
+});
+const STAR_BURST_COUNT = 16;
 const STREAK_GEOM = new THREE.BoxGeometry(0.42, 0.05, 0.05);
 const CONFETTI_GEOM = new THREE.BoxGeometry(0.12, 0.02, 0.08);
 
@@ -145,7 +169,7 @@ const DustPuffEffect = React.memo(function DustPuffEffect({
 }: ActiveEffect) {
   const gradMap = useMemo(() => getToonGradientMap(), []);
   const puffRefs = useRef<Array<THREE.Mesh | null>>([]);
-  const puffMatRefs = useRef<Array<THREE.MeshToonMaterial | null>>([]);
+  const puffMatRefs = useRef<Array<THREE.Material | null>>([]);
   const ringRef = useRef<THREE.Mesh | null>(null);
   const ringMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
 
@@ -169,9 +193,10 @@ const DustPuffEffect = React.memo(function DustPuffEffect({
       if (mesh) {
         const radius = 0.18 + easeOut * 1.35 * dir.speed;
         mesh.position.set(dir.dx * radius, 0.12 + easeOut * dir.rise, dir.dz * radius);
-        const s = dir.baseScale * scaleEnvelope * 1.15;
-        mesh.scale.setScalar(s);
-        mesh.rotation.y = progress * 3.5 + i;
+        const twinkle = isDemolish ? 1 : 0.4 + Math.abs(Math.sin(progress * 28 + i * 1.7)) * 0.95;
+        const s = dir.baseScale * scaleEnvelope * (isDemolish ? 1.15 : 0.8) * twinkle;
+        mesh.scale.setScalar(Math.max(0.01, s));
+        mesh.rotation.y = progress * (isDemolish ? 3.5 : 9) + i;
       }
       if (mat) {
         mat.opacity = fade * 0.92;
@@ -187,38 +212,52 @@ const DustPuffEffect = React.memo(function DustPuffEffect({
 
   return (
     <group position={[wx, wy, wz]}>
-      {PUFF_DIRECTIONS.map((_, idx) => (
-        <mesh
-          key={idx}
-          ref={(el) => {
-            puffRefs.current[idx] = el;
-          }}
-          geometry={PUFF_GEOM}
-        >
-          <meshToonMaterial
+      {PUFF_DIRECTIONS.map((_, idx) =>
+        isDemolish ? (
+          <mesh
+            key={idx}
             ref={(el) => {
-              puffMatRefs.current[idx] = el;
+              puffRefs.current[idx] = el;
             }}
-            color={
-              isDemolish
-                ? idx % 2 === 0
-                  ? "#e2e8f0"
-                  : "#fed7aa"
-                : idx % 2 === 0
-                  ? "#fffbeb"
-                  : "#f8fafc"
-            }
-            gradientMap={gradMap}
-            transparent
-            opacity={0.9}
-            depthWrite={false}
-          />
-        </mesh>
-      ))}
+            geometry={PUFF_GEOM}
+          >
+            <meshToonMaterial
+              ref={(el) => {
+                puffMatRefs.current[idx] = el;
+              }}
+              color={idx % 2 === 0 ? "#e2e8f0" : "#fed7aa"}
+              gradientMap={gradMap}
+              transparent
+              opacity={0.9}
+              depthWrite={false}
+            />
+          </mesh>
+        ) : (
+          <mesh
+            key={idx}
+            ref={(el) => {
+              puffRefs.current[idx] = el;
+            }}
+            geometry={SPARKLE_GEOM}
+          >
+            <meshBasicMaterial
+              ref={(el) => {
+                puffMatRefs.current[idx] = el;
+              }}
+              color={GOLD_SPARK_COLORS[idx % GOLD_SPARK_COLORS.length]}
+              transparent
+              opacity={0.95}
+              depthWrite={false}
+              blending={THREE.AdditiveBlending}
+              toneMapped={false}
+            />
+          </mesh>
+        ),
+      )}
       <mesh ref={ringRef} geometry={INNER_RING_GEOM} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.04, 0]}>
         <meshBasicMaterial
           ref={ringMatRef}
-          color={isDemolish ? "#fb923c" : "#fef08a"}
+          color={isDemolish ? "#fb923c" : "#fbbf24"}
           transparent
           opacity={0.7}
           side={THREE.DoubleSide}
@@ -233,13 +272,25 @@ const FloatingBadgeEffect = React.memo(function FloatingBadgeEffect({
   event,
   spawnedAt,
 }: ActiveEffect) {
-  const spriteRef = useRef<THREE.Sprite | null>(null);
+  const badgeRigRef = useRef<THREE.Group | null>(null);
   const spriteMatRef = useRef<THREE.SpriteMaterial | null>(null);
   const vipRingRef = useRef<THREE.Mesh | null>(null);
   const vipRingMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
-
+  const sparkRefs = useRef<Array<THREE.Mesh | null>>([]);
   const isVip = event.kind === "vip";
   const label = event.label ?? (isVip ? "VIP!" : "+$");
+  const sparkMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: isVip ? "#fde047" : "#fbbf24",
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    [isVip],
+  );
+  useEffect(() => () => sparkMat.dispose(), [sparkMat]);
 
   const tex = useMemo(
     () =>
@@ -262,12 +313,21 @@ const FloatingBadgeEffect = React.memo(function FloatingBadgeEffect({
     const fade = progress < 0.62 ? 1 : Math.max(0, 1 - (progress - 0.62) / 0.38);
     const pop = progress < 0.16 ? 0.4 + (progress / 0.16) * 0.72 : 1.12 - Math.min(0.12, (progress - 0.16) * 0.4);
 
-    if (spriteRef.current) {
-      spriteRef.current.position.y = easeOut * 1.85;
-      spriteRef.current.scale.set(1.42 * pop, 0.64 * pop, 1);
+    if (badgeRigRef.current) {
+      badgeRigRef.current.position.y = easeOut * 1.85;
+      badgeRigRef.current.scale.set(pop, pop, 1);
     }
     if (spriteMatRef.current) {
       spriteMatRef.current.opacity = fade;
+    }
+    sparkMat.opacity = fade;
+    for (let i = 0; i < 6; i++) {
+      const mesh = sparkRefs.current[i];
+      if (!mesh) continue;
+      const ang = progress * 9 + i * 1.05;
+      const radius = 0.55 + (i % 3) * 0.12;
+      mesh.position.set(Math.cos(ang) * radius, Math.sin(progress * 14 + i) * 0.16, Math.sin(ang) * radius * 0.35);
+      mesh.scale.setScalar(0.45 + Math.abs(Math.sin(progress * 22 + i)) * 0.85);
     }
     if (isVip && vipRingRef.current && vipRingMatRef.current) {
       const rs = 0.4 + easeOut * 1.85;
@@ -280,9 +340,23 @@ const FloatingBadgeEffect = React.memo(function FloatingBadgeEffect({
 
   return (
     <group position={[wx, wy, wz]}>
-      <sprite ref={spriteRef} scale={[1.42, 0.64, 1]}>
-        <spriteMaterial ref={spriteMatRef} map={tex} transparent depthTest={false} />
-      </sprite>
+      <group ref={badgeRigRef}>
+        <mesh geometry={BADGE_BACK_GEOM} material={BADGE_BACK_MAT} position={[0, 0, -0.02]} />
+        <mesh geometry={BADGE_RULE_GEOM} material={BADGE_RULE_MAT} position={[0, 0.26, 0.01]} />
+        <sprite scale={[1.42, 0.64, 1]}>
+          <spriteMaterial ref={spriteMatRef} map={tex} transparent depthTest={false} />
+        </sprite>
+        {Array.from({ length: 6 }, (_, idx) => (
+          <mesh
+            key={`spark-${idx}`}
+            ref={(el) => {
+              sparkRefs.current[idx] = el;
+            }}
+            geometry={SPARKLE_GEOM}
+            material={sparkMat}
+          />
+        ))}
+      </group>
       {isVip && (
         <mesh
           ref={vipRingRef}
@@ -370,10 +444,16 @@ const ThemedBurstEffect = React.memo(function ThemedBurstEffect({
   const particleMatRefs = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
   const ringRef = useRef<THREE.Mesh | null>(null);
   const ringMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
-  const spriteRef = useRef<THREE.Sprite | null>(null);
+  const spriteRigRef = useRef<THREE.Group | null>(null);
   const spriteMatRef = useRef<THREE.SpriteMaterial | null>(null);
+  const heliRef = useRef<THREE.Group | null>(null);
+  const rotorRef = useRef<THREE.Group | null>(null);
+  const dropRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const washRef = useRef<THREE.Mesh | null>(null);
+  const washMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
 
   const label = event.label ?? cfg.defaultLabel;
+  const isHeliWash = kind === "clean" && label.toUpperCase().includes("EXTING");
   const tex = useMemo(
     () => getBadgeTexture(label, cfg.badgeBg, cfg.badgeFg, cfg.badgeRim),
     [label, cfg],
@@ -417,12 +497,36 @@ const ThemedBurstEffect = React.memo(function ThemedBurstEffect({
       ringRef.current.scale.set(rs, rs, 1);
       ringMatRef.current.opacity = Math.max(0, 1 - progress) * 0.8;
     }
-    if (spriteRef.current) {
+    if (spriteRigRef.current) {
       const s = 0.4 + pop * 0.72;
-      spriteRef.current.position.y = 0.85 + easeOut * 1.25;
-      spriteRef.current.scale.set(1.42 * s, 0.64 * s, 1);
+      spriteRigRef.current.position.y = 0.85 + easeOut * 1.25;
+      spriteRigRef.current.scale.setScalar(s);
     }
     if (spriteMatRef.current) spriteMatRef.current.opacity = fade;
+
+    if (isHeliWash) {
+      const approach = Math.min(1, progress / 0.34);
+      const ease = 1 - Math.pow(1 - approach, 3);
+      if (heliRef.current) {
+        heliRef.current.position.set(2.5 * (1 - ease) - 0.1, 2.2 - ease * 0.4, 0);
+        heliRef.current.rotation.z = (1 - ease) * 0.28;
+      }
+      if (rotorRef.current) rotorRef.current.rotation.y = progress * 46;
+      for (let i = 0; i < 8; i++) {
+        const drop = dropRefs.current[i];
+        if (!drop) continue;
+        const start = 0.2 + (i % 4) * 0.045;
+        const u = Math.min(1, Math.max(0, (progress - start) / 0.42));
+        drop.visible = u > 0 && u < 0.98;
+        drop.position.set(0.2 - u * 1.05, 1.85 * (1 - u) + Math.sin(u * Math.PI) * 0.42, (i - 3.5) * 0.09);
+      }
+      if (washRef.current && washMatRef.current) {
+        const wp = Math.min(1, Math.max(0, (progress - 0.28) / 0.62));
+        const rs = 0.35 + wp * 2.5;
+        washRef.current.scale.set(rs, rs, 1);
+        washMatRef.current.opacity = wp > 0 ? (1 - wp) * 0.6 : 0;
+      }
+    }
   });
 
   return (
@@ -456,9 +560,46 @@ const ThemedBurstEffect = React.memo(function ThemedBurstEffect({
         />
       </mesh>
       {tex && (
-        <sprite ref={spriteRef} position={[0, 0.85, 0]} scale={[1.42, 0.64, 1]}>
-          <spriteMaterial ref={spriteMatRef} map={tex} transparent depthTest={false} />
-        </sprite>
+        <group ref={spriteRigRef} position={[0, 0.85, 0]}>
+          <mesh geometry={BADGE_BACK_GEOM} material={BADGE_BACK_MAT} position={[0, 0, -0.02]} />
+          <mesh geometry={BADGE_RULE_GEOM} material={BADGE_RULE_MAT} position={[0, 0.26, 0.01]} />
+          <sprite scale={[1.42, 0.64, 1]}>
+            <spriteMaterial ref={spriteMatRef} map={tex} transparent depthTest={false} />
+          </sprite>
+        </group>
+      )}
+      {isHeliWash && (
+        <>
+          <group ref={heliRef} position={[2.4, 2.2, 0]}>
+            <mesh geometry={HELI_POD} material={HELI_BODY_MAT} />
+            <mesh geometry={HELI_TAIL} material={HELI_BODY_MAT} position={[-0.58, 0.04, 0]} />
+            <group ref={rotorRef} position={[0, 0.18, 0]}>
+              <mesh geometry={ROTOR_BLADE} material={HELI_ROTOR_MAT} />
+              <mesh geometry={ROTOR_BLADE} material={HELI_ROTOR_MAT} rotation={[0, Math.PI / 2, 0]} />
+            </group>
+          </group>
+          {Array.from({ length: 8 }, (_, idx) => (
+            <mesh
+              key={`drop-${idx}`}
+              ref={(el) => {
+                dropRefs.current[idx] = el;
+              }}
+              geometry={DROP_GEOM}
+              material={DROP_MAT}
+              visible={false}
+            />
+          ))}
+          <mesh ref={washRef} geometry={WASH_GEOM} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.06, 0]}>
+            <meshBasicMaterial
+              ref={washMatRef}
+              color="#7dd3fc"
+              transparent
+              opacity={0}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+            />
+          </mesh>
+        </>
       )}
     </group>
   );
@@ -569,6 +710,19 @@ const TreasureBurstEffect = React.memo(function TreasureBurstEffect({
     [],
   );
   useEffect(() => () => coinMat.dispose(), [coinMat]);
+  const sparkRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const sparkMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#fde047",
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    [],
+  );
+  useEffect(() => () => sparkMat.dispose(), [sparkMat]);
   const ringRef = useRef<THREE.Mesh | null>(null);
   const ringMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const ring2Ref = useRef<THREE.Mesh | null>(null);
@@ -620,6 +774,16 @@ const TreasureBurstEffect = React.memo(function TreasureBurstEffect({
       mesh.rotation.set(Math.PI / 2 + c.tilt, 0, progress * c.spin);
     }
     coinMat.opacity = fade;
+    sparkMat.opacity = fade;
+    for (let i = 0; i < 12; i++) {
+      const mesh = sparkRefs.current[i];
+      if (!mesh) continue;
+      const ang = (i / 12) * Math.PI * 2 + progress * 5;
+      const radius = 0.25 + progress * 1.35;
+      mesh.position.set(Math.cos(ang) * radius, 0.45 + progress * 2.4 + Math.sin(progress * 18 + i) * 0.12, Math.sin(ang) * radius);
+      mesh.scale.setScalar(0.35 + Math.abs(Math.sin(progress * 24 + i)) * 1.05);
+      mesh.visible = progress > 0.08;
+    }
 
     // Golden expanding shockwave rings
     if (ringRef.current && ringMatRef.current) {
@@ -699,6 +863,17 @@ const TreasureBurstEffect = React.memo(function TreasureBurstEffect({
           visible={false}
         />
       ))}
+      {Array.from({ length: 12 }, (_, idx) => (
+        <mesh
+          key={`coin-spark-${idx}`}
+          ref={(el) => {
+            sparkRefs.current[idx] = el;
+          }}
+          geometry={SPARKLE_GEOM}
+          material={sparkMat}
+          visible={false}
+        />
+      ))}
 
       <mesh ref={ringRef} geometry={TREASURE_RING_GEOM} rotation={[Math.PI / 2, 0, 0]} position={[0, 0.12, 0]}>
         <meshBasicMaterial ref={ringMatRef} color="#facc15" transparent opacity={0} depthWrite={false} />
@@ -757,6 +932,31 @@ const STAR_MAT = new THREE.MeshBasicMaterial({
   opacity: 0.95,
   depthWrite: false,
   blending: THREE.AdditiveBlending,
+  toneMapped: false,
+});
+const ICE_STAR_MAT = new THREE.MeshBasicMaterial({
+  color: "#ffffff",
+  transparent: true,
+  opacity: 0.9,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  toneMapped: false,
+});
+const SLEIGH_SILHOUETTE = new THREE.MeshBasicMaterial({ color: "#1c1917" });
+const SLEIGH_GLOW = new THREE.MeshBasicMaterial({
+  color: "#fde047",
+  transparent: true,
+  opacity: 0.38,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  toneMapped: false,
+});
+const BELL_MAT = new THREE.MeshStandardMaterial({
+  color: "#fde047",
+  emissive: "#f59e0b",
+  emissiveIntensity: 0.9,
+  metalness: 0.45,
+  roughness: 0.25,
 });
 const REIN_MAT = new THREE.MeshBasicMaterial({ color: "#7c2d12" });
 
@@ -962,8 +1162,8 @@ function SantaSleighFlyby() {
       }
       mesh.visible = true;
       mesh.position.set(p.pos.x, p.pos.y - p.age * 0.9, p.pos.z);
-      const twinkle = 0.7 + Math.abs(Math.sin(t * 14 + p.seed)) * 0.6;
-      mesh.scale.setScalar(Math.max(0.01, (1 - p.age) * twinkle * 1.4 * presence));
+      const twinkle = 0.35 + Math.abs(Math.sin(t * 18 + p.seed)) * 1.15;
+      mesh.scale.setScalar(Math.max(0.01, (1 - p.age) * twinkle * 1.35 * presence));
       mesh.rotation.set(t * 3 + p.seed, t * 2, 0);
     }
   });
@@ -986,8 +1186,11 @@ function SantaSleighFlyby() {
           />
         ))}
 
-        {/* Sleigh body */}
+        {/* Sleigh body — dark silhouette rim sits just behind the red shell */}
         <group>
+          <mesh geometry={SANTA_BOX} material={SLEIGH_SILHOUETTE} position={[0.02, 0.08, -0.03]} scale={[1.38, 0.56, 0.86]} />
+          <mesh geometry={SANTA_SPHERE} material={SLEIGH_GLOW} position={[0.05, -0.02, 0]} scale={[0.95, 0.16, 0.55]} />
+          <mesh geometry={SANTA_SPHERE} material={BELL_MAT} position={[0.84, 0.48, 0]} scale={0.07} />
           <mesh geometry={SANTA_BOX} material={red} position={[0, 0.12, 0]} scale={[1.2, 0.42, 0.72]}>
             <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
@@ -1068,8 +1271,81 @@ function SantaSleighFlyby() {
             trailRefs.current[idx] = el;
           }}
           geometry={STAR_GEOM}
-          material={STAR_MAT}
+          material={idx % 2 === 0 ? STAR_MAT : ICE_STAR_MAT}
           visible={false}
+        />
+      ))}
+    </group>
+  );
+}
+
+const STAR_UP_MAT = new THREE.MeshBasicMaterial({
+  color: "#fde047",
+  transparent: true,
+  opacity: 1,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  toneMapped: false,
+});
+
+function StarUpSparkles() {
+  const sound = useGameStore((s) => s.lastSoundEvent);
+  const roofFloor = useGameStore((s) => {
+    let maxFloor = 1;
+    for (const room of s.rooms) if (room.floor > maxFloor) maxFloor = room.floor;
+    return maxFloor;
+  });
+  const sparkRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const groupRef = useRef<THREE.Group | null>(null);
+  const burstAt = useRef<number | null>(null);
+  const seenId = useRef<number | null>(null);
+  const booted = useRef(false);
+
+  useEffect(() => {
+    if (!booted.current) {
+      booted.current = true;
+      seenId.current = sound?.id ?? null;
+      return;
+    }
+    if (!sound || sound.type !== "star_up" || seenId.current === sound.id) return;
+    seenId.current = sound.id;
+    burstAt.current = performance.now();
+  }, [sound]);
+
+  useFrame(() => {
+    const group = groupRef.current;
+    if (!group) return;
+    if (burstAt.current == null) {
+      group.visible = false;
+      return;
+    }
+    const progress = Math.min(1, (performance.now() - burstAt.current) / 1800);
+    group.visible = progress < 1;
+    STAR_UP_MAT.opacity = progress < 0.72 ? 1 : Math.max(0, 1 - (progress - 0.72) / 0.28);
+    for (let i = 0; i < STAR_BURST_COUNT; i++) {
+      const mesh = sparkRefs.current[i];
+      if (!mesh) continue;
+      const ang = (i / STAR_BURST_COUNT) * Math.PI * 2;
+      const radius = 0.35 + progress * (1.15 + (i % 4) * 0.32);
+      mesh.position.set(
+        Math.cos(ang + progress * 2.2) * radius,
+        progress * (2.1 + (i % 3) * 0.4),
+        Math.sin(ang + progress * 2.2) * radius,
+      );
+      mesh.scale.setScalar(0.45 + Math.abs(Math.sin(progress * 22 + i)) * 1.15);
+    }
+  });
+
+  return (
+    <group ref={groupRef} position={[0, floorToWorldY(roofFloor) + 3.1, 0]} visible={false}>
+      {Array.from({ length: STAR_BURST_COUNT }, (_, idx) => (
+        <mesh
+          key={idx}
+          ref={(el) => {
+            sparkRefs.current[idx] = el;
+          }}
+          geometry={SPARKLE_GEOM}
+          material={STAR_UP_MAT}
         />
       ))}
     </group>
@@ -1128,6 +1404,7 @@ export function SceneEffects() {
   return (
     <group>
       <SantaSleighFlyby />
+      <StarUpSparkles />
       {activeEffects.map((item) => {
         if (cutawayEnabled && item.event.floor > activeFloor + 0.5) return null;
         const { kind, id } = item.event;

@@ -23,6 +23,74 @@ import { useGameStore } from "@/store/useGameStore";
 import { dirToRotationY } from "./CartoonMaterials";
 import { getPlotFrame } from "./RoomModels";
 
+const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+const UNIT_PLANE = new THREE.PlaneGeometry(1, 1);
+const CHEVRON_CONE = new THREE.ConeGeometry(0.2, 0.32, 4);
+
+const PRISM_MAT = new THREE.MeshStandardMaterial({
+  color: "#34d399",
+  emissive: "#34d399",
+  emissiveIntensity: 0.72,
+  transparent: true,
+  opacity: 0.26,
+  depthWrite: false,
+  roughness: 0.18,
+  metalness: 0.08,
+});
+const PAD_MAT = new THREE.MeshBasicMaterial({
+  color: "#34d399",
+  transparent: true,
+  opacity: 0.22,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const SCAN_MAT = new THREE.MeshBasicMaterial({
+  color: "#34d399",
+  transparent: true,
+  opacity: 0.5,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  toneMapped: false,
+});
+const LINE_VALID = new THREE.LineBasicMaterial({ color: "#34d399", transparent: true, opacity: 1 });
+const LINE_BLOCK = new THREE.LineBasicMaterial({ color: "#fb7185", transparent: true, opacity: 1 });
+const LINE_DEMO = new THREE.LineBasicMaterial({ color: "#f43f5e", transparent: true, opacity: 1 });
+const LINE_STAIR = new THREE.LineBasicMaterial({ color: "#818cf8", transparent: true, opacity: 1 });
+const LINE_STAIR_BAD = new THREE.LineBasicMaterial({ color: "#fb7185", transparent: true, opacity: 1 });
+const BRACKET_VALID = new THREE.MeshBasicMaterial({ color: "#6ee7b7", transparent: true, opacity: 0.95, toneMapped: false });
+const BRACKET_BLOCK = new THREE.MeshBasicMaterial({ color: "#fb7185", transparent: true, opacity: 0.95, toneMapped: false });
+const BRACKET_DEMO = new THREE.MeshBasicMaterial({ color: "#ef4444", transparent: true, opacity: 0.95, toneMapped: false });
+const BRACKET_STAIR = new THREE.MeshBasicMaterial({ color: "#a5b4fc", transparent: true, opacity: 0.95, toneMapped: false });
+const CHEV_VALID = new THREE.MeshStandardMaterial({ color: "#34d399", emissive: "#10b981", emissiveIntensity: 1.45, toneMapped: false });
+const CHEV_BLOCK = new THREE.MeshStandardMaterial({ color: "#fb7185", emissive: "#f43f5e", emissiveIntensity: 1.45, toneMapped: false });
+const THRESH_VALID = new THREE.MeshStandardMaterial({ color: "#6ee7b7", emissive: "#10b981", emissiveIntensity: 1.2, toneMapped: false });
+const THRESH_BLOCK = new THREE.MeshStandardMaterial({ color: "#fda4af", emissive: "#f43f5e", emissiveIntensity: 1.2, toneMapped: false });
+const RAMP_OK = new THREE.MeshStandardMaterial({
+  color: "#94a3b8",
+  emissive: "#475569",
+  emissiveIntensity: 0.45,
+  transparent: true,
+  opacity: 0.62,
+  depthWrite: false,
+});
+const RAMP_BAD = new THREE.MeshStandardMaterial({
+  color: "#fda4af",
+  emissive: "#f43f5e",
+  emissiveIntensity: 0.55,
+  transparent: true,
+  opacity: 0.62,
+  depthWrite: false,
+});
+const ENTRY_GREEN = new THREE.MeshStandardMaterial({ color: "#4ade80", emissive: "#22c55e", emissiveIntensity: 1.55, toneMapped: false });
+const EXIT_AMBER = new THREE.MeshStandardMaterial({ color: "#fbbf24", emissive: "#f59e0b", emissiveIntensity: 1.55, toneMapped: false });
+const RAMP_CHEV_OK = new THREE.MeshStandardMaterial({ color: "#22d3ee", emissive: "#06b6d4", emissiveIntensity: 1.5, toneMapped: false });
+const RAMP_CHEV_BAD = new THREE.MeshStandardMaterial({ color: "#fb7185", emissive: "#f43f5e", emissiveIntensity: 1.5, toneMapped: false });
+const STAIR_TREAD = new THREE.MeshStandardMaterial({ color: "#c7d2fe", emissive: "#818cf8", emissiveIntensity: 0.8, transparent: true, opacity: 0.85, depthWrite: false });
+const STAIR_TREAD_BAD = new THREE.MeshStandardMaterial({ color: "#fecdd3", emissive: "#fb7185", emissiveIntensity: 0.7, transparent: true, opacity: 0.85, depthWrite: false });
+const STAIR_PAD = new THREE.MeshStandardMaterial({ color: "#818cf8", emissive: "#6366f1", emissiveIntensity: 1.1, transparent: true, opacity: 0.72, depthWrite: false });
+const STAIR_PAD_BAD = new THREE.MeshStandardMaterial({ color: "#fb7185", emissive: "#f43f5e", emissiveIntensity: 0.9, transparent: true, opacity: 0.72, depthWrite: false });
+const DEMO_X = new THREE.MeshBasicMaterial({ color: "#ef4444", toneMapped: false });
+
 function isRoomTool(tool: BuildTool): tool is RoomType {
   return tool in ROOM_DEFS;
 }
@@ -36,15 +104,69 @@ function getRampClimbDir(facing: CardinalDir, width: number, depth: number): Car
   return facing === "n" ? "n" : "s";
 }
 
-function GhostOutline({ width, height, depth, color }: { width: number; height: number; depth: number; color: string }) {
+function GhostOutline({
+  width,
+  height,
+  depth,
+  material,
+}: {
+  width: number;
+  height: number;
+  depth: number;
+  material: THREE.Material;
+}) {
   const geometry = useMemo(() => {
-    const box = new THREE.BoxGeometry(width + 0.04, height + 0.04, depth + 0.04);
-    const edges = new THREE.EdgesGeometry(box);
+    const box = new THREE.BoxGeometry(width + 0.05, height + 0.05, depth + 0.05);
+    const edges = new THREE.EdgesGeometry(box, 15);
     box.dispose();
     return edges;
   }, [width, height, depth]);
   useEffect(() => () => geometry.dispose(), [geometry]);
-  return <lineSegments geometry={geometry}><lineBasicMaterial color={color} /></lineSegments>;
+  return <lineSegments geometry={geometry} material={material} />;
+}
+
+function CornerBrackets({
+  w,
+  h,
+  d,
+  material,
+}: {
+  w: number;
+  h: number;
+  d: number;
+  material: THREE.Material;
+}) {
+  const len = Math.min(0.36, w * 0.22, Math.max(0.12, h * 0.42), d * 0.22);
+  const t = 0.03;
+  const hw = w / 2;
+  const hh = h / 2;
+  const hd = d / 2;
+  const corners: [number, number, number][] = [
+    [-hw, -hh, -hd],
+    [hw, -hh, -hd],
+    [-hw, -hh, hd],
+    [hw, -hh, hd],
+    [-hw, hh, -hd],
+    [hw, hh, -hd],
+    [-hw, hh, hd],
+    [hw, hh, hd],
+  ];
+  return (
+    <group>
+      {corners.map(([x, y, z], i) => {
+        const sx = x < 0 ? 1 : -1;
+        const sy = y < 0 ? 1 : -1;
+        const sz = z < 0 ? 1 : -1;
+        return (
+          <group key={i} position={[x, y, z]}>
+            <mesh geometry={UNIT_BOX} material={material} position={[(len / 2) * sx, 0, 0]} scale={[len, t, t]} />
+            <mesh geometry={UNIT_BOX} material={material} position={[0, (len / 2) * sy, 0]} scale={[t, len, t]} />
+            <mesh geometry={UNIT_BOX} material={material} position={[0, 0, (len / 2) * sz]} scale={[t, t, len]} />
+          </group>
+        );
+      })}
+    </group>
+  );
 }
 
 export function BuildGhost() {
@@ -70,8 +192,9 @@ export function BuildGhost() {
   const downPosRef = useRef<{ x: number; y: number } | null>(null);
   const shiftPaintingRef = useRef<boolean>(false);
   const lastPaintedKeyRef = useRef<string | null>(null);
-  const ghostMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const arrowGroupRef = useRef<THREE.Group | null>(null);
+  const scanRef = useRef<THREE.Mesh | null>(null);
+  const ghostSizeRef = useRef({ w: 1, h: 1, d: 1 });
 
   const maxUnlockedFloor = getMaxUnlockedFloor(stars, sandboxMode);
   const planeY = floorToWorldY(activeFloor) + 0.18;
@@ -85,11 +208,25 @@ export function BuildGhost() {
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
-    if (ghostMatRef.current) {
-      ghostMatRef.current.opacity = 0.34 + Math.sin(t * 6) * 0.1;
-    }
+    const pulse = 0.5 + Math.sin(t * 5.4) * 0.5;
+    PRISM_MAT.opacity = 0.18 + pulse * 0.14;
+    LINE_VALID.opacity = 0.55 + pulse * 0.45;
+    LINE_BLOCK.opacity = LINE_VALID.opacity;
+    LINE_DEMO.opacity = LINE_VALID.opacity;
+    LINE_STAIR.opacity = 0.7 + pulse * 0.3;
+    BRACKET_VALID.opacity = 0.65 + pulse * 0.35;
+    BRACKET_BLOCK.opacity = BRACKET_VALID.opacity;
+    BRACKET_DEMO.opacity = BRACKET_VALID.opacity;
+    BRACKET_STAIR.opacity = BRACKET_VALID.opacity;
     if (arrowGroupRef.current) {
-      arrowGroupRef.current.position.z = Math.sin(t * 5.2) * 0.1;
+      arrowGroupRef.current.position.z = Math.sin(t * 5.2) * 0.08;
+    }
+    const scan = scanRef.current;
+    if (scan) {
+      const u = Math.sin(t * 2.15) * 0.5 + 0.5;
+      const size = ghostSizeRef.current;
+      scan.position.y = (u - 0.5) * size.h;
+      scan.scale.set(size.w * 0.9, 0.028, size.d * 0.9);
     }
   });
 
@@ -275,6 +412,21 @@ export function BuildGhost() {
     return null;
   }, [activeTool, activeFloor, buildRotation, hoveredCell, canPlaceAt, maxUnlockedFloor, rooms, lifts, funds, sandboxMode, plotBounds]);
 
+  const hologram = ghostBox?.isDemolish ? "#f43f5e" : ghostBox?.isValid ? "#34d399" : "#fb7185";
+  if (ghostBox) {
+    ghostSizeRef.current.w = ghostBox.w;
+    ghostSizeRef.current.h = ghostBox.h;
+    ghostSizeRef.current.d = ghostBox.d;
+    PRISM_MAT.color.set(hologram);
+    PRISM_MAT.emissive.set(hologram);
+    PAD_MAT.color.set(hologram);
+    SCAN_MAT.color.set(hologram);
+  }
+  const lineMat = ghostBox?.isDemolish ? LINE_DEMO : ghostBox?.isValid ? LINE_VALID : LINE_BLOCK;
+  const bracketMat = ghostBox?.isDemolish ? BRACKET_DEMO : ghostBox?.isValid ? BRACKET_VALID : BRACKET_BLOCK;
+  const chevMat = ghostBox?.isValid ? CHEV_VALID : CHEV_BLOCK;
+  const threshMat = ghostBox?.isValid ? THRESH_VALID : THRESH_BLOCK;
+
   if (activeTool === "select") return null;
 
   return (
@@ -292,46 +444,71 @@ export function BuildGhost() {
         <meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
       </mesh>
 
-      {/* Translucent placement preview box */}
+      {/* Holographic architectural placement prism */}
       {ghostBox && (
         <group position={[ghostBox.x, ghostBox.y, ghostBox.z]}>
-          <mesh>
-            <boxGeometry args={[ghostBox.w, ghostBox.h, ghostBox.d]} />
-            <meshStandardMaterial
-              ref={ghostMatRef}
-              color={ghostBox.color}
-              emissive={ghostBox.color}
-              emissiveIntensity={0.45}
-              transparent
-              opacity={0.38}
-              depthWrite={false}
-            />
-          </mesh>
-
-          <GhostOutline width={ghostBox.w} height={ghostBox.h} depth={ghostBox.d} color={ghostBox.color} />
+          <mesh
+            geometry={UNIT_BOX}
+            scale={[ghostBox.w, ghostBox.h, ghostBox.d]}
+            material={PRISM_MAT}
+          />
+          <mesh
+            geometry={UNIT_PLANE}
+            material={PAD_MAT}
+            rotation={[-Math.PI / 2, 0, 0]}
+            position={[0, -ghostBox.h / 2 + 0.02, 0]}
+            scale={[ghostBox.w * 1.04, ghostBox.d * 1.04, 1]}
+          />
+          <mesh ref={scanRef} geometry={UNIT_BOX} material={SCAN_MAT} />
+          <GhostOutline width={ghostBox.w} height={ghostBox.h} depth={ghostBox.d} material={lineMat} />
+          <CornerBrackets w={ghostBox.w} h={ghostBox.h} d={ghostBox.d} material={bracketMat} />
 
           {/* Upper-floor stairwell opening indicator + same-side arrival arrow (U-shaped switchback stairs) */}
           {"isStairs" in ghostBox && ghostBox.isStairs && (() => {
             const dir = rotationToDir(buildRotation);
             const upperExitRotY = dirToRotationY(dir);
+            const treadMat = ghostBox.isValid ? STAIR_TREAD : STAIR_TREAD_BAD;
+            const padMat = ghostBox.isValid ? STAIR_PAD : STAIR_PAD_BAD;
+            const stairLine = ghostBox.isValid ? LINE_STAIR : LINE_STAIR_BAD;
             return (
-              <group position={[0, ghostBox.h / 2 + 0.12, 0]}>
-                <GhostOutline
-                  width={TILE_SIZE - 0.12}
-                  height={0.22}
-                  depth={TILE_SIZE - 0.12}
-                  color={ghostBox.isValid ? "#818cf8" : "#fb7185"}
-                />
-                {/* Same-side upper exit pointer showing where commuters step off on floor + 1 */}
-                <group rotation={[0, upperExitRotY, 0]}>
-                  <mesh position={[0, 0.02, TILE_SIZE / 2 + 0.32]} rotation={[Math.PI / 2, 0, 0]}>
-                    <coneGeometry args={[0.24, 0.36, 4]} />
-                    <meshStandardMaterial
-                      color={ghostBox.isValid ? "#818cf8" : "#fda4af"}
-                      emissive={ghostBox.isValid ? "#6366f1" : "#f43f5e"}
-                      emissiveIntensity={1.45}
+              <group rotation={[0, upperExitRotY, 0]}>
+                {[0, 1, 2, 3].map((i) => (
+                  <mesh
+                    key={`tread-${i}`}
+                    geometry={UNIT_BOX}
+                    material={treadMat}
+                    position={[0, -ghostBox.h * 0.38 + i * ghostBox.h * 0.2, -0.42 + i * 0.26]}
+                    scale={[TILE_SIZE * 0.62, 0.045, 0.22]}
+                  />
+                ))}
+                <group position={[0, ghostBox.h / 2 + 0.16, 0]}>
+                  <mesh
+                    geometry={UNIT_BOX}
+                    material={padMat}
+                    scale={[TILE_SIZE - 0.16, 0.06, TILE_SIZE - 0.16]}
+                  />
+                  <GhostOutline
+                    width={TILE_SIZE - 0.12}
+                    height={0.22}
+                    depth={TILE_SIZE - 0.12}
+                    material={stairLine}
+                  />
+                  <CornerBrackets w={TILE_SIZE - 0.18} h={0.22} d={TILE_SIZE - 0.18} material={BRACKET_STAIR} />
+                  {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z], i) => (
+                    <mesh
+                      key={`post-${i}`}
+                      geometry={UNIT_BOX}
+                      material={padMat}
+                      position={[x * (TILE_SIZE * 0.38), -0.02, z * (TILE_SIZE * 0.38)]}
+                      scale={[0.04, 0.28, 0.04]}
                     />
-                  </mesh>
+                  ))}
+                  <mesh
+                    geometry={CHEVRON_CONE}
+                    material={padMat}
+                    position={[0, 0.08, TILE_SIZE / 2 + 0.34]}
+                    rotation={[Math.PI / 2, 0, 0]}
+                  />
                 </group>
               </group>
             );
@@ -348,52 +525,29 @@ export function BuildGhost() {
             const slopeAngle = Math.atan2(H, L);
             const slopeLen = Math.hypot(L, H);
             const ok = ghostBox.isValid;
-            const chevColor = ok ? "#22d3ee" : "#fb7185";
-            const chevEmissive = ok ? "#06b6d4" : "#f43f5e";
+            const rampMat = ok ? RAMP_OK : RAMP_BAD;
+            const rampChev = ok ? RAMP_CHEV_OK : RAMP_CHEV_BAD;
             return (
               <group rotation={[0, rotY, 0]}>
                 {/* Sloped deck plane rising toward local +Z (the B1 exit end) */}
                 <group rotation={[-slopeAngle, 0, 0]}>
-                  <mesh>
-                    <boxGeometry args={[S * 0.8, 0.04, slopeLen - 0.1]} />
-                    <meshStandardMaterial
-                      color={ok ? "#94a3b8" : "#fda4af"}
-                      emissive={ok ? "#475569" : "#f43f5e"}
-                      emissiveIntensity={0.5}
-                      transparent
-                      opacity={0.65}
-                      depthWrite={false}
-                    />
-                  </mesh>
+                  <mesh geometry={UNIT_BOX} material={rampMat} scale={[S * 0.8, 0.04, slopeLen - 0.1]} />
                   {[-0.3, 0, 0.3].map((t) => (
                     <group key={`rchev-${t}`} position={[0, 0.06, t * slopeLen]}>
-                      <mesh position={[-0.2, 0, 0]} rotation={[0, Math.PI / 4, 0]}>
-                        <boxGeometry args={[0.12, 0.06, 0.5]} />
-                        <meshStandardMaterial color={chevColor} emissive={chevEmissive} emissiveIntensity={1.5} />
-                      </mesh>
-                      <mesh position={[0.2, 0, 0]} rotation={[0, -Math.PI / 4, 0]}>
-                        <boxGeometry args={[0.12, 0.06, 0.5]} />
-                        <meshStandardMaterial color={chevColor} emissive={chevEmissive} emissiveIntensity={1.5} />
-                      </mesh>
+                      <mesh geometry={UNIT_BOX} material={rampChev} position={[-0.2, 0, 0]} rotation={[0, Math.PI / 4, 0]} scale={[0.1, 0.05, 0.42]} />
+                      <mesh geometry={UNIT_BOX} material={rampChev} position={[0.2, 0, 0]} rotation={[0, -Math.PI / 4, 0]} scale={[0.1, 0.05, 0.42]} />
                     </group>
                   ))}
                 </group>
-                {/* LOW end = B2 entry (green strip at floor level) */}
-                <mesh position={[0, -H / 2 + 0.05, -L / 2 - 0.08]}>
-                  <boxGeometry args={[S * 0.8, 0.08, 0.16]} />
-                  <meshStandardMaterial color="#4ade80" emissive="#22c55e" emissiveIntensity={1.4} />
-                </mesh>
-                {/* HIGH end = B1 exit (amber strip at floor + 1 level) + exit pointer */}
-                <mesh position={[0, H / 2, L / 2 + 0.08]}>
-                  <boxGeometry args={[S * 0.8, 0.08, 0.16]} />
-                  <meshStandardMaterial color="#fbbf24" emissive="#f59e0b" emissiveIntensity={1.4} />
-                </mesh>
+                {/* LOW end = B2 entry (green) */}
+                <mesh geometry={UNIT_BOX} material={ENTRY_GREEN} position={[0, -H / 2 + 0.05, -L / 2 - 0.08]} scale={[S * 0.8, 0.08, 0.16]} />
+                <mesh geometry={UNIT_BOX} material={ENTRY_GREEN} position={[0, -H / 2 + 0.22, -L / 2 - 0.08]} scale={[0.06, 0.36, 0.06]} />
+                {/* HIGH end = B1 exit (amber) + exit pointer */}
+                <mesh geometry={UNIT_BOX} material={EXIT_AMBER} position={[0, H / 2, L / 2 + 0.08]} scale={[S * 0.8, 0.08, 0.16]} />
+                <mesh geometry={UNIT_BOX} material={EXIT_AMBER} position={[0, H / 2 + 0.2, L / 2 + 0.08]} scale={[0.06, 0.36, 0.06]} />
                 <group position={[0, H / 2, L / 2 + 0.2]}>
                   <group ref={arrowGroupRef}>
-                    <mesh position={[0, 0.04, 0.3]} rotation={[Math.PI / 2, 0, 0]}>
-                      <coneGeometry args={[0.24, 0.36, 4]} />
-                      <meshStandardMaterial color={chevColor} emissive={chevEmissive} emissiveIntensity={1.45} />
-                    </mesh>
+                    <mesh geometry={CHEVRON_CONE} material={rampChev} position={[0, 0.04, 0.3]} rotation={[Math.PI / 2, 0, 0]} />
                   </group>
                 </group>
               </group>
@@ -410,44 +564,16 @@ export function BuildGhost() {
             return (
               <group position={[0, ghostBox.arrowLocalY, 0]} rotation={[0, rotY, 0]}>
                 <group position={[0, 0, edgeDist]}>
-                  {/* Doorway threshold highlight strip */}
-                  <mesh position={[0, 0, 0.04]}>
-                    <boxGeometry args={[Math.min(faceWidth * 0.62, TILE_SIZE * 0.9), 0.07, 0.12]} />
-                    <meshStandardMaterial
-                      color={ghostBox.isValid ? "#34d399" : "#fb7185"}
-                      emissive={ghostBox.isValid ? "#10b981" : "#f43f5e"}
-                      emissiveIntensity={1.2}
-                    />
-                  </mesh>
-                  {/* Animated directional chevron arrow pointing along rotated facing */}
+                  <mesh
+                    geometry={UNIT_BOX}
+                    material={threshMat}
+                    position={[0, 0, 0.04]}
+                    scale={[Math.min(faceWidth * 0.62, TILE_SIZE * 0.9), 0.06, 0.1]}
+                  />
                   <group ref={arrowGroupRef}>
-                    {/* Chevron left wing */}
-                    <mesh position={[-0.22, 0.04, 0.42]} rotation={[0, Math.PI / 4, 0]}>
-                      <boxGeometry args={[0.14, 0.09, 0.56]} />
-                      <meshStandardMaterial
-                        color={ghostBox.isValid ? "#22d3ee" : "#fb7185"}
-                        emissive={ghostBox.isValid ? "#06b6d4" : "#f43f5e"}
-                        emissiveIntensity={1.5}
-                      />
-                    </mesh>
-                    {/* Chevron right wing */}
-                    <mesh position={[0.22, 0.04, 0.42]} rotation={[0, -Math.PI / 4, 0]}>
-                      <boxGeometry args={[0.14, 0.09, 0.56]} />
-                      <meshStandardMaterial
-                        color={ghostBox.isValid ? "#22d3ee" : "#fb7185"}
-                        emissive={ghostBox.isValid ? "#06b6d4" : "#f43f5e"}
-                        emissiveIntensity={1.5}
-                      />
-                    </mesh>
-                    {/* Center pointer tip */}
-                    <mesh position={[0, 0.04, 0.58]} rotation={[Math.PI / 2, 0, 0]}>
-                      <coneGeometry args={[0.24, 0.36, 4]} />
-                      <meshStandardMaterial
-                        color={ghostBox.isValid ? "#34d399" : "#fda4af"}
-                        emissive={ghostBox.isValid ? "#10b981" : "#f43f5e"}
-                        emissiveIntensity={1.45}
-                      />
-                    </mesh>
+                    <mesh geometry={UNIT_BOX} material={chevMat} position={[-0.18, 0.04, 0.36]} rotation={[0, Math.PI / 4, 0]} scale={[0.1, 0.055, 0.42]} />
+                    <mesh geometry={UNIT_BOX} material={chevMat} position={[0.18, 0.04, 0.36]} rotation={[0, -Math.PI / 4, 0]} scale={[0.1, 0.055, 0.42]} />
+                    <mesh geometry={CHEVRON_CONE} material={chevMat} position={[0, 0.04, 0.52]} rotation={[Math.PI / 2, 0, 0]} />
                   </group>
                 </group>
               </group>
@@ -457,14 +583,8 @@ export function BuildGhost() {
           {/* Bold red X cross on demolish tool */}
           {ghostBox.isDemolish && (
             <group position={[0, ghostBox.h / 2 + 0.08, 0]}>
-              <mesh rotation={[0, Math.PI / 4, 0]}>
-                <boxGeometry args={[TILE_SIZE * 0.9, 0.12, 0.22]} />
-                <meshBasicMaterial color="#ef4444" />
-              </mesh>
-              <mesh rotation={[0, -Math.PI / 4, 0]}>
-                <boxGeometry args={[TILE_SIZE * 0.9, 0.12, 0.22]} />
-                <meshBasicMaterial color="#ef4444" />
-              </mesh>
+              <mesh geometry={UNIT_BOX} material={DEMO_X} rotation={[0, Math.PI / 4, 0]} scale={[TILE_SIZE * 0.9, 0.1, 0.16]} />
+              <mesh geometry={UNIT_BOX} material={DEMO_X} rotation={[0, -Math.PI / 4, 0]} scale={[TILE_SIZE * 0.9, 0.1, 0.16]} />
             </group>
           )}
         </group>

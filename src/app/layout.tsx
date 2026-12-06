@@ -1,5 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { Plus_Jakarta_Sans, Noto_Sans_TC } from "next/font/google";
+
+const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], weight: ["500", "600", "700", "800"], variable: "--font-jakarta" });
+const noto = Noto_Sans_TC({ subsets: ["latin"], weight: ["500", "700", "900"], variable: "--font-noto-tc" });
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -7,7 +11,7 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: "cover",
-  themeColor: "#8fd3fe",
+  themeColor: "#60a5fa",
 };
 
 export const metadata: Metadata = {
@@ -27,7 +31,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" className={`${jakarta.variable} ${noto.variable}`}>
       <body className="antialiased overflow-hidden touch-manipulation">{children}</body>
     </html>
   );

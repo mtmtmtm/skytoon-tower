@@ -41,9 +41,9 @@ const KEY_TOOL_MAP: Record<string, BuildTool> = {
 function TowerLoadingCard() {
   return (
     <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-[#7cc9fd] via-[#a7e0ff] to-[#dff5ff]">
-      <div className="toon-panel flex flex-col items-center gap-3 rounded-3xl bg-white/95 px-8 py-6 text-slate-800">
-        <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-slate-800 bg-amber-300 shadow-[0_3px_0_#1e293b]">
-          <div className="h-7 w-7 animate-bounce rounded-lg border-2 border-slate-800 bg-sky-400" />
+      <div className="glass-panel animate-studio-in flex flex-col items-center gap-4 rounded-3xl px-10 py-8 text-slate-800">
+        <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-indigo-500 shadow-lg shadow-sky-500/30">
+          <div className="h-7 w-7 animate-pulse rounded-lg border border-white/60 bg-white/40" />
         </div>
         <div className="text-center">
           <h2 className="text-xl font-extrabold tracking-tight text-slate-900">
@@ -53,7 +53,7 @@ function TowerLoadingCard() {
             正在載入 3D 卡通大樓與智慧電梯系統
           </p>
         </div>
-        <div className="h-2.5 w-48 overflow-hidden rounded-full border-2 border-slate-800 bg-slate-100">
+        <div className="h-1.5 w-48 overflow-hidden rounded-full bg-slate-200">
           <div className="h-full w-2/3 animate-pulse rounded-full bg-gradient-to-r from-amber-400 via-pink-400 to-sky-400" />
         </div>
       </div>
@@ -140,8 +140,8 @@ class SceneErrorBoundary extends Component<
 
     return (
       <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-[#7cc9fd] via-[#b4e3ff] to-[#e4f6ff] p-6">
-        <div className="toon-panel flex max-w-md flex-col items-center gap-4 rounded-3xl border-[3px] border-slate-900 bg-white/95 px-7 py-6 text-center text-slate-800 shadow-[0_6px_0_#0f172a]">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-slate-900 bg-amber-300 text-2xl font-black text-slate-900 shadow-[0_3px_0_#0f172a]">
+        <div className="glass-panel animate-studio-in flex max-w-md flex-col items-center gap-4 rounded-3xl px-8 py-7 text-center text-slate-800">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 to-orange-400 text-2xl font-black text-white shadow-lg shadow-orange-300/40">
             !
           </div>
           <div>
@@ -163,14 +163,14 @@ class SceneErrorBoundary extends Component<
             <button
               type="button"
               onClick={this.handleReloadView}
-              className="flex-1 cursor-pointer rounded-2xl border-2 border-slate-900 bg-sky-400 px-4 py-2.5 text-sm font-extrabold text-slate-950 shadow-[0_3px_0_#0f172a] transition-transform hover:bg-sky-300 active:translate-y-0.5"
+              className="flex-1 cursor-pointer glass-btn rounded-2xl bg-sky-500 px-4 py-2.5 text-sm font-extrabold text-white transition-transform hover:bg-sky-300 active:translate-y-0.5"
             >
               {isZh ? "重新載入 3D 畫面" : "Reload 3D View"}
             </button>
             <button
               type="button"
               onClick={this.handleEmergencyDownload}
-              className="flex-1 cursor-pointer rounded-2xl border-2 border-slate-900 bg-amber-300 px-4 py-2.5 text-sm font-extrabold text-slate-950 shadow-[0_3px_0_#0f172a] transition-transform hover:bg-amber-200 active:translate-y-0.5"
+              className="flex-1 cursor-pointer glass-btn rounded-2xl bg-white px-4 py-2.5 text-sm font-extrabold text-slate-800 transition-transform hover:bg-amber-200 active:translate-y-0.5"
             >
               {isZh ? "下載緊急存檔" : "Emergency Download Save"}
             </button>

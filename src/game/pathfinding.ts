@@ -516,8 +516,7 @@ function buildGraph(
     }
   for (const ramp of rooms.filter(r => r.type === "car_ramp")) {
     const e = getCarRampEndpoints(ramp);
-    const connected = getConnectedRoadCells(rooms);
-    if (connected.has(keyOf(e.lowApproach)) && connected.has(keyOf(e.highExit))) {
+    if (cells.has(keyOf(e.lowApproach)) && cells.has(keyOf(e.highExit))) {
       add(e.lowApproach, e.highExit, "stairs", 2.05);
       add(e.highExit, e.lowApproach, "stairs", 2.05);
     }
@@ -552,6 +551,36 @@ function buildGraph(
     }
   }
   return { cells, edges };
+}
+
+export type CarParkDiagnostic = "ok" | "no_road" | "no_entrance" | "no_exit" | "no_pedestrian_link";
+
+function pedestrianReachable(rooms: RoomInstance[], lifts: LiftShaft[]): Set<string> {
+  const { edges } = buildGraph(rooms, lifts);
+  const seeds = rooms.filter(r => r.floor === 0 && (r.type === "lobby" || r.type === "door"))
+    .map(r => cellKey(0, r.col, r.row));
+  const seen = new Set(seeds);
+  for (let i = 0; i < seeds.length; i++) {
+    for (const edge of edges.get(seeds[i]) ?? []) {
+      if (!seen.has(edge.to)) { seen.add(edge.to); seeds.push(edge.to); }
+    }
+  }
+  return seen;
+}
+
+export function diagnoseCarParkConnection(
+  room: RoomInstance, rooms: RoomInstance[], lifts: LiftShaft[],
+  plotBounds: PlotBounds = INITIAL_PLOT_BOUNDS,
+): CarParkDiagnostic {
+  const adjacent = adjacentRoads(room, rooms);
+  if (!adjacent.length) return "no_road";
+  if (!computeCarRoadPath(room, rooms, plotBounds)) return "no_entrance";
+  if (!computeCarExitPath(room, rooms, plotBounds)) return "no_exit";
+  const seen = pedestrianReachable(rooms, lifts);
+  const entrance = getConnectedRoadCells(rooms, plotBounds);
+  const exitGoal = new Set([cellKey(-1, plotBounds.minCol, B1_CAR_OUT_ROW)]);
+  return adjacent.some(c => seen.has(keyOf(c)) && entrance.has(keyOf(c)) && roadRoute(rooms, [c], exitGoal))
+    ? "ok" : "no_pedestrian_link";
 }
 
 export function updateRoomConnectivity(
@@ -611,14 +640,12 @@ export function updateRoomConnectivity(
       };
     }
     if (r.type === "carpark") {
-      // 1×1 car park MUST touch a road connected to the B1 West Car Gate AND allow driver pedestrian access!
-      const entrance = computeCarRoadPath(r, oriented, plotBounds);
-      const exit = computeCarExitPath(r, oriented, plotBounds);
-      const door = entrance?.[entrance.length - 2];
-      const dk = door ? cellKey(door.floor, door.col, door.row) : "";
+      const exitGoal = new Set([cellKey(-1, plotBounds.minCol, B1_CAR_OUT_ROW)]);
       return {
         ...r,
-        connected: !!door && !!exit && connectedRoads.has(dk) && seen.has(dk),
+        connected: adjacentRoads(r, oriented).some(c =>
+          connectedRoads.has(keyOf(c)) && seen.has(keyOf(c)) &&
+          !!roadRoute(oriented, [c], exitGoal)),
       };
     }
     if (r.type === "stairs") {

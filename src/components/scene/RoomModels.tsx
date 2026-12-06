@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { ThreeEvent, useFrame } from "@react-three/fiber";
 import { Edges } from "@react-three/drei";
 import * as THREE from "three";
@@ -40,7 +40,9 @@ import {
   getOverlayColor,
   getSkyPalette,
   getSpeechBubbleTexture,
+  getTexturedSurfaceMaterial,
   getToonMaterial,
+  type ArchitecturalTextureKind,
 } from "./CartoonMaterials";
 
 // 4-bit cardinal neighbor mask flags for corridor & lobby auto-tiling
@@ -250,6 +252,154 @@ const UNIT_WEDGE_GEOM = (() => {
 })();
 
 type V3 = [number, number, number];
+
+// ---------------------------------------------------------------------------
+// Sunlit architectural diorama finishes: shared materials & instanced helpers
+// ---------------------------------------------------------------------------
+
+/** Tactile floor micro-texture per room type (null = smooth satin toon finish). */
+const SLAB_TEXTURE: Partial<Record<RoomType, ArchitecturalTextureKind>> = {
+  corridor: "terrazzo",
+  lobby: "travertine",
+  door: "travertine",
+  hotel_counter: "travertine",
+  cathedral: "travertine",
+  road: "asphalt",
+  car_ramp: "concrete",
+  carpark: "concrete",
+  helipad: "concrete",
+  metro: "terrazzo",
+  garden: "grass",
+  residential: "wood",
+  hotel_restaurant: "wood",
+  sport_center: "wood",
+  hotel: "carpet",
+  hotel_single: "carpet",
+  conference: "carpet",
+  cinema: "carpet",
+  commercial: "carpet",
+  arcade: "carpet",
+  kid_center: "carpet",
+  mall: "terrazzo",
+  foodcourt: "terrazzo",
+  medical: "terrazzo",
+  toilet: "terrazzo",
+  pool: "terrazzo",
+  gym: "concrete",
+  security: "concrete",
+  housekeeping: "concrete",
+};
+
+function getSlabMaterial(type: RoomType, color: string): THREE.Material {
+  const kind = SLAB_TEXTURE[type];
+  return kind ? getTexturedSurfaceMaterial(color, kind) : getToonMaterial(color);
+}
+
+/** Frosted low-iron glass for hallway balustrades, door transoms & facade doors. */
+const BALUSTRADE_GLASS_MAT = new THREE.MeshStandardMaterial({
+  color: "#d7eef8",
+  transparent: true,
+  opacity: 0.3,
+  roughness: 0.06,
+  metalness: 0.25,
+  depthWrite: false,
+});
+const TRANSOM_GLASS_MAT = new THREE.MeshStandardMaterial({
+  color: "#cfe8f5",
+  emissive: "#fef3c7",
+  emissiveIntensity: 0.12,
+  transparent: true,
+  opacity: 0.5,
+  roughness: 0.18,
+  metalness: 0.1,
+  depthWrite: false,
+});
+const ENTRANCE_GLASS_MAT = new THREE.MeshStandardMaterial({
+  color: "#bfe3f5",
+  emissive: "#7dd3fc",
+  emissiveIntensity: 0.18,
+  transparent: true,
+  opacity: 0.42,
+  roughness: 0.05,
+  metalness: 0.3,
+  depthWrite: false,
+});
+/** Brushed titanium & champagne metal finishes (satin, low metalness so they read without an env map). */
+const TITANIUM_MAT = new THREE.MeshStandardMaterial({ color: "#4b5565", metalness: 0.32, roughness: 0.38 });
+const CHAMPAGNE_MAT = new THREE.MeshStandardMaterial({ color: "#d8c49c", metalness: 0.38, roughness: 0.32 });
+for (const m of [BALUSTRADE_GLASS_MAT, TRANSOM_GLASS_MAT, ENTRANCE_GLASS_MAT, TITANIUM_MAT, CHAMPAGNE_MAT]) m.userData.shared = true;
+
+const WALL_CAP_COLOR = "#e8dcc0";
+
+/**
+ * Slim glass-and-slate balustrade wall for corridor / lobby edges bordering open space:
+ * stone plinth, frameless glass panel and a champagne handrail (3 draw calls, no outlines).
+ */
+function HallBalustrade({ len, alongX, h, lobby }: { len: number; alongX: boolean; h: number; lobby: boolean }) {
+  const plinthH = Math.min(0.38, h * 0.3);
+  const glassH = Math.max(0.05, h - plinthH - 0.06);
+  const t = 0.13;
+  const sx = (a: number, b: number): V3 => (alongX ? [a, 0, b] : [b, 0, a]);
+  const sc = (along: number, height: number, thick: number): V3 => (alongX ? [along, height, thick] : [thick, height, along]);
+  const plinthMat = lobby
+    ? getTexturedSurfaceMaterial(CARTOON_PALETTE.travertineDeep, "travertine")
+    : getTexturedSurfaceMaterial("#3d4756", "concrete");
+  return (
+    <group>
+      <mesh
+        geometry={UNIT_BOX_GEOM}
+        material={plinthMat}
+        position={[sx(0, 0)[0], plinthH / 2, sx(0, 0)[2]]}
+        scale={sc(len, plinthH, t)}
+        receiveShadow
+      />
+      <mesh
+        geometry={UNIT_BOX_GEOM}
+        material={BALUSTRADE_GLASS_MAT}
+        position={[0, plinthH + glassH / 2, 0]}
+        scale={sc(len - 0.04, glassH, 0.035)}
+      />
+      <mesh
+        geometry={UNIT_BOX_GEOM}
+        material={CHAMPAGNE_MAT}
+        position={[0, plinthH + glassH + 0.03, 0]}
+        scale={sc(len, 0.06, 0.08)}
+      />
+    </group>
+  );
+}
+
+const _ibDummy = new THREE.Object3D();
+type BoxSpec = [number, number, number, number, number, number]; // x, y, z, sx, sy, sz
+
+/** Many unit boxes in ONE InstancedMesh (facade mullions, spandrels, reveals: single draw call each). */
+function InstancedBoxes({ boxes, material, receiveShadow = false }: { boxes: BoxSpec[]; material: THREE.Material; receiveShadow?: boolean }) {
+  const ref = useRef<THREE.InstancedMesh | null>(null);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      _ibDummy.position.set(b[0], b[1], b[2]);
+      _ibDummy.scale.set(b[3], b[4], b[5]);
+      _ibDummy.updateMatrix();
+      mesh.setMatrixAt(i, _ibDummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [boxes]);
+  if (!boxes.length) return null;
+  return (
+    <instancedMesh
+      key={boxes.length}
+      ref={ref}
+      args={[UNIT_BOX_GEOM, material, boxes.length]}
+      receiveShadow={receiveShadow}
+      raycast={() => null}
+    />
+  );
+}
+
 
 /**
  * Tiny procedural primitive: a unit geometry scaled into place with a cached toon material
@@ -1780,9 +1930,9 @@ const RoomMesh = React.memo(function RoomMesh({
 
   const floorColor =
     room.type === "corridor"
-      ? CARTOON_PALETTE.terrazzoBase
+      ? "#e3e8e5"
       : room.type === "lobby" || room.type === "door"
-        ? "#d97706"
+        ? "#d6c4a4"
         : room.type === "carpark"
           ? "#64748b"
           : room.type === "mall"
@@ -1953,20 +2103,20 @@ const RoomMesh = React.memo(function RoomMesh({
         position={[0, 0.06, 0]}
         receiveShadow
         castShadow={!isFlat}
-        material={getToonMaterial(shadeHex(slabColor, shade))}
+        material={getSlabMaterial(room.type, shadeHex(slabColor, shade))}
       >
         <boxGeometry args={[isFlat ? w - 0.01 : w - 0.04, 0.12, isFlat ? d - 0.01 : d - 0.04]} />
       </mesh>
 
-      {/* Auto-tiled Corridor: vibrant teal-slate walkway with high-contrast turquoise carpet runner */}
+      {/* Auto-tiled Corridor: pale polished terrazzo with a teal terrazzo runner & slim brass inlay trims */}
       {room.type === "corridor" && (
         <group>
           {/* Outer deep petrol border trim under hub & connected arms */}
-          <mesh position={[0, 0.124, 0]} receiveShadow material={getToonMaterial("#0f4c5c")}>
+          <mesh position={[0, 0.124, 0]} receiveShadow material={CHAMPAGNE_MAT}>
             <boxGeometry args={[runnerTrimW, 0.016, runnerTrimW]} />
           </mesh>
           {/* Central vibrant turquoise walkway hub */}
-          <mesh position={[0, 0.132, 0]} receiveShadow material={getToonMaterial("#2dd4bf")}>
+          <mesh position={[0, 0.132, 0]} receiveShadow material={getTexturedSurfaceMaterial("#3a9399", "terrazzo")}>
             <boxGeometry args={[runnerW, 0.018, runnerW]} />
           </mesh>
 
@@ -1975,14 +2125,14 @@ const RoomMesh = React.memo(function RoomMesh({
               <mesh
                 position={[0, 0.124, -armOffset]}
                 receiveShadow
-                material={getToonMaterial("#0f4c5c")}
+                material={CHAMPAGNE_MAT}
               >
                 <boxGeometry args={[runnerTrimW, 0.016, armLen]} />
               </mesh>
               <mesh
                 position={[0, 0.132, -armOffset]}
                 receiveShadow
-                material={getToonMaterial("#2dd4bf")}
+                material={getTexturedSurfaceMaterial("#3a9399", "terrazzo")}
               >
                 <boxGeometry args={[runnerW, 0.018, armLen]} />
               </mesh>
@@ -1993,14 +2143,14 @@ const RoomMesh = React.memo(function RoomMesh({
               <mesh
                 position={[0, 0.124, armOffset]}
                 receiveShadow
-                material={getToonMaterial("#0f4c5c")}
+                material={CHAMPAGNE_MAT}
               >
                 <boxGeometry args={[runnerTrimW, 0.016, armLen]} />
               </mesh>
               <mesh
                 position={[0, 0.132, armOffset]}
                 receiveShadow
-                material={getToonMaterial("#2dd4bf")}
+                material={getTexturedSurfaceMaterial("#3a9399", "terrazzo")}
               >
                 <boxGeometry args={[runnerW, 0.018, armLen]} />
               </mesh>
@@ -2011,14 +2161,14 @@ const RoomMesh = React.memo(function RoomMesh({
               <mesh
                 position={[armOffset, 0.124, 0]}
                 receiveShadow
-                material={getToonMaterial("#0f4c5c")}
+                material={CHAMPAGNE_MAT}
               >
                 <boxGeometry args={[armLen, 0.016, runnerTrimW]} />
               </mesh>
               <mesh
                 position={[armOffset, 0.132, 0]}
                 receiveShadow
-                material={getToonMaterial("#2dd4bf")}
+                material={getTexturedSurfaceMaterial("#3a9399", "terrazzo")}
               >
                 <boxGeometry args={[armLen, 0.018, runnerW]} />
               </mesh>
@@ -2029,14 +2179,14 @@ const RoomMesh = React.memo(function RoomMesh({
               <mesh
                 position={[-armOffset, 0.124, 0]}
                 receiveShadow
-                material={getToonMaterial("#0f4c5c")}
+                material={CHAMPAGNE_MAT}
               >
                 <boxGeometry args={[armLen, 0.016, runnerTrimW]} />
               </mesh>
               <mesh
                 position={[-armOffset, 0.132, 0]}
                 receiveShadow
-                material={getToonMaterial("#2dd4bf")}
+                material={getTexturedSurfaceMaterial("#3a9399", "terrazzo")}
               >
                 <boxGeometry args={[armLen, 0.018, runnerW]} />
               </mesh>
@@ -2048,45 +2198,45 @@ const RoomMesh = React.memo(function RoomMesh({
             <mesh
               position={[0, 0.143, 0]}
               rotation={[0, Math.PI / 4, 0]}
-              material={getToonMaterial("#fef08a")}
+              material={CHAMPAGNE_MAT}
             >
               <boxGeometry args={[0.42, 0.012, 0.42]} />
             </mesh>
           ) : (
-            <mesh position={[0, 0.142, 0]} material={getToonMaterial("#ccfbf1")}>
+            <mesh position={[0, 0.142, 0]} material={getToonMaterial("#f3ece0")}>
               <boxGeometry args={[0.2, 0.01, 0.2]} />
             </mesh>
           )}
         </group>
       )}
 
-      {/* Auto-tiled Lobby / Sky Lobby: rich royal amber-gold marble + plush warm gold carpet runners */}
+      {/* Auto-tiled Lobby / Sky Lobby: warm travertine marble + plush cognac carpet runners & brass inlay */}
       {room.type === "lobby" && (
         <group>
-          <mesh position={[0, 0.125, 0]} receiveShadow material={getToonMaterial("#fbbf24")}>
+          <mesh position={[0, 0.125, 0]} receiveShadow material={getTexturedSurfaceMaterial("#f1e4cc", "travertine")}>
             <boxGeometry args={[w - 0.12, 0.018, d - 0.12]} />
           </mesh>
           {/* Central rich gold-amber carpet hub */}
-          <mesh position={[0, 0.134, 0]} receiveShadow material={getToonMaterial("#b45309")}>
+          <mesh position={[0, 0.134, 0]} receiveShadow material={getTexturedSurfaceMaterial("#b0703a", "carpet")}>
             <boxGeometry args={[runnerW * 1.05, 0.016, runnerW * 1.05]} />
           </mesh>
           {hasN && (
-            <mesh position={[0, 0.134, -armOffset]} material={getToonMaterial("#b45309")}>
+            <mesh position={[0, 0.134, -armOffset]} material={getTexturedSurfaceMaterial("#b0703a", "carpet")}>
               <boxGeometry args={[runnerW * 0.85, 0.016, armLen]} />
             </mesh>
           )}
           {hasS && (
-            <mesh position={[0, 0.134, armOffset]} material={getToonMaterial("#b45309")}>
+            <mesh position={[0, 0.134, armOffset]} material={getTexturedSurfaceMaterial("#b0703a", "carpet")}>
               <boxGeometry args={[runnerW * 0.85, 0.016, armLen]} />
             </mesh>
           )}
           {hasE && (
-            <mesh position={[armOffset, 0.134, 0]} material={getToonMaterial("#b45309")}>
+            <mesh position={[armOffset, 0.134, 0]} material={getTexturedSurfaceMaterial("#b0703a", "carpet")}>
               <boxGeometry args={[armLen, 0.016, runnerW * 0.85]} />
             </mesh>
           )}
           {hasW && (
-            <mesh position={[-armOffset, 0.134, 0]} material={getToonMaterial("#b45309")}>
+            <mesh position={[-armOffset, 0.134, 0]} material={getTexturedSurfaceMaterial("#b0703a", "carpet")}>
               <boxGeometry args={[armLen, 0.016, runnerW * 0.85]} />
             </mesh>
           )}
@@ -2094,7 +2244,7 @@ const RoomMesh = React.memo(function RoomMesh({
           <mesh
             position={[0, 0.144, 0]}
             rotation={[0, Math.PI / 4, 0]}
-            material={getToonMaterial("#fef08a")}
+            material={CHAMPAGNE_MAT}
           >
             <boxGeometry args={[0.44, 0.012, 0.44]} />
           </mesh>
@@ -2102,7 +2252,7 @@ const RoomMesh = React.memo(function RoomMesh({
           {/* Occasional corner potted palm tucked neatly out of runner lanes */}
           {room.variant === 0 && (
             <group position={[w * 0.36, 0.12, -d * 0.36]}>
-              <mesh position={[0, 0.16, 0]} castShadow material={getToonMaterial("#d97706")}>
+              <mesh position={[0, 0.16, 0]} castShadow material={getTexturedSurfaceMaterial("#c9b48a", "travertine")}>
                 <cylinderGeometry args={[0.15, 0.11, 0.32, 8]} />
               </mesh>
               <mesh position={[0, 0.44, 0]} castShadow material={getToonMaterial("#22c55e")}>
@@ -2123,76 +2273,30 @@ const RoomMesh = React.memo(function RoomMesh({
         </group>
       )}
 
-      {/* Surrounding Architectural Hallway & Lobby Walls on edges bordering empty space (open next to rooms/lifts/stairs!) */}
+      {/* Slim glass-and-slate balustrades on hallway & lobby edges bordering empty space (open next to rooms/lifts/stairs!) */}
       {isFlat && (wallN || wallE || wallS || wallW) && (() => {
-        const wallColor = room.type === "lobby" ? "#fef3c7" : "#dbeafe";
-        const trimColor = room.type === "lobby" ? "#b45309" : "#0f766e";
-        const wallThick = 0.13;
-        const inset = wallThick / 2 + 0.01;
+        const lobbyLike = room.type === "lobby";
+        const inset = 0.075;
         return (
           <group>
             {wallN && (
               <group position={[0, 0.12, -d / 2 + inset]}>
-                <mesh
-                  position={[0, hallwayWallH / 2, 0]}
-                  castShadow
-                  receiveShadow
-                  material={getToonMaterial(wallColor)}
-                >
-                  <boxGeometry args={[w, hallwayWallH, wallThick]} />
-                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-                </mesh>
-                <mesh position={[0, 0.09, wallThick * 0.42]} material={getToonMaterial(trimColor)}>
-                  <boxGeometry args={[w, 0.16, 0.04]} />
-                </mesh>
+                <HallBalustrade len={w} alongX h={hallwayWallH} lobby={lobbyLike} />
               </group>
             )}
             {wallS && (
               <group position={[0, 0.12, d / 2 - inset]}>
-                <mesh
-                  position={[0, hallwayWallH / 2, 0]}
-                  castShadow
-                  receiveShadow
-                  material={getToonMaterial(wallColor)}
-                >
-                  <boxGeometry args={[w, hallwayWallH, wallThick]} />
-                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-                </mesh>
-                <mesh position={[0, 0.09, -wallThick * 0.42]} material={getToonMaterial(trimColor)}>
-                  <boxGeometry args={[w, 0.16, 0.04]} />
-                </mesh>
+                <HallBalustrade len={w} alongX h={hallwayWallH} lobby={lobbyLike} />
               </group>
             )}
             {wallW && (
               <group position={[-w / 2 + inset, 0.12, 0]}>
-                <mesh
-                  position={[0, hallwayWallH / 2, 0]}
-                  castShadow
-                  receiveShadow
-                  material={getToonMaterial(wallColor)}
-                >
-                  <boxGeometry args={[wallThick, hallwayWallH, d]} />
-                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-                </mesh>
-                <mesh position={[wallThick * 0.42, 0.09, 0]} material={getToonMaterial(trimColor)}>
-                  <boxGeometry args={[0.04, 0.16, d]} />
-                </mesh>
+                <HallBalustrade len={d} alongX={false} h={hallwayWallH} lobby={lobbyLike} />
               </group>
             )}
             {wallE && (
               <group position={[w / 2 - inset, 0.12, 0]}>
-                <mesh
-                  position={[0, hallwayWallH / 2, 0]}
-                  castShadow
-                  receiveShadow
-                  material={getToonMaterial(wallColor)}
-                >
-                  <boxGeometry args={[wallThick, hallwayWallH, d]} />
-                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-                </mesh>
-                <mesh position={[-wallThick * 0.42, 0.09, 0]} material={getToonMaterial(trimColor)}>
-                  <boxGeometry args={[0.04, 0.16, d]} />
-                </mesh>
+                <HallBalustrade len={d} alongX={false} h={hallwayWallH} lobby={lobbyLike} />
               </group>
             )}
           </group>
@@ -2545,7 +2649,7 @@ const RoomMesh = React.memo(function RoomMesh({
       {!isFlat && room.type !== "stairs" && !isHelipad && (
         <group ref={interiorRef}>
         <group rotation={[0, shellRotY, 0]}>
-          {/* Back wall (opposite the doorway) with comic ink outline */}
+          {/* Back wall (opposite the doorway) — clean satin plaster, no comic outline */}
           <mesh
             position={[0, backWallH / 2 + 0.1, -shellD / 2 + 0.08]}
             castShadow
@@ -2553,10 +2657,9 @@ const RoomMesh = React.memo(function RoomMesh({
             material={getToonMaterial(shadeHex(room.type === "ski" ? "#7dd3fc" : backWallColor, shade))}
           >
             <boxGeometry args={[shellW - 0.08, backWallH, 0.14]} />
-            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
 
-          {/* Left & Right side walls with comic ink outline */}
+          {/* Left & Right side walls */}
           {[-shellW / 2 + 0.08, shellW / 2 - 0.08].map((sx, idx) => (
             <mesh
               key={idx}
@@ -2566,9 +2669,34 @@ const RoomMesh = React.memo(function RoomMesh({
               material={getToonMaterial(shadeHex(room.type === "ski" ? "#e0f2fe" : sideWallColor, shade))}
             >
               <boxGeometry args={[0.14, wallH, shellD - 0.08]} />
-              <Edges color={INK_OUTLINE_COLOR} threshold={15} />
             </mesh>
           ))}
+
+          {/* Crisp champagne wall caps (replace heavy ink outlines with a fine architectural reveal) */}
+          <mesh
+            geometry={UNIT_BOX_GEOM}
+            material={getToonMaterial(shadeHex(WALL_CAP_COLOR, shade))}
+            position={[0, backWallH + 0.115, -shellD / 2 + 0.08]}
+            scale={[shellW - 0.04, 0.03, 0.18]}
+          />
+          {[-shellW / 2 + 0.08, shellW / 2 - 0.08].map((sx) => (
+            <mesh
+              key={`cap-${sx}`}
+              geometry={UNIT_BOX_GEOM}
+              material={getToonMaterial(shadeHex(WALL_CAP_COLOR, shade))}
+              position={[sx, wallH + 0.115, 0]}
+              scale={[0.18, 0.03, shellD - 0.04]}
+            />
+          ))}
+          {/* Warm recessed ceiling cove strip washing the back wall (off when the room is dark) */}
+          {!lightsOff && (
+            <mesh
+              geometry={UNIT_BOX_GEOM}
+              material={getGlowMat("#fff7e0", "#fcd38d", 0.6 + nightGlow * 0.9)}
+              position={[0, backWallH + 0.02, -shellD / 2 + 0.17]}
+              scale={[Math.max(0.2, shellW - 0.4), 0.04, 0.05]}
+            />
+          )}
 
           {/* Front partition walls with wide doorway opening on the door side (+Z in shell space) */}
           {room.type !== "carpark" && (
@@ -2583,7 +2711,6 @@ const RoomMesh = React.memo(function RoomMesh({
                 material={getToonMaterial(shadeHex(def.accentColor, shade))}
               >
                 <boxGeometry args={[leftPartitionWidth, frontWallH, 0.12]} />
-                <Edges color={INK_OUTLINE_COLOR} threshold={15} />
               </mesh>
               <mesh
                 position={[
@@ -2595,7 +2722,6 @@ const RoomMesh = React.memo(function RoomMesh({
                 material={getToonMaterial(shadeHex(def.accentColor, shade))}
               >
                 <boxGeometry args={[rightPartitionWidth, frontWallH, 0.12]} />
-                <Edges color={INK_OUTLINE_COLOR} threshold={15} />
               </mesh>
               <mesh
                 position={[doorOffset, 0.14, shellD / 2 - 0.08]}
@@ -2610,7 +2736,7 @@ const RoomMesh = React.memo(function RoomMesh({
                   position={[doorOffset + side * (doorwayWidth / 2 + 0.04), frontWallH / 2 + 0.1, shellD / 2 - 0.08]}
                   geometry={UNIT_BOX_GEOM}
                   scale={[0.08, frontWallH, 0.18]}
-                  material={getToonMaterial(shadeHex("#334155", shade))}
+                  material={getToonMaterial(shadeHex("#c9b48a", shade))}
                 />
               ))}
               <mesh
@@ -2619,14 +2745,13 @@ const RoomMesh = React.memo(function RoomMesh({
                 scale={[doorwayWidth + 0.16, 0.1, 0.2]}
                 material={getToonMaterial(shadeHex(def.accentColor, shade * 0.8))}
               />
-              {/* Glass portal transom + glowing header sign above the doorway */}
+              {/* Frosted glass portal transom + glowing architectural header above the doorway */}
               <mesh
                 position={[doorOffset, frontWallH * 0.86, shellD / 2 - 0.02]}
                 geometry={UNIT_BOX_GEOM}
                 scale={[doorwayWidth - 0.04, frontWallH * 0.2, 0.03]}
-              >
-                <meshStandardMaterial color="#bae6fd" transparent opacity={0.45} depthWrite={false} />
-              </mesh>
+                material={TRANSOM_GLASS_MAT}
+              />
               {!lightsOff && (
                 <mesh
                   position={[doorOffset, frontWallH + 0.06, shellD / 2 + 0.03]}
@@ -4357,14 +4482,12 @@ const RoomMesh = React.memo(function RoomMesh({
           </mesh>
           {/* Glowing interior ceiling light fixture / sconce on enclosed rooms */}
           {!isFlat && room.type !== "stairs" && (
-            <mesh position={[0, backWallH - 0.08, 0]}>
-              <boxGeometry args={[Math.min(w * 0.55, 2.4), 0.08, 0.24]} />
-              <meshStandardMaterial
-                color="#fffbeb"
-                emissive={room.type === "commercial" ? "#bae6fd" : "#fde047"}
-                emissiveIntensity={0.6 + nightGlow * 1.4}
-              />
-            </mesh>
+            <mesh
+              geometry={UNIT_BOX_GEOM}
+              position={[0, backWallH - 0.08, 0]}
+              scale={[Math.min(w * 0.55, 2.4), 0.06, 0.2]}
+              material={getGlowMat("#fffbeb", room.type === "commercial" ? "#bae6fd" : "#fcd38d", 0.6 + nightGlow * 1.4)}
+            />
           )}
         </group>
       )}
@@ -4640,8 +4763,24 @@ function FloorNumberMarkers({
       .sort((a, b) => a - b);
   }, [builtFloors, activeFloor, cutawayEnabled]);
 
+  const railMin = floors.length ? floorToWorldY(floors[0]) : 0;
+  const railMax = floors.length ? floorToWorldY(floors[floors.length - 1]) + FLOOR_HEIGHT : FLOOR_HEIGHT;
   return (
     <group position={[frame.minX - 1.15, 0, frame.maxZ - 0.8]}>
+      {/* Slim titanium index rail with champagne floor ticks (architectural monolith plaque spine) */}
+      <mesh position={[0, (railMin + railMax) / 2, -0.18]} material={TITANIUM_MAT} raycast={() => null}>
+        <boxGeometry args={[0.08, Math.max(0.2, railMax - railMin), 0.08]} />
+      </mesh>
+      {floors.map((f) => (
+        <mesh
+          key={`tick-${f}`}
+          geometry={UNIT_BOX_GEOM}
+          position={[0, floorToWorldY(f) + 0.02, -0.18]}
+          scale={[f === activeFloor ? 0.7 : 0.42, 0.04, 0.12]}
+          material={f === activeFloor ? getGlowMat("#fde68a", "#f59e0b", 1.2) : CHAMPAGNE_MAT}
+          raycast={() => null}
+        />
+      ))}
       {floors.map((f) => {
         const isCurrent = f === activeFloor;
         const tex = getBadgeTexture(
@@ -4786,6 +4925,48 @@ function TowerStructureSlabs({
     }
   });
 
+  // Reflective sky-glass curtain wall: cool sky tint by day, warm amber interior glow at dusk/night.
+  const glassMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: "#9cc9e6",
+        emissive: "#fbbf24",
+        emissiveIntensity: 0,
+        transparent: true,
+        opacity: 0.22,
+        roughness: 0.05,
+        metalness: 0.35,
+        depthWrite: false,
+      }),
+    [],
+  );
+  const crownGlassMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: "#b8dcf0",
+        emissive: "#fcd38d",
+        emissiveIntensity: 0.2,
+        transparent: true,
+        opacity: 0.6,
+        roughness: 0.08,
+        metalness: 0.3,
+      }),
+    [],
+  );
+  useEffect(() => {
+    glassMat.color.set(nightGlow > 0.4 ? "#f6d9a2" : "#9cc9e6");
+    glassMat.emissiveIntensity = nightGlow * 0.55;
+    glassMat.opacity = 0.22 + nightGlow * 0.12;
+    crownGlassMat.emissiveIntensity = 0.2 + nightGlow * 1.3;
+  }, [glassMat, crownGlassMat, nightGlow]);
+  useEffect(
+    () => () => {
+      glassMat.dispose();
+      crownGlassMat.dispose();
+    },
+    [glassMat, crownGlassMat],
+  );
+
   // Expandable complex: every facade, slab edge & crown follows the current plotBounds.
   const frame = getPlotFrame(plotBounds);
   const TW = frame.w;
@@ -4793,18 +4974,58 @@ function TowerStructureSlabs({
   const halfW = TW / 2;
   const halfD = TD / 2;
   const glassOffset = 0.14;
-  const mullionX = [-0.3, -0.1, 0.1, 0.3].map((f) => f * TW);
-  const mullionZ = [-0.3, -0.1, 0.1, 0.3].map((f) => f * TD);
   const entranceX = colToWorldX(entranceCol) - frame.cx;
+  const isBasementCut = cutawayEnabled && activeFloor < 0;
 
-  // Translucent sky-glass panel properties (warm golden sheen at night)
-  const glassColor = nightGlow > 0.4 ? "#fde68a" : "#7dd3fc";
-  const glassEmissive = "#fbbf24";
-  const glassEmissiveIntensity = nightGlow * 0.48;
-  const glassOpacity = 0.2 + nightGlow * 0.1;
+  const topFloor = cutawayEnabled ? Math.max(0, activeFloor) : Math.max(0, maxBuiltFloor);
+  // In cutaway mode, slice the active displaying floor cleanly to 72% height so walls & windows show clearly without hiding interiors
+  const facadeHeight = cutawayEnabled
+    ? topFloor * FLOOR_HEIGHT + FLOOR_HEIGHT * 0.72
+    : (topFloor + 1) * FLOOR_HEIGHT;
+  const facadeCenterY = facadeHeight / 2;
+  const aboveGroundFloors = topFloor + 1;
+
+  // Instanced facade members: travertine spandrel bands, champagne reveals & slim vertical mullions
+  const { spandrels, reveals, mullions } = useMemo(() => {
+    const sp: BoxSpec[] = [];
+    const rv: BoxSpec[] = [];
+    const ml: BoxSpec[] = [];
+    if (isBasementCut) return { spandrels: sp, reveals: rv, mullions: ml };
+    const o = glassOffset;
+    const lastF = cutawayEnabled ? topFloor : topFloor + 1;
+    for (let f = 0; f <= lastF; f++) {
+      const y = floorToWorldY(f) - 0.02;
+      // Chamfered-look spandrel: main travertine band + slim recessed champagne reveal beneath
+      sp.push([0, y, -halfD - o, TW + 0.36, 0.24, 0.18]);
+      sp.push([0, y, halfD + o, TW + 0.36, 0.24, 0.18]);
+      sp.push([-halfW - o, y, 0, 0.18, 0.24, TD + 0.36]);
+      sp.push([halfW + o, y, 0, 0.18, 0.24, TD + 0.36]);
+      rv.push([0, y - 0.145, -halfD - o, TW + 0.3, 0.04, 0.2]);
+      rv.push([0, y - 0.145, halfD + o, TW + 0.3, 0.04, 0.2]);
+      rv.push([-halfW - o, y - 0.145, 0, 0.2, 0.04, TD + 0.3]);
+      rv.push([halfW + o, y - 0.145, 0, 0.2, 0.04, TD + 0.3]);
+    }
+    const cols = Math.round(TW / TILE_SIZE);
+    const rows = Math.round(TD / TILE_SIZE);
+    const upperH = Math.max(0.2, facadeHeight - FLOOR_HEIGHT);
+    for (let c = 1; c < cols; c++) {
+      const x = -halfW + c * TILE_SIZE;
+      ml.push([x, facadeCenterY, -halfD - o - 0.03, 0.06, facadeHeight, 0.08]);
+      if (aboveGroundFloors > 1) ml.push([x, FLOOR_HEIGHT + upperH / 2, halfD + o + 0.03, 0.06, upperH, 0.08]);
+    }
+    for (let r = 1; r < rows; r++) {
+      const z = -halfD + r * TILE_SIZE;
+      ml.push([-halfW - o - 0.03, facadeCenterY, z, 0.08, facadeHeight, 0.06]);
+      ml.push([halfW + o + 0.03, facadeCenterY, z, 0.08, facadeHeight, 0.06]);
+    }
+    return { spandrels: sp, reveals: rv, mullions: ml };
+  }, [isBasementCut, cutawayEnabled, topFloor, TW, TD, halfW, halfD, facadeHeight, facadeCenterY, aboveGroundFloors]);
+
+  const travertine = getTexturedSurfaceMaterial(CARTOON_PALETTE.travertine, "travertine");
+  const basementConcrete = getTexturedSurfaceMaterial("#6b7380", "concrete");
 
   // Basement cutaway retaining walls when displaying B1 / B2
-  if (cutawayEnabled && activeFloor < 0) {
+  if (isBasementCut) {
     const baseY = floorToWorldY(activeFloor);
     const wallH = FLOOR_HEIGHT * 0.7;
     // Two-lane B1 West Car Entrance (row 5, IN) & Exit (row 6, OUT): split the retaining wall around both
@@ -4821,429 +5042,237 @@ function TowerStructureSlabs({
       : [[wallMinZ, wallMaxZ]];
     return (
       <group position={[frame.cx, baseY, frame.cz]}>
-        {/* North, West, East concrete basement retaining walls (South stays open for cutaway view) */}
-        <mesh
-          position={[0, wallH / 2, -halfD - glassOffset]}
-          receiveShadow
-          material={getToonMaterial("#475569")}
-        >
+        {/* North, West, East board-formed concrete retaining walls (South stays open for cutaway view) */}
+        <mesh position={[0, wallH / 2, -halfD - glassOffset]} receiveShadow material={basementConcrete}>
           <boxGeometry args={[TW + 0.36, wallH, 0.2]} />
-          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
         </mesh>
         {westSegments.map(([z0, z1]) => (
           <mesh
             key={`west-${z0.toFixed(2)}`}
             position={[-halfW - glassOffset, wallH / 2, (z0 + z1) / 2]}
             receiveShadow
-            material={getToonMaterial("#475569")}
+            material={basementConcrete}
           >
             <boxGeometry args={[0.2, wallH, z1 - z0]} />
-            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
         ))}
         {showGate && (
           <B1CarGatePortal x={-halfW - glassOffset} z={gateZ} laneWidth={TILE_SIZE} height={wallH} />
         )}
-        <mesh
-          position={[halfW + glassOffset, wallH / 2, 0]}
-          receiveShadow
-          material={getToonMaterial("#475569")}
-        >
+        <mesh position={[halfW + glassOffset, wallH / 2, 0]} receiveShadow material={basementConcrete}>
           <boxGeometry args={[0.2, wallH, TD + 0.36]} />
-          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+        </mesh>
+        {/* Champagne cap rail along the retaining wall tops */}
+        <mesh position={[0, wallH + 0.02, -halfD - glassOffset]} material={CHAMPAGNE_MAT}>
+          <boxGeometry args={[TW + 0.4, 0.04, 0.24]} />
+        </mesh>
+        <mesh position={[halfW + glassOffset, wallH + 0.02, 0]} material={CHAMPAGNE_MAT}>
+          <boxGeometry args={[0.24, 0.04, TD + 0.4]} />
         </mesh>
       </group>
     );
-  }
-
-  const topFloor = cutawayEnabled ? Math.max(0, activeFloor) : Math.max(0, maxBuiltFloor);
-  // In cutaway mode, slice the active displaying floor cleanly to 72% height so walls & windows show clearly without hiding interiors
-  const facadeHeight = cutawayEnabled
-    ? topFloor * FLOOR_HEIGHT + FLOOR_HEIGHT * 0.72
-    : (topFloor + 1) * FLOOR_HEIGHT;
-  const facadeCenterY = facadeHeight / 2;
-  const aboveGroundFloors = topFloor + 1;
-
-  const spandrelFloors: number[] = [];
-  for (let f = 0; f <= (cutawayEnabled ? topFloor : topFloor + 1); f++) {
-    spandrelFloors.push(f);
   }
 
   // Displaying floor knee-wall & panoramic window ribbon dimensions
   const sliceBaseY = floorToWorldY(topFloor);
   const kneeWallH = 0.56;
   const windowRibbonH = FLOOR_HEIGHT * 0.72 - kneeWallH;
+  const glassH = Math.max(0.2, facadeHeight - 0.12);
+  const ringIntensity = 0.5 + nightGlow * 1.8;
 
   return (
     <group position={[frame.cx, 0, frame.cz]}>
-      {/* 4 Sleek Architectural Corner Pilasters with Comic Ink Outlines */}
+      {/* 4 slim brushed-titanium corner columns with champagne shoe & cap */}
       {[
         [-halfW - 0.12, -halfD - 0.12],
         [halfW + 0.12, -halfD - 0.12],
         [-halfW - 0.12, halfD + 0.12],
         [halfW + 0.12, halfD + 0.12],
       ].map(([cx, cz], idx) => (
-        <mesh
-          key={`pilaster-${idx}`}
-          position={[cx, facadeCenterY, cz]}
-          castShadow
-          receiveShadow
-          material={getToonMaterial(CARTOON_PALETTE.trimCream)}
-        >
-          <boxGeometry args={[0.42, facadeHeight + 0.12, 0.42]} />
-          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-        </mesh>
+        <group key={`pilaster-${idx}`} position={[cx, 0, cz]}>
+          <mesh position={[0, facadeCenterY, 0]} castShadow receiveShadow material={TITANIUM_MAT}>
+            <boxGeometry args={[0.32, facadeHeight + 0.12, 0.32]} />
+          </mesh>
+          <mesh position={[0, 0.12, 0]} material={CHAMPAGNE_MAT}>
+            <boxGeometry args={[0.38, 0.24, 0.38]} />
+          </mesh>
+        </group>
       ))}
 
-      {/* Horizontal Floor Spandrel Trims wrapping all 4 faces */}
-      {spandrelFloors.map((f) => {
-        const sy = floorToWorldY(f) - 0.02;
-        return (
-          <group key={`spandrel-${f}`} position={[0, sy, 0]}>
-            <mesh
-              position={[0, 0, -halfD - glassOffset]}
-              material={getToonMaterial(CARTOON_PALETTE.trimCream)}
-            >
-              <boxGeometry args={[TW + 0.36, 0.22, 0.16]} />
-            </mesh>
-            <mesh
-              position={[0, 0, halfD + glassOffset]}
-              material={getToonMaterial(CARTOON_PALETTE.trimCream)}
-            >
-              <boxGeometry args={[TW + 0.36, 0.22, 0.16]} />
-            </mesh>
-            <mesh
-              position={[-halfW - glassOffset, 0, 0]}
-              material={getToonMaterial(CARTOON_PALETTE.trimCream)}
-            >
-              <boxGeometry args={[0.16, 0.22, TD + 0.36]} />
-            </mesh>
-            <mesh
-              position={[halfW + glassOffset, 0, 0]}
-              material={getToonMaterial(CARTOON_PALETTE.trimCream)}
-            >
-              <boxGeometry args={[0.16, 0.22, TD + 0.36]} />
-            </mesh>
-          </group>
-        );
-      })}
+      {/* Crisp chamfered spandrel bands + champagne reveals + slim mullions (3 instanced draw calls) */}
+      <InstancedBoxes boxes={spandrels} material={travertine} receiveShadow />
+      <InstancedBoxes boxes={reveals} material={CHAMPAGNE_MAT} />
+      <InstancedBoxes boxes={mullions} material={CHAMPAGNE_MAT} />
 
       {/* Displaying Floor Exterior Knee-Walls (North, West, East, plus flanking South walls on upper floors) */}
       {cutawayEnabled && (
         <group position={[0, sliceBaseY + kneeWallH / 2, 0]}>
-          {/* North exterior knee-wall */}
-          <mesh
-            position={[0, 0, -halfD - glassOffset]}
-            castShadow
-            receiveShadow
-            material={getToonMaterial(CARTOON_PALETTE.trimCream)}
-          >
+          <mesh position={[0, 0, -halfD - glassOffset]} receiveShadow material={travertine}>
             <boxGeometry args={[TW + 0.24, kneeWallH, 0.18]} />
-            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
-          {/* West exterior knee-wall */}
-          <mesh
-            position={[-halfW - glassOffset, 0, 0]}
-            castShadow
-            receiveShadow
-            material={getToonMaterial(CARTOON_PALETTE.trimCream)}
-          >
+          <mesh position={[-halfW - glassOffset, 0, 0]} receiveShadow material={travertine}>
             <boxGeometry args={[0.18, kneeWallH, TD + 0.24]} />
-            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
-          {/* East exterior knee-wall */}
-          <mesh
-            position={[halfW + glassOffset, 0, 0]}
-            castShadow
-            receiveShadow
-            material={getToonMaterial(CARTOON_PALETTE.trimCream)}
-          >
+          <mesh position={[halfW + glassOffset, 0, 0]} receiveShadow material={travertine}>
             <boxGeometry args={[0.18, kneeWallH, TD + 0.24]} />
-            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
           </mesh>
-          {/* South exterior knee-wall (leaves Ground entrance open at center cols 4..5!) */}
+          {/* South exterior knee-wall (leaves the Ground entrance open!) */}
           {topFloor > 0 ? (
-            <mesh
-              position={[0, 0, halfD + glassOffset]}
-              castShadow
-              receiveShadow
-              material={getToonMaterial(CARTOON_PALETTE.trimCream)}
-            >
+            <mesh position={[0, 0, halfD + glassOffset]} receiveShadow material={travertine}>
               <boxGeometry args={[TW + 0.24, kneeWallH * 0.78, 0.16]} />
-              <Edges color={INK_OUTLINE_COLOR} threshold={15} />
             </mesh>
           ) : (
             <>
-              <mesh
-                position={[-halfW * 0.56, 0, halfD + glassOffset]}
-                castShadow
-                material={getToonMaterial(CARTOON_PALETTE.trimCream)}
-              >
+              <mesh position={[-halfW * 0.56, 0, halfD + glassOffset]} material={travertine}>
                 <boxGeometry args={[TW * 0.44, kneeWallH * 0.78, 0.16]} />
-                <Edges color={INK_OUTLINE_COLOR} threshold={15} />
               </mesh>
-              <mesh
-                position={[halfW * 0.56, 0, halfD + glassOffset]}
-                castShadow
-                material={getToonMaterial(CARTOON_PALETTE.trimCream)}
-              >
+              <mesh position={[halfW * 0.56, 0, halfD + glassOffset]} material={travertine}>
                 <boxGeometry args={[TW * 0.44, kneeWallH * 0.78, 0.16]} />
-                <Edges color={INK_OUTLINE_COLOR} threshold={15} />
               </mesh>
             </>
           )}
-          {/* Crisp top window frame rail along the sliced displaying floor */}
-          <mesh
-            position={[0, windowRibbonH + kneeWallH / 2, -halfD - glassOffset]}
-            material={getToonMaterial("#334155")}
-          >
-            <boxGeometry args={[TW + 0.26, 0.08, 0.12]} />
+          {/* Slim brushed-titanium window head rail along the sliced displaying floor */}
+          <mesh position={[0, windowRibbonH + kneeWallH / 2, -halfD - glassOffset]} material={TITANIUM_MAT}>
+            <boxGeometry args={[TW + 0.26, 0.07, 0.12]} />
           </mesh>
-          <mesh
-            position={[-halfW - glassOffset, windowRibbonH + kneeWallH / 2, 0]}
-            material={getToonMaterial("#334155")}
-          >
-            <boxGeometry args={[0.12, 0.08, TD + 0.26]} />
+          <mesh position={[-halfW - glassOffset, windowRibbonH + kneeWallH / 2, 0]} material={TITANIUM_MAT}>
+            <boxGeometry args={[0.12, 0.07, TD + 0.26]} />
           </mesh>
-          <mesh
-            position={[halfW + glassOffset, windowRibbonH + kneeWallH / 2, 0]}
-            material={getToonMaterial("#334155")}
-          >
-            <boxGeometry args={[0.12, 0.08, TD + 0.26]} />
+          <mesh position={[halfW + glassOffset, windowRibbonH + kneeWallH / 2, 0]} material={TITANIUM_MAT}>
+            <boxGeometry args={[0.12, 0.07, TD + 0.26]} />
           </mesh>
           {topFloor > 0 && (
-            <mesh
-              position={[0, windowRibbonH + kneeWallH / 2, halfD + glassOffset]}
-              material={getToonMaterial("#334155")}
-            >
-              <boxGeometry args={[TW + 0.26, 0.08, 0.12]} />
+            <mesh position={[0, windowRibbonH + kneeWallH / 2, halfD + glassOffset]} material={TITANIUM_MAT}>
+              <boxGeometry args={[TW + 0.26, 0.07, 0.12]} />
             </mesh>
           )}
         </group>
       )}
 
-      {/* Sleek Vertical Facade Mullions */}
-      {mullionX.map((offset, idx) => (
-        <group key={`mullion-${idx}`}>
-          {/* North & South */}
-          <mesh
-            position={[offset, facadeCenterY, -halfD - glassOffset]}
-            material={getToonMaterial("#cbd5e1")}
-          >
-            <boxGeometry args={[0.09, facadeHeight, 0.09]} />
-          </mesh>
-          {aboveGroundFloors > 1 && (
-            <mesh
-              position={[
-                offset,
-                FLOOR_HEIGHT + (facadeHeight - FLOOR_HEIGHT) / 2,
-                halfD + glassOffset,
-              ]}
-              material={getToonMaterial("#cbd5e1")}
-            >
-              <boxGeometry args={[0.09, Math.max(0.2, facadeHeight - FLOOR_HEIGHT), 0.09]} />
-            </mesh>
-          )}
-          {/* West & East */}
-          <mesh
-            position={[-halfW - glassOffset, facadeCenterY, mullionZ[idx]]}
-            material={getToonMaterial("#cbd5e1")}
-          >
-            <boxGeometry args={[0.09, facadeHeight, 0.09]} />
-          </mesh>
-          <mesh
-            position={[halfW + glassOffset, facadeCenterY, mullionZ[idx]]}
-            material={getToonMaterial("#cbd5e1")}
-          >
-            <boxGeometry args={[0.09, facadeHeight, 0.09]} />
-          </mesh>
-        </group>
-      ))}
-
-      {/* Translucent Tinted Sky-Glass Curtain-Wall Windows (interiors remain clearly visible!) */}
-      {/* North face */}
-      <mesh position={[0, facadeCenterY, -halfD - glassOffset + 0.02]}>
-        <boxGeometry args={[TW, Math.max(0.2, facadeHeight - 0.12), 0.05]} />
-        <meshStandardMaterial
-          color={glassColor}
-          emissive={glassEmissive}
-          emissiveIntensity={glassEmissiveIntensity}
-          transparent
-          opacity={glassOpacity}
-          roughness={0.15}
-          metalness={0.1}
-          depthWrite={false}
-        />
+      {/* Reflective sky-glass curtain wall (interiors remain clearly visible!) */}
+      <mesh position={[0, facadeCenterY, -halfD - glassOffset + 0.02]} material={glassMat}>
+        <boxGeometry args={[TW, glassH, 0.05]} />
       </mesh>
-      {/* West face */}
-      <mesh position={[-halfW - glassOffset + 0.02, facadeCenterY, 0]}>
-        <boxGeometry args={[0.05, Math.max(0.2, facadeHeight - 0.12), TD]} />
-        <meshStandardMaterial
-          color={glassColor}
-          emissive={glassEmissive}
-          emissiveIntensity={glassEmissiveIntensity}
-          transparent
-          opacity={glassOpacity}
-          roughness={0.15}
-          metalness={0.1}
-          depthWrite={false}
-        />
+      <mesh position={[-halfW - glassOffset + 0.02, facadeCenterY, 0]} material={glassMat}>
+        <boxGeometry args={[0.05, glassH, TD]} />
       </mesh>
-      {/* East face */}
-      <mesh position={[halfW + glassOffset - 0.02, facadeCenterY, 0]}>
-        <boxGeometry args={[0.05, Math.max(0.2, facadeHeight - 0.12), TD]} />
-        <meshStandardMaterial
-          color={glassColor}
-          emissive={glassEmissive}
-          emissiveIntensity={glassEmissiveIntensity}
-          transparent
-          opacity={glassOpacity}
-          roughness={0.15}
-          metalness={0.1}
-          depthWrite={false}
-        />
+      <mesh position={[halfW + glassOffset - 0.02, facadeCenterY, 0]} material={glassMat}>
+        <boxGeometry args={[0.05, glassH, TD]} />
       </mesh>
-      {/* South face windows: flanking storefront windows on Ground Floor + full panoramic glazing above */}
+      {/* South face: flanking storefront glazing on Ground Floor + full panoramic glazing above */}
       {cutawayEnabled && topFloor === 0 && (
         <>
-          <mesh
-            position={[
-              -halfW * 0.56,
-              kneeWallH + windowRibbonH / 2,
-              halfD + glassOffset - 0.02,
-            ]}
-          >
-            <boxGeometry args={[TW * 0.44, Math.max(0.2, windowRibbonH - 0.06), 0.05]} />
-            <meshStandardMaterial
-              color={glassColor}
-              emissive={glassEmissive}
-              emissiveIntensity={glassEmissiveIntensity}
-              transparent
-              opacity={glassOpacity * 0.85}
-              roughness={0.15}
-              metalness={0.1}
-              depthWrite={false}
-            />
-          </mesh>
-          <mesh
-            position={[
-              halfW * 0.56,
-              kneeWallH + windowRibbonH / 2,
-              halfD + glassOffset - 0.02,
-            ]}
-          >
-            <boxGeometry args={[TW * 0.44, Math.max(0.2, windowRibbonH - 0.06), 0.05]} />
-            <meshStandardMaterial
-              color={glassColor}
-              emissive={glassEmissive}
-              emissiveIntensity={glassEmissiveIntensity}
-              transparent
-              opacity={glassOpacity * 0.85}
-              roughness={0.15}
-              metalness={0.1}
-              depthWrite={false}
-            />
-          </mesh>
+          {[-halfW * 0.56, halfW * 0.56].map((sx) => (
+            <mesh key={`store-${sx}`} position={[sx, kneeWallH + windowRibbonH / 2, halfD + glassOffset - 0.02]} material={glassMat}>
+              <boxGeometry args={[TW * 0.44, Math.max(0.2, windowRibbonH - 0.06), 0.05]} />
+            </mesh>
+          ))}
         </>
       )}
       {aboveGroundFloors > 1 && (
-        <mesh
-          position={[
-            0,
-            FLOOR_HEIGHT + (facadeHeight - FLOOR_HEIGHT) / 2,
-            halfD + glassOffset - 0.02,
-          ]}
-        >
-          <boxGeometry
-            args={[TW, Math.max(0.2, facadeHeight - FLOOR_HEIGHT - 0.12), 0.05]}
-          />
-          <meshStandardMaterial
-            color={glassColor}
-            emissive={glassEmissive}
-            emissiveIntensity={glassEmissiveIntensity}
-            transparent
-            opacity={glassOpacity * 0.85}
-            roughness={0.15}
-            metalness={0.1}
-            depthWrite={false}
-          />
-        </mesh>
-      )}
-      {/* Welcoming Ground Floor South Main Entrance Doorway & Canopy */}
-      <group position={[entranceX, 0, halfD + 0.1]}>
-        {/* Brushed gold doorway arch frame around main entrance (col 4, row 9) */}
-        <mesh position={[-TILE_SIZE * 0.52, FLOOR_HEIGHT * 0.42, 0]} material={getToonMaterial("#f59e0b")}>
-          <boxGeometry args={[0.16, FLOOR_HEIGHT * 0.84, 0.22]} />
-          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-        </mesh>
-        <mesh position={[TILE_SIZE * 0.52, FLOOR_HEIGHT * 0.42, 0]} material={getToonMaterial("#f59e0b")}>
-          <boxGeometry args={[0.16, FLOOR_HEIGHT * 0.84, 0.22]} />
-          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-        </mesh>
-        {/* Open sliding glass entrance door wings */}
-        {[-TILE_SIZE * 0.38, TILE_SIZE * 0.38].map((dx, i) => (
-          <mesh key={`mdoor-${i}`} position={[dx, FLOOR_HEIGHT * 0.38, 0.02]}>
-            <boxGeometry args={[0.36, FLOOR_HEIGHT * 0.74, 0.06]} />
-            <meshStandardMaterial
-              color="#7dd3fc"
-              emissive="#38bdf8"
-              emissiveIntensity={0.25 + nightGlow * 0.65}
-              transparent
-              opacity={0.55}
-              depthWrite={false}
-            />
-          </mesh>
-        ))}
-        {/* Welcome threshold mat right at the main door */}
-        <mesh position={[0, 0.04, 0.26]} material={getToonMaterial("#b45309")}>
-          <boxGeometry args={[TILE_SIZE * 0.92, 0.04, 0.56]} />
-        </mesh>
-      </group>
-      {(!cutawayEnabled || activeFloor >= 1) && (
-        <mesh
-          position={[entranceX, FLOOR_HEIGHT - 0.12, halfD + 0.65]}
-          castShadow
-          material={getToonMaterial("#f59e0b")}
-        >
-          <boxGeometry args={[TILE_SIZE * 2.2, 0.18, 1.15]} />
-          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+        <mesh position={[0, FLOOR_HEIGHT + (facadeHeight - FLOOR_HEIGHT) / 2, halfD + glassOffset - 0.02]} material={glassMat}>
+          <boxGeometry args={[TW, Math.max(0.2, facadeHeight - FLOOR_HEIGHT - 0.12), 0.05]} />
         </mesh>
       )}
 
-      {/* Rooftop Parapet Crown & Blinking Aviation Beacon (Full Tower mode only) */}
+      {/* Ground Floor South Main Entrance: champagne portal, frameless glass doors & stone threshold */}
+      <group position={[entranceX, 0, halfD + 0.1]}>
+        {[-1, 1].map((side) => (
+          <mesh key={`jamb-${side}`} position={[side * TILE_SIZE * 0.52, FLOOR_HEIGHT * 0.42, 0]} material={CHAMPAGNE_MAT}>
+            <boxGeometry args={[0.12, FLOOR_HEIGHT * 0.84, 0.2]} />
+          </mesh>
+        ))}
+        <mesh position={[0, FLOOR_HEIGHT * 0.86, 0]} material={CHAMPAGNE_MAT}>
+          <boxGeometry args={[TILE_SIZE * 1.16, 0.12, 0.22]} />
+        </mesh>
+        {[-TILE_SIZE * 0.26, TILE_SIZE * 0.26].map((dx, i) => (
+          <mesh key={`mdoor-${i}`} position={[dx, FLOOR_HEIGHT * 0.4, 0.02]} material={ENTRANCE_GLASS_MAT}>
+            <boxGeometry args={[TILE_SIZE * 0.48, FLOOR_HEIGHT * 0.78, 0.04]} />
+          </mesh>
+        ))}
+        {/* Slim vertical brass pull handles */}
+        {[-0.08, 0.08].map((dx) => (
+          <mesh key={`pull-${dx}`} position={[dx, FLOOR_HEIGHT * 0.38, 0.07]} material={CHAMPAGNE_MAT}>
+            <boxGeometry args={[0.03, 0.5, 0.03]} />
+          </mesh>
+        ))}
+        <mesh position={[0, 0.03, 0.26]} material={getTexturedSurfaceMaterial(CARTOON_PALETTE.travertineDeep, "travertine")}>
+          <boxGeometry args={[TILE_SIZE * 0.96, 0.04, 0.56]} />
+        </mesh>
+      </group>
+
+      {/* Cantilevered glass-and-gold entrance canopy with tension rods & warm LED downlight */}
+      {(!cutawayEnabled || activeFloor >= 1) && (
+        <group position={[entranceX, FLOOR_HEIGHT - 0.1, halfD + 0.14]}>
+          <mesh position={[0, 0, 0.72]} material={ENTRANCE_GLASS_MAT}>
+            <boxGeometry args={[TILE_SIZE * 2.3, 0.05, 1.44]} />
+          </mesh>
+          <mesh position={[0, 0, 1.44]} material={CHAMPAGNE_MAT}>
+            <boxGeometry args={[TILE_SIZE * 2.34, 0.12, 0.06]} />
+          </mesh>
+          {[-1, 1].map((side) => (
+            <mesh key={`edge-${side}`} position={[side * TILE_SIZE * 1.15, 0, 0.72]} material={CHAMPAGNE_MAT}>
+              <boxGeometry args={[0.06, 0.1, 1.44]} />
+            </mesh>
+          ))}
+          {/* Diagonal tension rods from the facade down to the canopy lip */}
+          {[-0.8, 0.8].map((fx) => (
+            <mesh
+              key={`rod-${fx}`}
+              position={[fx * TILE_SIZE, 0.5, 0.72]}
+              rotation={[-Math.atan2(1.44, 1.0), 0, 0]}
+              material={TITANIUM_MAT}
+            >
+              <boxGeometry args={[0.03, Math.hypot(1.44, 1.0), 0.03]} />
+            </mesh>
+          ))}
+          <mesh
+            geometry={UNIT_BOX_GEOM}
+            position={[0, -0.05, 1.3]}
+            scale={[TILE_SIZE * 2.0, 0.025, 0.05]}
+            material={getGlowMat("#fff7e0", "#fcd38d", 0.7 + nightGlow * 1.4)}
+          />
+        </group>
+      )}
+
+      {/* Illuminated rooftop crown: travertine cornice, glowing perimeter light ring, glass lantern & spire */}
       {!cutawayEnabled && (
         <group position={[0, floorToWorldY(topFloor + 1), 0]}>
-          {/* Main crown cornice slab */}
-          <mesh
-            position={[0, 0.18, 0]}
-            castShadow
-            receiveShadow
-            material={getToonMaterial(CARTOON_PALETTE.trimCream)}
-          >
-            <boxGeometry args={[TW + 0.72, 0.36, TD + 0.72]} />
-            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+          <mesh position={[0, 0.16, 0]} castShadow receiveShadow material={travertine}>
+            <boxGeometry args={[TW + 0.62, 0.32, TD + 0.62]} />
           </mesh>
-          {/* Stylized rooftop accent band */}
-          <mesh position={[0, 0.44, 0]} castShadow material={getToonMaterial("#38bdf8")}>
-            <boxGeometry args={[TW - 0.8, 0.18, TD - 0.8]} />
-            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+          <mesh position={[0, 0.34, 0]} material={CHAMPAGNE_MAT}>
+            <boxGeometry args={[TW + 0.5, 0.04, TD + 0.5]} />
           </mesh>
-          {/* Rooftop spire */}
-          <mesh
-            position={[0, 1.6, -TD * 0.25]}
-            castShadow
-            material={getToonMaterial("#64748b")}
-          >
-            <cylinderGeometry args={[0.1, 0.26, 2.3, 8]} />
-          </mesh>
-          <mesh position={[0, 2.84, -TD * 0.25]}>
-            <sphereGeometry args={[0.22, 10, 10]} />
-            <meshStandardMaterial
-              ref={beaconMatRef}
-              color="#ef4444"
-              emissive="#ef4444"
-              emissiveIntensity={1.2}
+          {/* Glowing perimeter light ring */}
+          {[
+            [0, -(TD + 0.5) / 2, TW + 0.5, 0.06],
+            [0, (TD + 0.5) / 2, TW + 0.5, 0.06],
+            [-(TW + 0.5) / 2, 0, 0.06, TD + 0.5],
+            [(TW + 0.5) / 2, 0, 0.06, TD + 0.5],
+          ].map(([x, z, sx, sz], i) => (
+            <mesh
+              key={`ring-${i}`}
+              geometry={UNIT_BOX_GEOM}
+              position={[x, 0.4, z]}
+              scale={[sx, 0.06, sz]}
+              material={getGlowMat("#fff4d6", "#fbbf24", ringIntensity)}
             />
+          ))}
+          {/* Setback glass lantern crown */}
+          <mesh position={[0, 0.36 + 0.6, -TD * 0.08]} material={crownGlassMat}>
+            <boxGeometry args={[TW * 0.42, 1.2, TD * 0.42]} />
+          </mesh>
+          <mesh position={[0, 0.36 + 1.24, -TD * 0.08]} castShadow material={TITANIUM_MAT}>
+            <boxGeometry args={[TW * 0.46, 0.1, TD * 0.46]} />
+          </mesh>
+          {/* Champagne spire + pulsing aviation beacon */}
+          <mesh position={[0, 0.36 + 1.3 + 1.7, -TD * 0.08]} castShadow material={CHAMPAGNE_MAT}>
+            <cylinderGeometry args={[0.04, 0.22, 3.4, 8]} />
+          </mesh>
+          <mesh position={[0, 0.36 + 1.3 + 3.5, -TD * 0.08]}>
+            <sphereGeometry args={[0.16, 10, 10]} />
+            <meshStandardMaterial ref={beaconMatRef} color="#ef4444" emissive="#ef4444" emissiveIntensity={1.2} />
           </mesh>
         </group>
       )}
@@ -5317,9 +5346,11 @@ function FloorSlab({
       rotation={[-Math.PI / 2, 0, 0]}
       position={[0, floorToWorldY(floor) - 0.1, 0]}
       receiveShadow
-      material={getToonMaterial(
-        floor < 0 ? "#475569" : floor === activeFloor ? "#e2e8f0" : "#cbd5e1",
-      )}
+      material={
+        floor < 0
+          ? getTexturedSurfaceMaterial("#6b7380", "concrete", 0.4)
+          : getTexturedSurfaceMaterial(floor === activeFloor ? "#efe9df" : "#d9d2c5", "travertine", 0.4)
+      }
     />
   );
 }

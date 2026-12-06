@@ -11,22 +11,22 @@ const KIND_STYLES: Record<
   { bg: string; iconBg: string; icon: ReactNode }
 > = {
   star: {
-    bg: "bg-amber-200 text-slate-950",
+    bg: "border-l-amber-400 text-slate-800",
     iconBg: "bg-amber-400 text-slate-950",
     icon: <Star className="w-4 h-4 fill-white" />,
   },
   success: {
-    bg: "bg-emerald-100 text-emerald-950",
+    bg: "border-l-emerald-400 text-slate-800",
     iconBg: "bg-emerald-400 text-slate-950",
     icon: <CheckCircle2 className="w-4 h-4" />,
   },
   warning: {
-    bg: "bg-rose-100 text-rose-950",
+    bg: "border-l-rose-400 text-slate-800",
     iconBg: "bg-rose-400 text-white",
     icon: <AlertTriangle className="w-4 h-4" />,
   },
   info: {
-    bg: "bg-sky-100 text-sky-950",
+    bg: "border-l-sky-400 text-slate-800",
     iconBg: "bg-sky-400 text-slate-950",
     icon: <Info className="w-4 h-4" />,
   },
@@ -54,7 +54,7 @@ export function ToastFeed() {
 
   return (
     <div
-      className={`fixed top-14 md:top-32 xl:top-20 z-40 pointer-events-none flex flex-col gap-1.5 md:gap-2 w-[calc(100vw-1.5rem)] md:w-80 max-h-[22vh] md:max-h-[30vh] overflow-y-auto transition-all duration-200 ${
+      className={`fixed top-[calc(env(safe-area-inset-top,0px)+4rem)] md:top-28 xl:top-20 z-40 pointer-events-none flex flex-col gap-1.5 md:gap-2 w-[calc(100vw-1.5rem)] md:w-80 max-h-[22vh] md:max-h-[30vh] overflow-y-auto transition-all duration-200 ${
         selected ? "right-3 md:right-[22rem]" : "right-3"
       }`}
     >
@@ -67,10 +67,10 @@ export function ToastFeed() {
             key={item.id}
             role="status"
             onClick={() => dismissNotification(item.id)}
-            className={`${idx > 0 ? "hidden md:flex" : "flex"} pointer-events-auto cursor-pointer toon-panel rounded-2xl px-2.5 md:px-3 py-1.5 md:py-2 items-center gap-2 hover:brightness-95 transition ${style.bg}`}
+            className={`${idx > 0 ? "hidden md:flex" : "flex"} pointer-events-auto cursor-pointer glass-panel animate-studio-in !border-l-4 rounded-2xl px-2.5 md:px-3 py-2 items-center gap-2 hover:brightness-95 transition ${style.bg}`}
           >
             <div
-              className={`w-7 h-7 rounded-xl border-2 border-slate-800 flex items-center justify-center shrink-0 ${style.iconBg}`}
+              className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${style.iconBg}`}
             >
               {style.icon}
             </div>

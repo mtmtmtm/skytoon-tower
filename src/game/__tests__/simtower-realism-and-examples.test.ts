@@ -13,6 +13,7 @@ import {
   cellKey,
   computeCarExitPath,
   computeCarRoadPath,
+  diagnoseCarParkConnection,
   getCarRampEndpoints,
   getConnectedRoadCells,
   updateRoomConnectivity,
@@ -634,5 +635,41 @@ describe("SimTower realism & iconic example towers", () => {
     expect(mall.doorSide).toBe("s");
     expect(mall.connected).toBe(true);
     expect(useGameStore.getState().metrics.powerSatisfaction).toBe(100);
+  });
+
+  it("diagnoses exact Car Park connection issues (no_road, no_entrance, no_exit, no_pedestrian_link, ok)", () => {
+    const bounds = { ...INITIAL_PLOT_BOUNDS };
+    const park = makeRoom("carpark", -1, 1, 6);
+    const lobby = makeRoom("lobby", 0, 4, 4);
+    const lift = makeLiftShaft("standard", 4, 3, -1, 0);
+    lift.doorFacing = "s";
+
+    // 1) No adjacent car road
+    expect(diagnoseCarParkConnection(park, [lobby, park], [lift], bounds)).toBe("no_road");
+
+    // 2) Touches isolated road not linked to Entrance (0, 5)
+    const r1 = makeRoom("road", -1, 1, 5);
+    expect(diagnoseCarParkConnection(park, [lobby, park, r1], [lift], bounds)).toBe("no_entrance");
+
+    // 3) Linked to Entrance (0, 5) but missing Exit (0, 6)
+    const rIn = makeRoom("road", -1, 0, 5);
+    expect(diagnoseCarParkConnection(park, [lobby, park, r1, rIn], [lift], bounds)).toBe("no_exit");
+
+    // 4) Linked to Entrance (0, 5) & Exit (0, 6), but no pedestrian path to Ground Lobby/Lift
+    const rOut = makeRoom("road", -1, 0, 6);
+    expect(diagnoseCarParkConnection(park, [lobby, park, r1, rIn, rOut], [lift], bounds)).toBe(
+      "no_pedestrian_link",
+    );
+
+    // 5) Connect road to B1 lift door at (4, 4) -> fully "ok"!
+    const linkRoads = [
+      makeRoom("road", -1, 2, 5),
+      makeRoom("road", -1, 3, 5),
+      makeRoom("road", -1, 4, 5),
+      makeRoom("road", -1, 4, 4),
+    ];
+    expect(
+      diagnoseCarParkConnection(park, [lobby, park, r1, rIn, rOut, ...linkRoads], [lift], bounds),
+    ).toBe("ok");
   });
 });

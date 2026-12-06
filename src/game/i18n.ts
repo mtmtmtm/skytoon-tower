@@ -113,7 +113,20 @@ const DICT = {
     doorFacing: "Door Facing",
     styleVariant: "Style",
     connectedOk: "Corridor Connected",
+    carRoadConnectedOk: "Car Road & Lift Connected",
     disconnectedWarn: "No corridor connected — build a Corridor next to this room!",
+    carparkWarnNoRoad:
+      "Not touching a Car Road — place a Car Road right next to this Car Park!",
+    carparkWarnNoEntrance:
+      "Car Road is not linked to the B1 West Entrance (green IN gate, row 5)!",
+    carparkWarnNoExit:
+      "Car Road is not linked to the B1 West Exit (red OUT gate, row 6)!",
+    carparkWarnNoPedestrian:
+      "Cars can park, but drivers have no path to the tower — extend a Lift or Stairs to touch this Car Road!",
+    roadWarnDisconnected:
+      "Connect this Car Road to the B1 West Entrance (row 5) & Exit (row 6) gates!",
+    rampWarnDisconnected:
+      "Connect BOTH ends of this Car Ramp: green low end to B2 Car Road and amber high end to B1 Car Road!",
     occupancy: "Occupancy",
     parkedSlots: "Parking Slots",
     satisfaction: "Satisfaction",
@@ -637,7 +650,20 @@ const DICT = {
     doorFacing: "開門方向",
     styleVariant: "裝潢樣式",
     connectedOk: "已連通走廊",
+    carRoadConnectedOk: "車道與動線已連通",
     disconnectedWarn: "尚未連接走廊 — 請在房間旁鋪設走廊通道！",
+    carparkWarnNoRoad:
+      "尚未鄰接地下車道 — 請緊鄰此停車格鋪設地下車道！",
+    carparkWarnNoEntrance:
+      "地下車道未連通至 B1 西側入口閘門（綠色 IN，第 5 列）！",
+    carparkWarnNoExit:
+      "地下車道未連通至 B1 西側出口閘門（紅色 OUT，第 6 列）！",
+    carparkWarnNoPedestrian:
+      "車輛可停放，但駕駛無法進入大樓 — 請延伸電梯或手扶梯鄰接此車道！",
+    roadWarnDisconnected:
+      "請將此地下車道連接至 B1 西側入口（第 5 列）與出口（第 6 列）閘門！",
+    rampWarnDisconnected:
+      "請同時連接車道坡道兩端：綠色低端接 B2 車道、琥珀高端接 B1 車道！",
     occupancy: "使用人數",
     parkedSlots: "停放車位",
     satisfaction: "滿意度",

@@ -46,6 +46,7 @@ export const TOWER_WIDTH = GRID_COLS * TILE_SIZE; // 22.0
 export const TOWER_DEPTH = GRID_ROWS * TILE_SIZE; // 22.0
 
 export const INITIAL_FUNDS = 55000;
+export const MAX_ACTIVE_PEOPLE = 1000;
 export const BASE_GRID_POWER_KW = 45;
 export const FIRE_HELICOPTER_COST = 8000;
 export const CONDO_SALE_PRICE = 12000;

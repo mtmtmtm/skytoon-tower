@@ -301,6 +301,11 @@ export interface PersonAgent {
   queueTimestamp: number; // FIFO join order
   rejectedByFullTimer: number; // >0 shows "FULL!" frustration reaction
   isVipInspector?: boolean;
+  walkSpeed?: number; // Individual base walking speed multiplier (~0.76..1.32)
+  laneOffset?: number; // Personal off-center corridor lane offset in tiles (-0.28..+0.28)
+  lunchDoneDay?: number; // Day an office worker already took lunch break
+  breakfastDoneDay?: number; // Day a hotel guest already went for morning breakfast
+  hotelCheckoutPending?: boolean; // Hotel guest leaving tower after breakfast
   route: RouteStep[];
 }
 

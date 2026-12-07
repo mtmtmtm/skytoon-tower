@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ThreeEvent, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
@@ -21,79 +21,62 @@ import {
   oppositeDir,
 } from "./CartoonMaterials";
 
-// Shared geometries for high-FPS cartoon agents
-const HEAD_GEOM = new THREE.SphereGeometry(0.158, 12, 12);
+const MAX_CROWD_INSTANCES = 1200;
+const MAX_SPEECH_BUBBLES = 20;
+
+// Shared geometries for GPU-instanced articulated cartoon crowd (16 draw calls total for 1,000+ people!)
+const HEAD_GEOM = new THREE.SphereGeometry(0.158, 10, 10);
 const FACE_DECAL_GEOM = new THREE.PlaneGeometry(0.23, 0.23);
-const HAIR_CAP_GEOM = new THREE.SphereGeometry(0.162, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.48);
-const HAIR_FRINGE_GEOM = new THREE.BoxGeometry(0.16, 0.04, 0.055);
-const HAIR_BAND_GEOM = new THREE.TorusGeometry(0.132, 0.014, 5, 14);
-const COLLAR_GEOM = new THREE.TorusGeometry(0.082, 0.018, 6, 12);
+const HAIR_CAP_GEOM = new THREE.SphereGeometry(0.162, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.48);
 const SHOULDER_GEOM = new THREE.SphereGeometry(0.15, 8, 6);
-const CONTACT_SHADOW_GEOM = new THREE.CircleGeometry(0.24, 12);
+const CONTACT_SHADOW_GEOM = new THREE.CircleGeometry(0.24, 10);
+const TORSO_GEOM = new THREE.CylinderGeometry(0.14, 0.17, 0.4, 8);
+const LEG_GEOM = new THREE.BoxGeometry(0.105, 0.3, 0.105);
+const SHOE_GEOM = new THREE.BoxGeometry(0.115, 0.065, 0.165);
+const WALK_ARM_GEOM = new THREE.BoxGeometry(0.08, 0.23, 0.08);
+const HAND_GEOM = new THREE.SphereGeometry(0.052, 7, 7);
+const BRIEFCASE_GEOM = new THREE.BoxGeometry(0.17, 0.15, 0.085);
+const HIT_CYL_GEOM = new THREE.CylinderGeometry(0.32, 0.32, 1.12, 6);
+
+// Shared geometries for special hero overlays (selected ring, VIP crown, staff hats/gear, speech bubbles)
+const CAP_CROWN_GEOM = new THREE.CylinderGeometry(0.155, 0.17, 0.095, 10);
+const CAP_BRIM_GEOM = new THREE.BoxGeometry(0.18, 0.025, 0.14);
+const GUARD_BADGE_GEOM = new THREE.BoxGeometry(0.055, 0.055, 0.02);
+const RADIO_GEOM = new THREE.BoxGeometry(0.05, 0.12, 0.04);
+const BROOM_HEAD_GEOM = new THREE.BoxGeometry(0.24, 0.06, 0.07);
+const STEAM_PUFF_GEOM = new THREE.SphereGeometry(0.065, 7, 7);
+const CROWN_GEOM = new THREE.ConeGeometry(0.14, 0.19, 5);
+const CROWN_BAND_GEOM = new THREE.TorusGeometry(0.11, 0.028, 6, 12);
+const SELECT_RING_GEOM = new THREE.TorusGeometry(0.42, 0.045, 8, 24);
+const SELECT_PIP_GEOM = new THREE.BoxGeometry(0.1, 0.06, 0.1);
+const VIP_AURA_GEOM = new THREE.RingGeometry(0.24, 0.34, 18);
+const APRON_GEOM = new THREE.BoxGeometry(0.22, 0.3, 0.03);
+const APRON_POCKET_GEOM = new THREE.BoxGeometry(0.12, 0.06, 0.02);
+const KERCHIEF_GEOM = new THREE.SphereGeometry(0.165, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+const MOP_HANDLE_GEOM = new THREE.CylinderGeometry(0.014, 0.014, 0.6, 6);
+const MOP_HEAD_GEOM = new THREE.CylinderGeometry(0.05, 0.07, 0.07, 8);
+const HELMET_DOME_GEOM = new THREE.SphereGeometry(0.18, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+const HELMET_BRIM_GEOM = new THREE.CylinderGeometry(0.24, 0.24, 0.025, 14);
+const HELMET_CREST_GEOM = new THREE.BoxGeometry(0.035, 0.07, 0.24);
+const HELMET_VISOR_GEOM = new THREE.BoxGeometry(0.2, 0.07, 0.025);
+const EXTINGUISHER_GEOM = new THREE.CylinderGeometry(0.055, 0.055, 0.24, 10);
+
+// Shared white-base materials for InstancedMesh (instanceColor multiplies material.color!)
+const INSTANCED_TOON_MAT = new THREE.MeshToonMaterial({ color: "#ffffff" });
+const INSTANCED_SHOE_MAT = new THREE.MeshToonMaterial({ color: "#0f172a" });
 const CONTACT_SHADOW_MAT = new THREE.MeshBasicMaterial({
   color: "#1e293b",
   transparent: true,
   opacity: 0.34,
   depthWrite: false,
 });
-const SHOE_TIP_GEOM = new THREE.BoxGeometry(0.07, 0.026, 0.04);
-const LATCH_GEOM = new THREE.BoxGeometry(0.042, 0.026, 0.016);
-const CASE_HANDLE_GEOM = new THREE.TorusGeometry(0.042, 0.009, 4, 8);
-const BAG_STRAP_GEOM = new THREE.BoxGeometry(0.026, 0.2, 0.028);
-const TORSO_GEOM = new THREE.CylinderGeometry(0.14, 0.17, 0.4, 8);
-const LEG_GEOM = new THREE.BoxGeometry(0.105, 0.3, 0.105);
-const SHOE_GEOM = new THREE.BoxGeometry(0.115, 0.065, 0.165);
-const WALK_ARM_GEOM = new THREE.BoxGeometry(0.08, 0.23, 0.08);
-const HAND_GEOM = new THREE.SphereGeometry(0.052, 8, 8);
-const SEATED_THIGH_GEOM = new THREE.BoxGeometry(0.1, 0.24, 0.1);
-const SEATED_SHIN_GEOM = new THREE.BoxGeometry(0.095, 0.22, 0.095);
-const SEATED_ARM_GEOM = new THREE.BoxGeometry(0.08, 0.08, 0.22);
-const CAP_CROWN_GEOM = new THREE.CylinderGeometry(0.155, 0.17, 0.095, 10);
-const CAP_BRIM_GEOM = new THREE.BoxGeometry(0.18, 0.025, 0.14);
-const GUARD_BADGE_GEOM = new THREE.BoxGeometry(0.055, 0.055, 0.02);
-const RADIO_GEOM = new THREE.BoxGeometry(0.05, 0.12, 0.04);
-const BROOM_HEAD_GEOM = new THREE.BoxGeometry(0.24, 0.06, 0.07);
-const BRIEFCASE_GEOM = new THREE.BoxGeometry(0.18, 0.14, 0.07);
-const BAG_GEOM = new THREE.BoxGeometry(0.16, 0.18, 0.12);
-const STEAM_PUFF_GEOM = new THREE.SphereGeometry(0.065, 7, 7);
-const CROWN_GEOM = new THREE.ConeGeometry(0.14, 0.19, 5);
-const CROWN_BAND_GEOM = new THREE.TorusGeometry(0.11, 0.028, 6, 12);
-const HIT_CYL_GEOM = new THREE.CylinderGeometry(0.32, 0.32, 1.12, 8);
-const SELECT_RING_GEOM = new THREE.TorusGeometry(0.42, 0.045, 8, 24);
-const SELECT_PIP_GEOM = new THREE.BoxGeometry(0.1, 0.06, 0.1);
-const VIP_AURA_GEOM = new THREE.RingGeometry(0.24, 0.34, 18);
+const HIT_MAT = new THREE.MeshBasicMaterial({
+  transparent: true,
+  opacity: 0,
+  depthWrite: false,
+});
 
-// Shared geometries for staff outfits & props (Housekeeper / Firefighter)
-const APRON_GEOM = new THREE.BoxGeometry(0.22, 0.3, 0.03);
-const APRON_POCKET_GEOM = new THREE.BoxGeometry(0.12, 0.06, 0.02);
-const APRON_STRAP_GEOM = new THREE.BoxGeometry(0.035, 0.14, 0.02);
-const KERCHIEF_GEOM = new THREE.SphereGeometry(0.165, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
-const MINI_CART_BODY_GEOM = new THREE.BoxGeometry(0.2, 0.16, 0.16);
-const MINI_CART_WHEEL_GEOM = new THREE.CylinderGeometry(0.035, 0.035, 0.03, 8);
-const MOP_HANDLE_GEOM = new THREE.CylinderGeometry(0.014, 0.014, 0.6, 6);
-const MOP_HEAD_GEOM = new THREE.CylinderGeometry(0.05, 0.07, 0.07, 8);
-const TOWEL_STACK_GEOM = new THREE.BoxGeometry(0.14, 0.05, 0.11);
-const HELMET_DOME_GEOM = new THREE.SphereGeometry(0.18, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2);
-const HELMET_BRIM_GEOM = new THREE.CylinderGeometry(0.24, 0.24, 0.025, 14);
-const HELMET_CREST_GEOM = new THREE.BoxGeometry(0.035, 0.07, 0.24);
-const HELMET_VISOR_GEOM = new THREE.BoxGeometry(0.2, 0.07, 0.025);
-const REFLECTIVE_BAND_GEOM = new THREE.CylinderGeometry(0.158, 0.163, 0.045, 10);
-const EXTINGUISHER_GEOM = new THREE.CylinderGeometry(0.055, 0.055, 0.24, 10);
-const EXTINGUISHER_CAP_GEOM = new THREE.SphereGeometry(0.055, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2);
-const EXTINGUISHER_NOZZLE_GEOM = new THREE.BoxGeometry(0.03, 0.03, 0.1);
-// Shared geometries for hand-held room activity props (zero per-agent allocations!)
-const DUMBBELL_BAR_GEOM = new THREE.CylinderGeometry(0.016, 0.016, 0.18, 6);
-const DUMBBELL_WEIGHT_GEOM = new THREE.CylinderGeometry(0.044, 0.044, 0.038, 8);
-const MINI_BALL_GEOM = new THREE.SphereGeometry(0.085, 10, 8);
-const CLIPBOARD_GEOM = new THREE.BoxGeometry(0.14, 0.02, 0.19);
-const CLIPBOARD_PAPER_GEOM = new THREE.BoxGeometry(0.11, 0.008, 0.15);
-const SHOP_BAG_GEOM = new THREE.BoxGeometry(0.11, 0.18, 0.16);
-const SKI_PLANK_GEOM = new THREE.BoxGeometry(0.075, 0.018, 0.62);
-const SKI_POLE_GEOM = new THREE.CylinderGeometry(0.01, 0.01, 0.56, 6);
-const POPCORN_TUB_GEOM = new THREE.CylinderGeometry(0.075, 0.055, 0.13, 8);
-const POPCORN_TOP_GEOM = new THREE.SphereGeometry(0.068, 8, 6);
-const MUG_GEOM = new THREE.CylinderGeometry(0.036, 0.03, 0.075, 8);
-
+// Shared Car geometries & materials
 const WHEEL_GEOM = new THREE.CylinderGeometry(0.2, 0.2, 0.12, 12);
 const HUB_GEOM = new THREE.CylinderGeometry(0.085, 0.085, 0.028, 10);
 const HEADLIGHT_GEOM = new THREE.BoxGeometry(0.1, 0.08, 0.07);
@@ -161,6 +144,27 @@ const BEAM_MAT = new THREE.MeshBasicMaterial({
   toneMapped: false,
 });
 
+// Zero-allocation scratch objects shared by InstancedCrowdMesh's single useFrame loop
+const _mRoot = new THREE.Matrix4();
+const _mBody = new THREE.Matrix4();
+const _mHead = new THREE.Matrix4();
+const _mPivot = new THREE.Matrix4();
+const _mLocal = new THREE.Matrix4();
+const _mFinal = new THREE.Matrix4();
+const _mZero = new THREE.Matrix4().makeScale(0, 0, 0);
+const _vPos = new THREE.Vector3();
+const _vScale = new THREE.Vector3();
+const _qRot = new THREE.Quaternion();
+const _eRot = new THREE.Euler(0, 0, 0, "XYZ");
+const _color = new THREE.Color();
+const _unitScale = new THREE.Vector3(1, 1, 1);
+const _shadowQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+const _seatedThighQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
+const _hairCapQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.12, 0, 0));
+const _shoulderScale = new THREE.Vector3(1.15, 0.4, 0.68);
+const _torsoScale = new THREE.Vector3(0.92, 1.04, 0.88);
+const _hairScale = new THREE.Vector3(1.04, 0.86, 1.02);
+
 interface RoomActivitySlot {
   room: RoomInstance;
   slotIndex: number;
@@ -169,900 +173,244 @@ interface RoomActivitySlot {
   kind: RoomActivityKind;
 }
 
-interface PersonMeshProps {
-  person: PersonAgent;
-  peopleByIdRef: React.MutableRefObject<Map<string, PersonAgent>>;
-  isSelected: boolean;
-  shaftFacingMap: Record<string, LiftShaft["doorFacing"]>;
-  seatOffset?: { col: number; row: number };
-  activitySlot?: RoomActivitySlot;
-  onSelect: (id: string) => void;
+interface CrowdVisualState {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  bodyPitch: number;
+  bodyRoll: number;
+  headPitch: number;
+  headYaw: number;
+  isSeated: boolean;
+  phaseSeed: number;
+  hairColor: string;
+  lastFrame: number;
 }
 
-const PersonMesh = React.memo(function PersonMesh({
-  person,
-  peopleByIdRef,
-  isSelected,
-  shaftFacingMap,
-  seatOffset,
-  activitySlot,
-  onSelect,
-}: PersonMeshProps) {
-  const fullBubbleTex = useMemo(
-    () => getSpeechBubbleTexture("FULL!", "#ef4444", "#ffffff", "#fef2f2"),
-    [],
-  );
-  const angryBubbleTex = useMemo(
-    () => getSpeechBubbleTexture("ANGRY!", "#dc2626", "#fef08a", "#ffffff"),
-    [],
-  );
-  const waitBubbleTex = useMemo(
-    () => getSpeechBubbleTexture("...", "#f59e0b", "#1e293b", "#ffffff"),
-    [],
-  );
+interface SpecialOverlayEntry {
+  id: string;
+  role: PersonAgent["role"];
+  isVip: boolean;
+  isSelected: boolean;
+  bubbleKind: "full" | "angry" | "wait" | null;
+  isAngry: boolean;
+}
 
+function hashPersonSeed(id: string): { phaseSeed: number; hairColor: string } {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) {
+    h = (h * 31 + id.charCodeAt(i)) % 997;
+  }
+  return {
+    phaseSeed: (h / 997) * Math.PI * 2,
+    hairColor: HAIR_PALETTE[h % HAIR_PALETTE.length],
+  };
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
+
+function composeLocal(
+  x: number,
+  y: number,
+  z: number,
+  rx: number,
+  ry: number,
+  rz: number,
+  sx = 1,
+  sy = 1,
+  sz = 1,
+): THREE.Matrix4 {
+  _vPos.set(x, y, z);
+  _eRot.set(rx, ry, rz);
+  _qRot.setFromEuler(_eRot);
+  _vScale.set(sx, sy, sz);
+  return _mLocal.compose(_vPos, _qRot, _vScale);
+}
+
+interface SpecialHeroOverlayProps {
+  entry: SpecialOverlayEntry;
+  visualStateMapRef: React.MutableRefObject<Map<string, CrowdVisualState>>;
+  fullBubbleTex: THREE.CanvasTexture | null;
+  angryBubbleTex: THREE.CanvasTexture | null;
+  waitBubbleTex: THREE.CanvasTexture | null;
+}
+
+const SpecialHeroOverlay = React.memo(function SpecialHeroOverlay({
+  entry,
+  visualStateMapRef,
+  fullBubbleTex,
+  angryBubbleTex,
+  waitBubbleTex,
+}: SpecialHeroOverlayProps) {
   const rootRef = useRef<THREE.Group | null>(null);
-  const bodyGroupRef = useRef<THREE.Group | null>(null);
-  const headGroupRef = useRef<THREE.Group | null>(null);
-  const contactShadowRef = useRef<THREE.Mesh | null>(null);
-  const leftLegRef = useRef<THREE.Group | null>(null);
-  const rightLegRef = useRef<THREE.Group | null>(null);
-  const leftWalkArmRef = useRef<THREE.Group | null>(null);
-  const rightWalkArmRef = useRef<THREE.Group | null>(null);
-  const leftArmRef = useRef<THREE.Group | null>(null);
-  const rightArmRef = useRef<THREE.Group | null>(null);
-  const steamGroupRef = useRef<THREE.Group | null>(null);
+  const bodyRef = useRef<THREE.Group | null>(null);
+  const headRef = useRef<THREE.Group | null>(null);
   const selectRingRef = useRef<THREE.Group | null>(null);
   const vipCrownRef = useRef<THREE.Group | null>(null);
-  const vipSuitMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
-  const downPosRef = useRef<{ x: number; y: number } | null>(null);
+  const steamGroupRef = useRef<THREE.Group | null>(null);
 
-  const prevPosRef = useRef<{ x: number; z: number; rotY: number }>({
-    x: colToWorldX(person.col),
-    z: rowToWorldZ(person.row),
-    rotY: 0,
-  });
+  const isSecurityGuard = entry.role === "security_guard";
+  const isCleaner = entry.role === "cleaner";
+  const isHousekeeper = entry.role === "housekeeper";
+  const isFirefighter = entry.role === "firefighter";
 
-  const isVip = person.role === "vip" || Boolean(person.isVipInspector);
-  const isHousekeeper = person.role === "housekeeper";
-  const isFirefighter = person.role === "firefighter";
-  const isSecurityGuard = person.role === "security_guard";
-  const isCleaner = person.role === "cleaner";
-  const isSeated = Boolean(activitySlot?.seated && person.state === "inside_room");
-  const activeKind: RoomActivityKind | null =
-    person.state === "inside_room" && activitySlot ? activitySlot.kind : null;
-  const isAngry =
-    ((person.state === "waiting_lift" || person.state === "leaving") &&
-      person.stress >= 60) ||
-    person.rejectedByFullTimer > 0;
-  const isImpatient =
-    !isAngry && person.state === "waiting_lift" && person.stress >= 28;
-  const faceMood = isAngry
-    ? "angry"
-    : isVip
-      ? "vip"
-      : isImpatient
-        ? "impatient"
-        : "happy";
-  const faceTex = useMemo(() => getCartoonFaceTexture(faceMood), [faceMood]);
-
-  const { phaseSeed, hairColor } = useMemo(() => {
-    let h = 0;
-    for (let i = 0; i < person.id.length; i++) {
-      h = (h * 31 + person.id.charCodeAt(i)) % 997;
-    }
-    return {
-      phaseSeed: (h / 997) * Math.PI * 2,
-      hairColor: HAIR_PALETTE[h % HAIR_PALETTE.length],
-    };
-  }, [person.id]);
+  const bubbleTex =
+    entry.bubbleKind === "full"
+      ? fullBubbleTex
+      : entry.bubbleKind === "angry"
+        ? angryBubbleTex
+        : entry.bubbleKind === "wait"
+          ? waitBubbleTex
+          : null;
 
   useFrame(({ clock }, delta) => {
-    if (!rootRef.current) return;
-    const live = peopleByIdRef.current.get(person.id) ?? person;
+    const root = rootRef.current;
+    if (!root) return;
+    const vis = visualStateMapRef.current.get(entry.id);
+    if (!vis) {
+      root.visible = false;
+      return;
+    }
+    root.visible = true;
+    root.position.set(vis.x, vis.y, vis.z);
+    root.rotation.set(0, vis.rotY, 0);
+
     const t = clock.getElapsedTime();
     const dt = Math.min(delta, 0.1);
 
-    if (live.state === "inside_room" && activitySlot) {
-      const pose = computeRoomActivityPose(
-        activitySlot.room,
-        activitySlot.slotIndex,
-        activitySlot.totalInRoom,
-        t,
-        phaseSeed,
-        useGameStore.getState().timeMinutes,
-        live.role,
-      );
-      rootRef.current.position.set(
-        pose.wx,
-        floorToWorldY(activitySlot.room.floor) + pose.wy,
-        pose.wz,
-      );
-      rootRef.current.rotation.set(0, pose.rotY, 0);
-      prevPosRef.current.x = pose.wx;
-      prevPosRef.current.z = pose.wz;
-      prevPosRef.current.rotY = pose.rotY;
-
-      if (bodyGroupRef.current) {
-        bodyGroupRef.current.rotation.set(pose.bodyPitch, 0, pose.bodyRoll);
-      }
-      if (headGroupRef.current) {
-        headGroupRef.current.rotation.set(pose.headPitch, pose.headYaw, 0);
-      }
-      if (contactShadowRef.current) {
-        contactShadowRef.current.visible = Math.abs(pose.bodyPitch) <= 0.7;
-      }
-
-      if (isSeated) {
-        // Seated arm geometry starts pointing forward (+Z), whereas pose.leftArmX/rightArmX use hanging-down = 0;
-        // offsetting by +0.85 aligns -0.9 (typing/notes) level on desks, 0 resting in lap, and -1.15 raised to mouth!
-        if (leftArmRef.current) {
-          leftArmRef.current.rotation.set(pose.leftArmX + 0.85, 0, pose.leftArmZ);
-        }
-        if (rightArmRef.current) {
-          rightArmRef.current.rotation.set(pose.rightArmX + 0.85, 0, pose.rightArmZ);
-        }
-      } else {
-        if (leftLegRef.current) leftLegRef.current.rotation.x = pose.leftLegX;
-        if (rightLegRef.current) rightLegRef.current.rotation.x = pose.rightLegX;
-        if (leftWalkArmRef.current) {
-          leftWalkArmRef.current.rotation.set(pose.leftArmX, 0, pose.leftArmZ);
-        }
-        if (rightWalkArmRef.current) {
-          rightWalkArmRef.current.rotation.set(pose.rightArmX, 0, pose.rightArmZ);
-        }
-      }
-    } else {
-      const wx = colToWorldX(live.col + (seatOffset?.col ?? 0));
-      const wz = rowToWorldZ(live.row + (seatOffset?.row ?? 0));
-      // Ground feet firmly onto the floor slab top (0.12) or lift cabin floor (0.21) — zero floating!
-      const baseY = floorToWorldY(live.floor) + (live.state === "riding_lift" ? 0.21 : 0.12);
-
-      // Determine facing angle
-      const dx = wx - prevPosRef.current.x;
-      const dz = wz - prevPosRef.current.z;
-      if (live.state === "waiting_lift" && live.waitingShaftId) {
-        const shaftDir = shaftFacingMap[live.waitingShaftId] ?? "s";
-        // Face toward the lift doors (opposite of doorFacing)
-        prevPosRef.current.rotY = dirToRotationY(oppositeDir(shaftDir));
-      } else if (Math.hypot(dx, dz) > 0.004) {
-        prevPosRef.current.rotY = Math.atan2(dx, dz);
-      }
-      prevPosRef.current.x = wx;
-      prevPosRef.current.z = wz;
-
-      // Articulated cartoon walking stride (grounded feet + alternating legs & arm swing!)
-      const isMovingHoriz = Math.hypot(dx, dz) > 0.004;
-      const isWalkingStride =
-        live.state === "walking" ||
-        live.state === "leaving" ||
-        live.state === "using_stairs" ||
-        (live.state === "riding_lift" && isMovingHoriz);
-
-      let bobY = 0;
-      let tiltZ = 0;
-      let leftLegRotX = 0;
-      let rightLegRotX = 0;
-      let leftArmRotX = 0;
-      let rightArmRotX = 0;
-
-      if (isWalkingStride) {
-        const stride = Math.sin(t * 10.5 + phaseSeed);
-        leftLegRotX = stride * 0.62;
-        rightLegRotX = -stride * 0.62;
-        leftArmRotX = -stride * 0.48;
-        rightArmRotX = stride * 0.48;
-        // Subtle realistic step bounce so one shoe always stays grounded on the floor!
-        bobY = Math.abs(stride) * 0.026;
-        tiltZ = stride * 0.04;
-      } else if (isAngry) {
-        // Angry grounded foot-stomp & fuming shake (left foot planted, right foot stomping!)
-        const stomp = Math.max(0, Math.sin(t * 15 + phaseSeed));
-        rightLegRotX = -stomp * 0.42;
-        leftArmRotX = -0.35 + Math.sin(t * 18 + phaseSeed) * 0.25;
-        rightArmRotX = -0.35 - Math.sin(t * 18 + phaseSeed) * 0.25;
-        tiltZ = Math.sin(t * 22 + phaseSeed) * 0.1;
-      } else if (live.state === "waiting_lift" && isImpatient) {
-        // Subtle impatient foot-tap while standing grounded
-        rightLegRotX = -Math.max(0, Math.sin(t * 8 + phaseSeed)) * 0.16;
-      } else if (live.state === "inside_room") {
-        // Calm grounded standing fallback if destination room lookup is momentarily unavailable
-        leftArmRotX = -0.14;
-        rightArmRotX = -0.14;
-      }
-
-      if (leftLegRef.current) leftLegRef.current.rotation.x = leftLegRotX;
-      if (rightLegRef.current) rightLegRef.current.rotation.x = rightLegRotX;
-      if (leftWalkArmRef.current) leftWalkArmRef.current.rotation.set(leftArmRotX, 0, 0);
-      if (rightWalkArmRef.current) rightWalkArmRef.current.rotation.set(rightArmRotX, 0, 0);
-      if (bodyGroupRef.current) bodyGroupRef.current.rotation.set(0, 0, tiltZ);
-      if (headGroupRef.current) headGroupRef.current.rotation.set(0, 0, 0);
-      if (contactShadowRef.current) contactShadowRef.current.visible = true;
-
-      rootRef.current.position.set(wx, baseY + bobY, wz);
-      rootRef.current.rotation.set(0, prevPosRef.current.rotY, 0);
+    if (bodyRef.current) {
+      bodyRef.current.rotation.set(vis.bodyPitch, 0, vis.bodyRoll);
     }
-
-    // Animated cartoon anger steam puffs rising above fuming commuters
-    if (steamGroupRef.current && isAngry) {
-      const cycle = (t * 2.4 + phaseSeed) % 1;
-      steamGroupRef.current.position.y = 1.02 + cycle * 0.28;
-      const puffScale = 0.65 + Math.sin(cycle * Math.PI) * 0.55;
-      steamGroupRef.current.scale.setScalar(puffScale);
+    if (headRef.current) {
+      headRef.current.position.set(0, vis.isSeated ? 0.66 : 0.84, 0);
+      headRef.current.rotation.set(vis.headPitch, vis.headYaw, 0);
     }
-
-    // Golden spinning selection ring under selected commuter
-    if (selectRingRef.current && isSelected) {
+    if (selectRingRef.current && entry.isSelected) {
       selectRingRef.current.rotation.y += dt * 3.2;
       const pulse = 1 + Math.sin(t * 5.5) * 0.08;
       selectRingRef.current.scale.set(pulse, 1, pulse);
     }
-
-    // VIP floating crown & shimmering gold suit
-    if (isVip) {
-      if (vipCrownRef.current) {
-        vipCrownRef.current.position.y = 1.16 + Math.sin(t * 4.2 + phaseSeed) * 0.06;
-        vipCrownRef.current.rotation.y += dt * 2.4;
-      }
-      if (vipSuitMatRef.current) {
-        vipSuitMatRef.current.emissiveIntensity = 0.48 + Math.sin(t * 5.0 + phaseSeed) * 0.24;
-      }
+    if (vipCrownRef.current && entry.isVip) {
+      vipCrownRef.current.position.y = 1.16 + Math.sin(t * 4.2 + vis.phaseSeed) * 0.06;
+      vipCrownRef.current.rotation.y += dt * 2.4;
+    }
+    if (steamGroupRef.current && entry.isAngry) {
+      const cycle = (t * 2.4 + vis.phaseSeed) % 1;
+      steamGroupRef.current.position.y = 1.02 + cycle * 0.28;
+      const puffScale = 0.65 + Math.sin(cycle * Math.PI) * 0.55;
+      steamGroupRef.current.scale.setScalar(puffScale);
     }
   });
 
-  const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
-    downPosRef.current = { x: e.clientX, y: e.clientY };
-  };
-
-  const handlePointerUp = (e: ThreeEvent<PointerEvent>) => {
-    const start = downPosRef.current;
-    downPosRef.current = null;
-    if (!start) return;
-    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6) return;
-
-    if (useGameStore.getState().activeTool === "select") {
-      e.stopPropagation();
-      onSelect(person.id);
-    }
-  };
-
-  const showFullBubble = person.rejectedByFullTimer > 0;
-  const showAngryBubble = !showFullBubble && isAngry;
-  const showWaitBubble = !showFullBubble && !showAngryBubble && isImpatient;
-
-  const bubbleTex = showFullBubble
-    ? fullBubbleTex
-    : showAngryBubble
-      ? angryBubbleTex
-      : showWaitBubble
-        ? waitBubbleTex
-        : null;
-  const headColor = isAngry
-    ? "#ef4444"
-    : isImpatient
-      ? "#fca5a5"
-      : person.skinColor;
-
   return (
-    <group
-      ref={rootRef}
-      position={[colToWorldX(person.col), floorToWorldY(person.floor) + 0.14, rowToWorldZ(person.row)]}
-      onPointerDown={handlePointerDown}
-      onPointerUp={handlePointerUp}
-    >
-      {/* Generous invisible hit cylinder so moving cartoon commuters are effortless to click */}
-      <mesh geometry={HIT_CYL_GEOM} position={[0, 0.56, 0]}>
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-      </mesh>
-
-      {!isSeated && (
-        <mesh
-          ref={contactShadowRef}
-          geometry={CONTACT_SHADOW_GEOM}
-          material={CONTACT_SHADOW_MAT}
-          rotation={[-Math.PI / 2, 0, 0]}
-          position={[0, 0.015, 0]}
-        />
-      )}
-
-      {/* Articulated full-body group (pitches/rolls cleanly for swimming, sleeping, skiing, workouts while keeping rings & bubbles upright!) */}
-      <group ref={bodyGroupRef}>
-        {/* Legs (bent seated pose on chairs/booths/sofas, or articulated upright/horizontal limbs) */}
-        {isSeated ? (
-          <group>
-            {/* Seated thighs extending forward */}
-            <mesh
-              geometry={SEATED_THIGH_GEOM}
-              position={[-0.075, 0.1, 0.11]}
-              rotation={[Math.PI / 2, 0, 0]}
-              material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-            />
-            <mesh
-              geometry={SEATED_THIGH_GEOM}
-              position={[0.075, 0.1, 0.11]}
-              rotation={[Math.PI / 2, 0, 0]}
-              material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-            />
-            {/* Lower shins + shoes resting toward floor */}
-            <mesh
-              geometry={SEATED_SHIN_GEOM}
-              position={[-0.075, -0.01, 0.21]}
-              material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-            />
-            <mesh
-              geometry={SHOE_GEOM}
-              position={[-0.075, -0.12, 0.24]}
-              material={getToonMaterial("#0f172a")}
-            />
-            <mesh
-              geometry={SHOE_TIP_GEOM}
-              position={[-0.075, -0.11, 0.31]}
-              material={getToonMaterial("#e2e8f0")}
-            />
-            <mesh
-              geometry={SEATED_SHIN_GEOM}
-              position={[0.075, -0.01, 0.21]}
-              material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-            />
-            <mesh
-              geometry={SHOE_GEOM}
-              position={[0.075, -0.12, 0.24]}
-              material={getToonMaterial("#0f172a")}
-            />
-            <mesh
-              geometry={SHOE_TIP_GEOM}
-              position={[0.075, -0.11, 0.31]}
-              material={getToonMaterial("#e2e8f0")}
-            />
-            {/* Shoulder-pivoted seated arms + skin-toned hands for typing, eating, popcorn & note-taking */}
-            <group ref={leftArmRef} position={[-0.16, 0.35, 0.04]}>
-              <mesh
-                geometry={SEATED_ARM_GEOM}
-                position={[0, -0.03, 0.12]}
-                material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
-              />
-              <mesh
-                geometry={HAND_GEOM}
-                position={[0, -0.04, 0.25]}
-                material={getToonMaterial(person.skinColor)}
-              />
-            </group>
-            <group ref={rightArmRef} position={[0.16, 0.35, 0.04]}>
-              <mesh
-                geometry={SEATED_ARM_GEOM}
-                position={[0, -0.03, 0.12]}
-                material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
-              />
-              <mesh
-                geometry={HAND_GEOM}
-                position={[0, -0.04, 0.25]}
-                material={getToonMaterial(person.skinColor)}
-              />
-              {(activeKind === "dining_eat" || activeKind === "home_sofa") && (
-                <mesh
-                  geometry={MUG_GEOM}
-                  position={[0, -0.02, 0.29]}
-                  material={getToonMaterial(activeKind === "dining_eat" ? "#f8fafc" : "#fb923c")}
-                />
-              )}
-            </group>
-            {/* Cinema red-and-gold popcorn bucket resting in lap */}
-            {activeKind === "cinema_watch" && (
-              <group position={[0, 0.2, 0.21]}>
-                <mesh geometry={POPCORN_TUB_GEOM} material={getToonMaterial("#ef4444")} />
-                <mesh
-                  geometry={POPCORN_TOP_GEOM}
-                  position={[0, 0.075, 0]}
-                  material={getToonMaterial("#fde047")}
-                />
-              </group>
-            )}
-          </group>
-        ) : (
-          <>
-            {/* Articulated hip-pivoted Left & Right Legs with grounded cartoon shoes (bottom at y = 0.0!) */}
-            <group ref={leftLegRef} position={[-0.075, 0.34, 0]}>
-              <mesh
-                geometry={LEG_GEOM}
-                position={[0, -0.15, 0]}
-                material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-              />
-              <mesh
-                geometry={SHOE_GEOM}
-                position={[0, -0.307, 0.03]}
-                material={getToonMaterial("#0f172a")}
-              />
-              <mesh
-                geometry={SHOE_TIP_GEOM}
-                position={[0, -0.3, 0.1]}
-                material={getToonMaterial("#e2e8f0")}
-              />
-              {activeKind === "ski_carve" && (
-                <mesh
-                  geometry={SKI_PLANK_GEOM}
-                  position={[0, -0.33, 0.06]}
-                  material={getToonMaterial("#ef4444")}
-                />
-              )}
-            </group>
-            <group ref={rightLegRef} position={[0.075, 0.34, 0]}>
-              <mesh
-                geometry={LEG_GEOM}
-                position={[0, -0.15, 0]}
-                material={getToonMaterial(isVip ? "#ca8a04" : person.pantsColor)}
-              />
-              <mesh
-                geometry={SHOE_GEOM}
-                position={[0, -0.307, 0.03]}
-                material={getToonMaterial("#0f172a")}
-              />
-              <mesh
-                geometry={SHOE_TIP_GEOM}
-                position={[0, -0.3, 0.1]}
-                material={getToonMaterial("#e2e8f0")}
-              />
-              {activeKind === "ski_carve" && (
-                <mesh
-                  geometry={SKI_PLANK_GEOM}
-                  position={[0, -0.33, 0.06]}
-                  material={getToonMaterial("#ef4444")}
-                />
-              )}
-            </group>
-            {/* Swinging shoulder-pivoted Left & Right Arms with distinct skin-toned cartoon hands & held activity props! */}
-            <group ref={leftWalkArmRef} position={[-0.19, 0.64, 0]}>
-              <mesh
-                geometry={WALK_ARM_GEOM}
-                position={[0, -0.1, 0]}
-                material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
-              />
-              <mesh
-                geometry={HAND_GEOM}
-                position={[0, -0.24, 0.01]}
-                material={getToonMaterial(person.skinColor)}
-              />
-              {activeKind === "gym_weights" && (
-                <group position={[0, -0.26, 0.04]} rotation={[0, 0, Math.PI / 2]}>
-                  <mesh geometry={DUMBBELL_BAR_GEOM} material={getToonMaterial("#334155")} />
-                  <mesh geometry={DUMBBELL_WEIGHT_GEOM} position={[0, -0.075, 0]} material={getToonMaterial("#06b6d4")} />
-                  <mesh geometry={DUMBBELL_WEIGHT_GEOM} position={[0, 0.075, 0]} material={getToonMaterial("#06b6d4")} />
-                </group>
-              )}
-              {activeKind === "shopping_browse" && (
-                <mesh
-                  geometry={SHOP_BAG_GEOM}
-                  position={[-0.03, -0.34, 0.02]}
-                  material={getToonMaterial("#f472b6")}
-                />
-              )}
-              {(activeKind === "medical_doctor" || activeKind === "conference_present") && (
-                <group position={[0.04, -0.26, 0.08]} rotation={[0.3, 0, 0]}>
-                  <mesh geometry={CLIPBOARD_GEOM} material={getToonMaterial("#78350f")} />
-                  <mesh geometry={CLIPBOARD_PAPER_GEOM} position={[0, 0.014, 0]} material={getToonMaterial("#f8fafc")} />
-                </group>
-              )}
-              {activeKind === "ski_carve" && (
-                <mesh
-                  geometry={SKI_POLE_GEOM}
-                  position={[-0.02, -0.34, -0.14]}
-                  rotation={[0.62, 0, 0]}
-                  material={getToonMaterial("#cbd5e1")}
-                />
-              )}
-            </group>
-            <group ref={rightWalkArmRef} position={[0.19, 0.64, 0]}>
-              <mesh
-                geometry={WALK_ARM_GEOM}
-                position={[0, -0.1, 0]}
-                material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
-              />
-              <mesh
-                geometry={HAND_GEOM}
-                position={[0, -0.24, 0.01]}
-                material={getToonMaterial(person.skinColor)}
-              />
-              {activeKind === "gym_weights" && (
-                <group position={[0, -0.26, 0.04]} rotation={[0, 0, Math.PI / 2]}>
-                  <mesh geometry={DUMBBELL_BAR_GEOM} material={getToonMaterial("#334155")} />
-                  <mesh geometry={DUMBBELL_WEIGHT_GEOM} position={[0, -0.075, 0]} material={getToonMaterial("#06b6d4")} />
-                  <mesh geometry={DUMBBELL_WEIGHT_GEOM} position={[0, 0.075, 0]} material={getToonMaterial("#06b6d4")} />
-                </group>
-              )}
-              {activeKind === "sport_basketball" && (
-                <mesh
-                  geometry={MINI_BALL_GEOM}
-                  position={[0, -0.3, 0.06]}
-                  material={getToonMaterial("#ea580c")}
-                />
-              )}
-              {activeKind === "ski_carve" && (
-                <mesh
-                  geometry={SKI_POLE_GEOM}
-                  position={[0.02, -0.34, -0.14]}
-                  rotation={[0.62, 0, 0]}
-                  material={getToonMaterial("#cbd5e1")}
-                />
-              )}
-            </group>
-          </>
-        )}
-
-        {/* Rounded shoulders + slim collar so the miniature reads as a tailored figure */}
-        <mesh
-          geometry={SHOULDER_GEOM}
-          position={[0, isSeated ? 0.46 : 0.64, isSeated ? -0.02 : 0]}
-          scale={[1.15, 0.4, 0.68]}
-          material={getToonMaterial(isVip ? "#fde047" : person.shirtColor)}
-        />
-        <mesh
-          geometry={COLLAR_GEOM}
-          position={[0, isSeated ? 0.5 : 0.7, isSeated ? -0.01 : 0.01]}
-          rotation={[Math.PI / 2, 0, 0]}
-          material={getToonMaterial(isVip ? "#fef08a" : "#1e293b")}
-        />
-
-        {/* Rounded Cartoon Torso (shimmering gold suit for VIP / VIP Inspector) */}
-        {isVip ? (
-          <mesh geometry={TORSO_GEOM} position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]} scale={[0.92, 1.04, 0.88]}>
-            <meshStandardMaterial
-              ref={vipSuitMatRef}
-              color="#fde047"
-              emissive="#f59e0b"
-              emissiveIntensity={0.55}
-              metalness={0.55}
-              roughness={0.22}
-            />
-          </mesh>
-        ) : (
-          <mesh
-            geometry={TORSO_GEOM}
-            position={[0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0]}
-            scale={[0.92, 1.04, 0.88]}
-            material={getToonMaterial(person.shirtColor)}
-          />
-        )}
-
-        {/* Articulated Head Group (flushes bright crimson-red when angry + expressive cartoon face decal, hair & headgear!) */}
-        <group ref={headGroupRef} position={[0, isSeated ? 0.66 : 0.84, 0]}>
-          <mesh
-            geometry={HEAD_GEOM}
-            material={getToonMaterial(headColor)}
-          />
-          {/* Expressive front-facing cartoon facial expression (+Z forward) */}
-          {faceTex && (
-            <mesh geometry={FACE_DECAL_GEOM} position={[0, -0.005, 0.158]}>
-              <meshBasicMaterial
-                map={faceTex}
-                transparent
-                alphaTest={0.05}
-                depthWrite={false}
-              />
-            </mesh>
-          )}
-          {/* Cute cartoon hair cap (hidden when wearing helmet/kerchief/staff cap) */}
-          {!isFirefighter && !isHousekeeper && !isSecurityGuard && !isCleaner && (
-            <>
-              <mesh
-                geometry={HAIR_CAP_GEOM}
-                position={[0, 0.03, -0.02]}
-                rotation={[-0.12, 0, 0]}
-                scale={[1.04, 0.86, 1.02]}
-                material={getToonMaterial(hairColor)}
-              />
-              <mesh
-                geometry={HAIR_FRINGE_GEOM}
-                position={[0, 0.03, 0.12]}
-                material={getToonMaterial(hairColor)}
-              />
-              <mesh
-                geometry={HAIR_BAND_GEOM}
-                position={[0, -0.02, 0]}
-                rotation={[Math.PI / 2, 0, 0]}
-                material={getToonMaterial("#1e293b")}
-              />
-            </>
-          )}
-          {/* Security Guard peaked navy cap + gold emblem */}
+    <group ref={rootRef} visible={false}>
+      <group ref={bodyRef}>
+        <group ref={headRef} position={[0, 0.84, 0]}>
           {isSecurityGuard && (
             <group position={[0, 0.13, 0]}>
-              <mesh geometry={CAP_CROWN_GEOM} material={getToonMaterial("#1e3a8a")} />
-              <mesh geometry={CAP_BRIM_GEOM} position={[0, -0.03, 0.12]} material={getToonMaterial("#0f172a")} />
-              <mesh geometry={GUARD_BADGE_GEOM} position={[0, 0.01, 0.165]} material={getToonMaterial("#facc15")} />
+              <mesh geometry={CAP_CROWN_GEOM} material={getToonMaterial("#1e3a8a")} raycast={() => null} />
+              <mesh geometry={CAP_BRIM_GEOM} position={[0, -0.03, 0.12]} material={getToonMaterial("#0f172a")} raycast={() => null} />
+              <mesh geometry={GUARD_BADGE_GEOM} position={[0, 0.01, 0.165]} material={getToonMaterial("#facc15")} raycast={() => null} />
             </group>
           )}
-          {/* Cleaning Staff crisp teal cap */}
           {isCleaner && (
             <group position={[0, 0.13, 0]}>
-              <mesh geometry={CAP_CROWN_GEOM} material={getToonMaterial("#0f766e")} />
-              <mesh geometry={CAP_BRIM_GEOM} position={[0, -0.03, 0.12]} material={getToonMaterial("#134e4a")} />
+              <mesh geometry={CAP_CROWN_GEOM} material={getToonMaterial("#0f766e")} raycast={() => null} />
+              <mesh geometry={CAP_BRIM_GEOM} position={[0, -0.03, 0.12]} material={getToonMaterial("#134e4a")} raycast={() => null} />
             </group>
           )}
-          {/* Housekeeper lavender kerchief (moves with head!) */}
-          {isHousekeeper && !isVip && (
-            <mesh
-              geometry={KERCHIEF_GEOM}
-              position={[0, 0.03, 0]}
-              material={getToonMaterial("#c084fc")}
-            />
+          {isHousekeeper && !entry.isVip && (
+            <mesh geometry={KERCHIEF_GEOM} position={[0, 0.03, 0]} material={getToonMaterial("#c084fc")} raycast={() => null} />
           )}
-          {/* Firefighter red helmet with gold visor & crest (moves with head!) */}
-          {isFirefighter && !isVip && (
+          {isFirefighter && !entry.isVip && (
             <group position={[0, 0.04, 0]}>
-              <mesh geometry={HELMET_DOME_GEOM} material={getToonMaterial("#dc2626")} />
-              <mesh
-                geometry={HELMET_BRIM_GEOM}
-                position={[0, 0.005, -0.02]}
-                material={getToonMaterial("#b91c1c")}
-              />
-              <mesh
-                geometry={HELMET_CREST_GEOM}
-                position={[0, 0.17, 0]}
-                material={getToonMaterial("#facc15")}
-              />
-              <mesh geometry={HELMET_VISOR_GEOM} position={[0, -0.03, 0.17]}>
-                <meshStandardMaterial
-                  color="#fde047"
-                  emissive="#f59e0b"
-                  emissiveIntensity={0.45}
-                  metalness={0.6}
-                  roughness={0.25}
-                />
-              </mesh>
+              <mesh geometry={HELMET_DOME_GEOM} material={getToonMaterial("#dc2626")} raycast={() => null} />
+              <mesh geometry={HELMET_BRIM_GEOM} position={[0, 0.005, -0.02]} material={getToonMaterial("#b91c1c")} raycast={() => null} />
+              <mesh geometry={HELMET_CREST_GEOM} position={[0, 0.17, 0]} material={getToonMaterial("#facc15")} raycast={() => null} />
+              <mesh geometry={HELMET_VISOR_GEOM} position={[0, -0.03, 0.17]} material={getToonMaterial("#fde047")} raycast={() => null} />
             </group>
           )}
         </group>
 
-        {/* Role accessories (briefcase rests beside chair when worker is seated at desk!) */}
-        {person.role === "worker" && !isVip && (
-          <group position={isSeated ? [0.24, -0.06, -0.02] : [0.21, 0.34, 0.04]}>
-            <mesh geometry={BRIEFCASE_GEOM} material={getToonMaterial("#78350f")} />
-            <mesh geometry={LATCH_GEOM} position={[0, 0.02, 0.04]} material={getToonMaterial("#fbbf24")} />
-            <mesh
-              geometry={CASE_HANDLE_GEOM}
-              position={[0, 0.1, 0]}
-              rotation={[Math.PI / 2, 0, 0]}
-              material={getToonMaterial("#44403c")}
-            />
+        {isSecurityGuard && (
+          <mesh geometry={RADIO_GEOM} position={[0.2, 0.44, 0.06]} material={getToonMaterial("#0f172a")} raycast={() => null} />
+        )}
+        {isCleaner && (
+          <group position={[0.24, 0.34, 0.12]} rotation={[0.28, 0, -0.14]}>
+            <mesh geometry={MOP_HANDLE_GEOM} material={getToonMaterial("#d97706")} raycast={() => null} />
+            <mesh geometry={BROOM_HEAD_GEOM} position={[0, -0.32, 0]} material={getToonMaterial("#38bdf8")} raycast={() => null} />
           </group>
         )}
-        {person.role === "shopper" && !isVip && (
-          <group position={[0.21, 0.34, 0.04]}>
-            <mesh geometry={BAG_GEOM} material={getToonMaterial("#f472b6")} />
-            <mesh geometry={LATCH_GEOM} position={[0, 0.04, 0.07]} material={getToonMaterial("#fde047")} />
-            <mesh
-              geometry={BAG_STRAP_GEOM}
-              position={[-0.04, 0.16, -0.02]}
-              rotation={[0.15, 0, 0.35]}
-              material={getToonMaterial("#9d174d")}
-            />
-          </group>
-        )}
-
-        {/* HOUSEKEEPER: crisp white apron with pink pocket & mini rolling cart + mop */}
-        {person.role === "housekeeper" && !isVip && (
+        {isHousekeeper && !entry.isVip && (
           <>
-            <mesh
-              geometry={APRON_GEOM}
-              position={[0, isSeated ? 0.3 : 0.43, isSeated ? 0.15 : 0.17]}
-              material={getToonMaterial("#ffffff")}
-            />
-            <mesh
-              geometry={APRON_POCKET_GEOM}
-              position={[0, isSeated ? 0.24 : 0.37, isSeated ? 0.17 : 0.19]}
-              material={getToonMaterial("#f9a8d4")}
-            />
-            {[-0.07, 0.07].map((sx) => (
-              <mesh
-                key={sx}
-                geometry={APRON_STRAP_GEOM}
-                position={[sx, isSeated ? 0.47 : 0.63, isSeated ? 0.13 : 0.15]}
-                material={getToonMaterial("#ffffff")}
-              />
-            ))}
-            {!isSeated && person.state !== "riding_lift" && (
-              <group position={[0.34, 0, 0.06]}>
-                {[-0.07, 0.07].map((wx) =>
-                  [-0.055, 0.055].map((wz) => (
-                    <mesh
-                      key={`${wx}-${wz}`}
-                      geometry={MINI_CART_WHEEL_GEOM}
-                      position={[wx, 0.035, wz]}
-                      rotation={[0, 0, Math.PI / 2]}
-                      material={getToonMaterial("#1e293b")}
-                    />
-                  )),
-                )}
-                <mesh
-                  geometry={MINI_CART_BODY_GEOM}
-                  position={[0, 0.15, 0]}
-                  material={getToonMaterial("#d946ef")}
-                />
-                <mesh
-                  geometry={TOWEL_STACK_GEOM}
-                  position={[-0.02, 0.255, 0]}
-                  material={getToonMaterial("#fdf2f8")}
-                />
-                <group position={[0.11, 0.3, -0.04]} rotation={[0, 0, -0.18]}>
-                  <mesh geometry={MOP_HANDLE_GEOM} material={getToonMaterial("#a16207")} />
-                  <mesh
-                    geometry={MOP_HEAD_GEOM}
-                    position={[0, -0.31, 0]}
-                    material={getToonMaterial("#e0f2fe")}
-                  />
-                </group>
-              </group>
-            )}
-          </>
-        )}
-
-        {/* SECURITY GUARD: gold chest badge + belt walkie-talkie */}
-        {isSecurityGuard && !isVip && (
-          <>
-            <mesh
-              geometry={GUARD_BADGE_GEOM}
-              position={[0.07, isSeated ? 0.36 : 0.56, 0.155]}
-              material={getToonMaterial("#facc15")}
-            />
-            <mesh
-              geometry={RADIO_GEOM}
-              position={[0.19, 0.38, 0.06]}
-              material={getToonMaterial("#0f172a")}
-            />
-          </>
-        )}
-
-        {/* CLEANING STAFF: push-broom sweeping tool carried along patrol */}
-        {isCleaner && !isVip && !isSeated && (
-          <group position={[0.25, 0.36, 0.12]} rotation={[0.28, 0, -0.14]}>
-            <mesh geometry={MOP_HANDLE_GEOM} material={getToonMaterial("#b45309")} />
-            <mesh geometry={BROOM_HEAD_GEOM} position={[0, -0.31, 0]} material={getToonMaterial("#38bdf8")} />
-          </group>
-        )}
-
-        {/* FIREFIGHTER: reflective torso band & red extinguisher */}
-        {person.role === "firefighter" && !isVip && (
-          <>
-            <mesh
-              geometry={REFLECTIVE_BAND_GEOM}
-              position={[0, isSeated ? 0.28 : 0.44, isSeated ? -0.02 : 0]}
-            >
-              <meshStandardMaterial color="#fef08a" emissive="#facc15" emissiveIntensity={0.6} />
-            </mesh>
-            <group position={isSeated ? [0.25, 0.02, 0.02] : [0.23, 0.3, 0.05]}>
-              <mesh geometry={EXTINGUISHER_GEOM} material={getToonMaterial("#ef4444")} />
-              <mesh
-                geometry={EXTINGUISHER_CAP_GEOM}
-                position={[0, 0.12, 0]}
-                material={getToonMaterial("#1e293b")}
-              />
-              <mesh
-                geometry={EXTINGUISHER_NOZZLE_GEOM}
-                position={[0, 0.15, 0.05]}
-                material={getToonMaterial("#1e293b")}
-              />
+            <mesh geometry={APRON_GEOM} position={[0, 0.43, 0.17]} material={getToonMaterial("#ffffff")} raycast={() => null} />
+            <mesh geometry={APRON_POCKET_GEOM} position={[0, 0.37, 0.19]} material={getToonMaterial("#f9a8d4")} raycast={() => null} />
+            <group position={[0.24, 0.34, 0.12]} rotation={[0.25, 0, -0.15]}>
+              <mesh geometry={MOP_HANDLE_GEOM} material={getToonMaterial("#fbbf24")} raycast={() => null} />
+              <mesh geometry={MOP_HEAD_GEOM} position={[0, -0.32, 0]} material={getToonMaterial("#38bdf8")} raycast={() => null} />
             </group>
           </>
+        )}
+        {isFirefighter && !entry.isVip && (
+          <mesh geometry={EXTINGUISHER_GEOM} position={[0.22, 0.42, 0.08]} material={getToonMaterial("#ef4444")} raycast={() => null} />
         )}
       </group>
 
-      {/* Cartoon fuming rage steam puffs above angry commuters */}
-      {isAngry && (
-        <group ref={steamGroupRef} position={[0, 1.08, 0]}>
-          <mesh
-            geometry={STEAM_PUFF_GEOM}
-            position={[-0.14, 0, 0]}
-            material={getToonMaterial("#fee2e2")}
-          />
-          <mesh
-            geometry={STEAM_PUFF_GEOM}
-            position={[0.14, 0.05, 0]}
-            material={getToonMaterial("#fca5a5")}
-          />
-        </group>
-      )}
-
-      {/* VIP / VIP Inspector Floating Spinning Crown + Shimmering Floor Halo */}
-      {isVip && (
+      {/* VIP floating golden crown & shimmer aura */}
+      {entry.isVip && (
         <>
           <group ref={vipCrownRef} position={[0, 1.16, 0]}>
-            <mesh geometry={CROWN_GEOM} position={[0, 0.06, 0]}>
-              <meshStandardMaterial
-                color="#fef08a"
-                emissive="#f59e0b"
-                emissiveIntensity={0.85}
-                metalness={0.6}
-                roughness={0.2}
-              />
-            </mesh>
-            <mesh
-              geometry={CROWN_BAND_GEOM}
-              position={[0, -0.02, 0]}
-              rotation={[Math.PI / 2, 0, 0]}
-            >
-              <meshStandardMaterial
-                color="#fde047"
-                emissive="#f59e0b"
-                emissiveIntensity={0.9}
-              />
-            </mesh>
+            <mesh geometry={CROWN_BAND_GEOM} rotation={[Math.PI / 2, 0, 0]} material={getToonMaterial("#facc15")} raycast={() => null} />
+            <mesh geometry={CROWN_GEOM} position={[0, 0.09, 0]} material={getToonMaterial("#fde047")} raycast={() => null} />
           </group>
-          <mesh
-            geometry={VIP_AURA_GEOM}
-            position={[0, 0.02, 0]}
-            rotation={[-Math.PI / 2, 0, 0]}
-          >
-            <meshBasicMaterial color="#fde047" transparent opacity={0.75} side={THREE.DoubleSide} />
+          <mesh geometry={VIP_AURA_GEOM} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]} raycast={() => null}>
+            <meshBasicMaterial color="#facc15" transparent opacity={0.48} side={THREE.DoubleSide} />
           </mesh>
         </>
       )}
 
-      {/* Golden Spinning Selection Ring under inspected commuter */}
-      {isSelected && (
-        <group ref={selectRingRef} position={[0, 0.03, 0]}>
-          <mesh geometry={SELECT_RING_GEOM} rotation={[Math.PI / 2, 0, 0]}>
-            <meshStandardMaterial
-              color="#fef08a"
-              emissive="#f59e0b"
-              emissiveIntensity={1.25}
-            />
-          </mesh>
-          {[0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2].map((ang, idx) => (
-            <mesh
-              key={idx}
-              geometry={SELECT_PIP_GEOM}
-              position={[Math.cos(ang) * 0.48, 0.03, Math.sin(ang) * 0.48]}
-              rotation={[0, -ang, 0]}
-            >
-              <meshStandardMaterial
-                color="#fde047"
-                emissive="#fbbf24"
-                emissiveIntensity={1.4}
-              />
-            </mesh>
-          ))}
+      {/* Animated cartoon anger steam puffs */}
+      {entry.isAngry && (
+        <group ref={steamGroupRef} position={[0, 1.05, 0]}>
+          <mesh geometry={STEAM_PUFF_GEOM} position={[-0.1, 0, 0]} material={getToonMaterial("#f8fafc")} raycast={() => null} />
+          <mesh geometry={STEAM_PUFF_GEOM} position={[0.1, 0.05, 0]} scale={0.78} material={getToonMaterial("#fecaca")} raycast={() => null} />
         </group>
       )}
 
-      {/* Queue Mood / ANGRY! / FULL! Cartoon Speech Bubble */}
+      {/* Speech bubble (FULL! / ANGRY! / ...) */}
       {bubbleTex && (
-        <sprite
-          position={[0, isVip ? 1.62 : 1.48, 0]}
-          scale={showFullBubble || showAngryBubble ? [1.26, 0.74, 1] : [0.88, 0.52, 1]}
-        >
+        <sprite position={[0, 1.48, 0]} scale={[0.92, 0.44, 1]} raycast={() => null}>
           <spriteMaterial map={bubbleTex} transparent depthTest={false} />
         </sprite>
       )}
+
+      {/* Golden spinning selection ring */}
+      {entry.isSelected && (
+        <group ref={selectRingRef} position={[0, 0.04, 0]}>
+          <mesh geometry={SELECT_RING_GEOM} rotation={[Math.PI / 2, 0, 0]} raycast={() => null}>
+            <meshBasicMaterial color="#facc15" />
+          </mesh>
+          {[0, 1, 2, 3].map((idx) => {
+            const ang = (idx * Math.PI) / 2;
+            return (
+              <mesh
+                key={idx}
+                geometry={SELECT_PIP_GEOM}
+                position={[Math.cos(ang) * 0.42, 0.04, Math.sin(ang) * 0.42]}
+                raycast={() => null}
+              >
+                <meshBasicMaterial color="#ffffff" />
+              </mesh>
+            );
+          })}
+        </group>
+      )}
     </group>
-  );
-}, (prev, next) => {
-  const a = prev.person;
-  const b = next.person;
-  const aFull = a.rejectedByFullTimer > 0;
-  const bFull = b.rejectedByFullTimer > 0;
-  const aAngry =
-    ((a.state === "waiting_lift" || a.state === "leaving") && a.stress >= 60) || aFull;
-  const bAngry =
-    ((b.state === "waiting_lift" || b.state === "leaving") && b.stress >= 60) || bFull;
-  const aImp = !aAngry && a.state === "waiting_lift" && a.stress >= 28;
-  const bImp = !bAngry && b.state === "waiting_lift" && b.stress >= 28;
-  return (
-    a.id === b.id &&
-    a.role === b.role &&
-    a.state === b.state &&
-    a.isVipInspector === b.isVipInspector &&
-    aFull === bFull &&
-    aAngry === bAngry &&
-    aImp === bImp &&
-    prev.isSelected === next.isSelected &&
-    prev.seatOffset?.col === next.seatOffset?.col &&
-    prev.seatOffset?.row === next.seatOffset?.row &&
-    prev.activitySlot?.room.id === next.activitySlot?.room.id &&
-    prev.activitySlot?.room.facing === next.activitySlot?.room.facing &&
-    prev.activitySlot?.room.variant === next.activitySlot?.room.variant &&
-    prev.activitySlot?.slotIndex === next.activitySlot?.slotIndex &&
-    prev.activitySlot?.totalInRoom === next.activitySlot?.totalInRoom &&
-    prev.activitySlot?.seated === next.activitySlot?.seated &&
-    prev.activitySlot?.kind === next.activitySlot?.kind
   );
 });
 
@@ -1132,8 +480,6 @@ const CarMesh = React.memo(function CarMesh({
         position={[0, -0.16, 0]}
         scale={[dims.len * 1.05, dims.w * 1.35, 1]}
       />
-
-      {/* Sculpted lower chassis — local +X is forward */}
       <mesh
         geometry={CAR_UNIT}
         position={[0, dims.h * 0.32, 0]}
@@ -1153,8 +499,6 @@ const CarMesh = React.memo(function CarMesh({
         scale={[dims.roofLen * 0.62, dims.roofH * 0.38, dims.w * 0.74]}
         material={bodyMat}
       />
-
-      {/* Sloped panoramic windshield, rear glass, and side glass band */}
       <mesh
         geometry={CAR_UNIT}
         position={[dims.len * 0.16, dims.h + dims.roofH * 0.28, 0]}
@@ -1175,7 +519,6 @@ const CarMesh = React.memo(function CarMesh({
         scale={[dims.roofLen * 0.72, dims.roofH * 0.42, dims.w * 0.98]}
         material={CABIN_GLASS}
       />
-
       <mesh
         geometry={CAR_UNIT}
         position={[dims.len * 0.5 + 0.02, dims.h * 0.22, 0]}
@@ -1203,7 +546,6 @@ const CarMesh = React.memo(function CarMesh({
           material={BUMPER_MAT}
         />
       ))}
-
       {car.style === "taxi" && (
         <>
           <mesh geometry={CAR_UNIT} position={[-0.04, dims.h + dims.roofH + 0.08, 0]} scale={[0.28, 0.1, 0.36]}>
@@ -1224,7 +566,6 @@ const CarMesh = React.memo(function CarMesh({
           ))}
         </>
       )}
-
       {[
         [dims.len * 0.3, -dims.w * 0.5],
         [dims.len * 0.3, dims.w * 0.5],
@@ -1241,7 +582,6 @@ const CarMesh = React.memo(function CarMesh({
           <mesh geometry={HUB_GEOM} position={[0, Math.sign(wz) * 0.07, 0]} material={HUB_MAT} />
         </mesh>
       ))}
-
       {[-dims.w * 0.28, dims.w * 0.28].map((hz, idx) => (
         <group key={`hl-${idx}`}>
           <mesh
@@ -1264,7 +604,6 @@ const CarMesh = React.memo(function CarMesh({
           />
         </group>
       ))}
-
       <mesh
         geometry={CAR_UNIT}
         position={[-dims.len / 2 - 0.03, dims.h * 0.46, 0]}
@@ -1282,99 +621,683 @@ const CarMesh = React.memo(function CarMesh({
 ));
 
 export function AgentsRenderer() {
-  const people = useGameStore((s) => s.people);
-  const rooms = useGameStore((s) => s.rooms);
+  // Only subscribe to coarse UI/car state — NEVER re-render 1,000 React nodes on every simulation tick!
   const cars = useGameStore((s) => s.cars);
-  const lifts = useGameStore((s) => s.lifts);
-  const selected = useGameStore((s) => s.selected);
   const activeFloor = useGameStore((s) => s.activeFloor);
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
   const timeMinutes = useGameStore((s) => s.timeMinutes);
   const setSelected = useGameStore((s) => s.setSelected);
 
-  // Live lookup maps read inside useFrame so walking/driving causes zero per-tick React re-renders!
-  const peopleByIdRef = useRef<Map<string, PersonAgent>>(new Map());
   const carsByIdRef = useRef<Map<string, CarAgent>>(new Map());
-  const pMap = peopleByIdRef.current;
-  pMap.clear();
-  for (let i = 0; i < people.length; i++) pMap.set(people[i].id, people[i]);
   const cMap = carsByIdRef.current;
   cMap.clear();
   for (let i = 0; i < cars.length; i++) cMap.set(cars[i].id, cars[i]);
 
   const nightGlow = Math.round(getSkyPalette(timeMinutes).nightGlow * 10) / 10;
 
-  const handleSelectPerson = useCallback(
-    (id: string) => setSelected({ kind: "person", id }),
+  // InstancedMesh refs for all 16 articulated crowd layers
+  const shadowMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const torsoMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const shoulderMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const headMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const hairMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const faceHappyMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const faceAngryMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const leftLegMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const rightLegMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const leftShoeMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const rightShoeMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const leftArmMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const rightArmMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const leftHandMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const rightHandMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const accessoryMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const hitMeshRef = useRef<THREE.InstancedMesh | null>(null);
+
+  // Per-person smooth client-side interpolation + cached slot data (updated inside single useFrame!)
+  const visualStateMapRef = useRef<Map<string, CrowdVisualState>>(new Map());
+  const visibleIdsRef = useRef<string[]>([]);
+  const downPosRef = useRef<{ x: number; y: number } | null>(null);
+  const frameCounterRef = useRef(0);
+
+  // Cached lookup maps rebuilt ONLY when Zustand people/rooms/lifts array references actually change
+  const cachedRefsRef = useRef<{
+    people: PersonAgent[] | null;
+    rooms: RoomInstance[] | null;
+    lifts: LiftShaft[] | null;
+    roomSlots: Map<string, RoomActivitySlot>;
+    passengerSeats: Map<string, { col: number; row: number }>;
+    shaftFacing: Map<string, LiftShaft["doorFacing"]>;
+  }>({
+    people: null,
+    rooms: null,
+    lifts: null,
+    roomSlots: new Map(),
+    passengerSeats: new Map(),
+    shaftFacing: new Map(),
+  });
+
+  // Lightweight state ONLY for the tiny subset of special overlays (selected, VIP, staff, top 20 angry/full bubbles)
+  const [specialOverlays, setSpecialOverlays] = useState<SpecialOverlayEntry[]>([]);
+  const specialKeyRef = useRef<string>("");
+
+  // Start all InstancedMesh buffers at count = 0 so zero phantom meshes flash at (0,0,0) before frame 1
+  useEffect(() => {
+    const refs = [
+      shadowMeshRef,
+      torsoMeshRef,
+      shoulderMeshRef,
+      headMeshRef,
+      hairMeshRef,
+      faceHappyMeshRef,
+      faceAngryMeshRef,
+      leftLegMeshRef,
+      rightLegMeshRef,
+      leftShoeMeshRef,
+      rightShoeMeshRef,
+      leftArmMeshRef,
+      rightArmMeshRef,
+      leftHandMeshRef,
+      rightHandMeshRef,
+      accessoryMeshRef,
+      hitMeshRef,
+    ];
+    for (let i = 0; i < refs.length; i++) {
+      const mesh = refs[i].current;
+      if (mesh) mesh.count = 0;
+    }
+  }, []);
+
+  const faceHappyMat = useMemo(() => {
+    const tex = getCartoonFaceTexture("happy");
+    return new THREE.MeshBasicMaterial({
+      map: tex ?? undefined,
+      transparent: true,
+      alphaTest: 0.05,
+      depthWrite: false,
+    });
+  }, []);
+  const faceAngryMat = useMemo(() => {
+    const tex = getCartoonFaceTexture("angry");
+    return new THREE.MeshBasicMaterial({
+      map: tex ?? undefined,
+      transparent: true,
+      alphaTest: 0.05,
+      depthWrite: false,
+    });
+  }, []);
+  useEffect(() => {
+    return () => {
+      faceHappyMat.dispose();
+      faceAngryMat.dispose();
+    };
+  }, [faceHappyMat, faceAngryMat]);
+
+  const fullBubbleTex = useMemo(
+    () => getSpeechBubbleTexture("FULL!", "#ef4444", "#ffffff", "#fef2f2"),
+    [],
+  );
+  const angryBubbleTex = useMemo(
+    () => getSpeechBubbleTexture("ANGRY!", "#dc2626", "#fef08a", "#ffffff"),
+    [],
+  );
+  const waitBubbleTex = useMemo(
+    () => getSpeechBubbleTexture("...", "#f59e0b", "#1e293b", "#ffffff"),
+    [],
+  );
+
+  const handleHitPointerDown = useCallback((e: ThreeEvent<PointerEvent>) => {
+    downPosRef.current = { x: e.clientX, y: e.clientY };
+  }, []);
+
+  const handleHitPointerUp = useCallback(
+    (e: ThreeEvent<PointerEvent>) => {
+      const start = downPosRef.current;
+      downPosRef.current = null;
+      if (!start) return;
+      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6) return;
+      if (e.instanceId === undefined) return;
+      if (useGameStore.getState().activeTool !== "select") return;
+      const personId = visibleIdsRef.current[e.instanceId];
+      if (personId) {
+        e.stopPropagation();
+        setSelected({ kind: "person", id: personId });
+      }
+    },
     [setSelected],
   );
 
-  const shaftFacingMap = useMemo(() => {
-    const map: Record<string, LiftShaft["doorFacing"]> = {};
-    for (const s of lifts) {
-      map[s.id] = s.doorFacing;
+  useFrame(({ clock }, delta) => {
+    const torsoMesh = torsoMeshRef.current;
+    const shoulderMesh = shoulderMeshRef.current;
+    const headMesh = headMeshRef.current;
+    const hairMesh = hairMeshRef.current;
+    const shadowMesh = shadowMeshRef.current;
+    const faceHappyMesh = faceHappyMeshRef.current;
+    const faceAngryMesh = faceAngryMeshRef.current;
+    const leftLegMesh = leftLegMeshRef.current;
+    const rightLegMesh = rightLegMeshRef.current;
+    const leftShoeMesh = leftShoeMeshRef.current;
+    const rightShoeMesh = rightShoeMeshRef.current;
+    const leftArmMesh = leftArmMeshRef.current;
+    const rightArmMesh = rightArmMeshRef.current;
+    const leftHandMesh = leftHandMeshRef.current;
+    const rightHandMesh = rightHandMeshRef.current;
+    const accessoryMesh = accessoryMeshRef.current;
+    const hitMesh = hitMeshRef.current;
+    if (
+      !torsoMesh ||
+      !shoulderMesh ||
+      !headMesh ||
+      !hairMesh ||
+      !shadowMesh ||
+      !faceHappyMesh ||
+      !faceAngryMesh ||
+      !leftLegMesh ||
+      !rightLegMesh ||
+      !leftShoeMesh ||
+      !rightShoeMesh ||
+      !leftArmMesh ||
+      !rightArmMesh ||
+      !leftHandMesh ||
+      !rightHandMesh ||
+      !accessoryMesh ||
+      !hitMesh
+    ) {
+      return;
     }
-    return map;
-  }, [lifts]);
 
-  const passengerSeats = useMemo(() => {
-    const map = new Map<string, { col: number; row: number }>();
-    for (const shaft of lifts) {
-      const columns = shaft.car.capacity > 6 ? 4 : 3;
-      const rows = Math.ceil(shaft.car.capacity / columns);
-      shaft.car.passengerIds.forEach((id, index) =>
-        map.set(id, {
-          col: ((index % columns) - (columns - 1) / 2) * 0.17,
-          row: (Math.floor(index / columns) - (rows - 1) / 2) * 0.2,
-        }),
-      );
-    }
-    return map;
-  }, [lifts]);
+    const state = useGameStore.getState();
+    const { people, rooms, lifts, selected, activeFloor: floorCut, cutawayEnabled: cutOn, timeMinutes: simTime } = state;
+    const cache = cachedRefsRef.current;
 
-  // Assign every commuter currently inside any room to a deterministic (room, slotIndex, totalInRoom, seated) activity slot!
-  const roomOccupantSlots = useMemo(() => {
-    const roomById = new Map<string, RoomInstance>();
-    for (let i = 0; i < rooms.length; i++) roomById.set(rooms[i].id, rooms[i]);
-
-    const occupantsByRoom = new Map<string, string[]>();
-    for (let i = 0; i < people.length; i++) {
-      const p = people[i];
-      if (p.state !== "inside_room" || !p.destinationRoomId) continue;
-      if (!roomById.has(p.destinationRoomId)) continue;
-      let list = occupantsByRoom.get(p.destinationRoomId);
-      if (!list) {
-        list = [];
-        occupantsByRoom.set(p.destinationRoomId, list);
+    // Rebuild lift seats + room activity slots ONLY when simulation state actually ticked!
+    if (cache.lifts !== lifts) {
+      cache.lifts = lifts;
+      cache.shaftFacing.clear();
+      cache.passengerSeats.clear();
+      for (let i = 0; i < lifts.length; i++) {
+        const shaft = lifts[i];
+        cache.shaftFacing.set(shaft.id, shaft.doorFacing);
+        const columns = shaft.car.capacity > 6 ? 4 : 3;
+        const rows = Math.ceil(shaft.car.capacity / columns);
+        const ids = shaft.car.passengerIds;
+        for (let idx = 0; idx < ids.length; idx++) {
+          cache.passengerSeats.set(ids[idx], {
+            col: ((idx % columns) - (columns - 1) / 2) * 0.17,
+            row: (Math.floor(idx / columns) - (rows - 1) / 2) * 0.2,
+          });
+        }
       }
-      list.push(p.id);
     }
 
-    const map = new Map<string, RoomActivitySlot>();
-    for (const [roomId, ids] of occupantsByRoom) {
-      const room = roomById.get(roomId);
-      if (!room) continue;
-      const totalInRoom = ids.length;
-      for (let idx = 0; idx < totalInRoom; idx++) {
-        const occ = peopleByIdRef.current.get(ids[idx]);
-        const probe = computeRoomActivityPose(room, idx, totalInRoom, 0, 0, timeMinutes, occ?.role);
-        map.set(ids[idx], {
-          room,
-          slotIndex: idx,
-          totalInRoom,
-          seated: probe.seated,
-          kind: probe.kind,
+    if (cache.people !== people || cache.rooms !== rooms) {
+      cache.people = people;
+      cache.rooms = rooms;
+      cache.roomSlots.clear();
+      const roomById = new Map<string, RoomInstance>();
+      for (let i = 0; i < rooms.length; i++) roomById.set(rooms[i].id, rooms[i]);
+
+      const occupantsByRoom = new Map<string, PersonAgent[]>();
+      for (let i = 0; i < people.length; i++) {
+        const p = people[i];
+        if (p.state !== "inside_room" || !p.destinationRoomId) continue;
+        if (!roomById.has(p.destinationRoomId)) continue;
+        let list = occupantsByRoom.get(p.destinationRoomId);
+        if (!list) {
+          list = [];
+          occupantsByRoom.set(p.destinationRoomId, list);
+        }
+        list.push(p);
+      }
+      for (const [roomId, list] of occupantsByRoom) {
+        const room = roomById.get(roomId);
+        if (!room) continue;
+        const total = list.length;
+        for (let idx = 0; idx < total; idx++) {
+          const occ = list[idx];
+          const probe = computeRoomActivityPose(room, idx, total, 0, 0, simTime, occ.role);
+          cache.roomSlots.set(occ.id, {
+            room,
+            slotIndex: idx,
+            totalInRoom: total,
+            seated: probe.seated,
+            kind: probe.kind,
+          });
+        }
+      }
+    }
+
+    const t = clock.getElapsedTime();
+    const dt = Math.min(delta, 0.1);
+    const frameId = ++frameCounterRef.current;
+    const visMap = visualStateMapRef.current;
+    const visIds = visibleIdsRef.current;
+    visIds.length = 0;
+
+    // Smooth exponential interpolation factor (crisp 60 FPS motion even when sim ticks at 20-30 Hz!)
+    const posLerp = Math.min(1, 1 - Math.exp(-18 * dt));
+    const rotLerp = Math.min(1, 1 - Math.exp(-14 * dt));
+
+    let instanceIdx = 0;
+    let happyCount = 0;
+    let angryCount = 0;
+
+    // Collect special overlays (selected, VIP, staff, top 20 stressed/full commuters)
+    const nextSpecials: SpecialOverlayEntry[] = [];
+    const bubbleCandidates: Array<{ entry: SpecialOverlayEntry; score: number }> = [];
+    const selectedPersonId = selected?.kind === "person" ? selected.id : null;
+
+    for (let i = 0; i < people.length && instanceIdx < MAX_CROWD_INSTANCES; i++) {
+      const p = people[i];
+      if (cutOn && p.state !== "riding_lift" && p.floor > floorCut + 0.45) {
+        continue;
+      }
+
+      const isVip = p.role === "vip" || Boolean(p.isVipInspector);
+      const isStaff =
+        p.role === "housekeeper" ||
+        p.role === "firefighter" ||
+        p.role === "security_guard" ||
+        p.role === "cleaner";
+      const isAngry =
+        ((p.state === "waiting_lift" || p.state === "leaving") && p.stress >= 60) ||
+        p.rejectedByFullTimer > 0;
+      const isImpatient = !isAngry && p.state === "waiting_lift" && p.stress >= 28;
+      const isSelected = selectedPersonId === p.id;
+
+      let vis = visMap.get(p.id);
+      if (!vis) {
+        const seed = hashPersonSeed(p.id);
+        vis = {
+          x: colToWorldX(p.col),
+          y: floorToWorldY(p.floor) + 0.12,
+          z: rowToWorldZ(p.row),
+          rotY: 0,
+          bodyPitch: 0,
+          bodyRoll: 0,
+          headPitch: 0,
+          headYaw: 0,
+          isSeated: false,
+          phaseSeed: seed.phaseSeed,
+          hairColor: seed.hairColor,
+          lastFrame: frameId,
+        };
+        visMap.set(p.id, vis);
+      }
+      vis.lastFrame = frameId;
+
+      const slot = p.state === "inside_room" ? cache.roomSlots.get(p.id) : undefined;
+      const isSeated = Boolean(slot?.seated && p.state === "inside_room");
+      vis.isSeated = isSeated;
+
+      let bodyPitch = 0;
+      let bodyRoll = 0;
+      let headPitch = 0;
+      let headYaw = 0;
+      let leftLegX = 0;
+      let rightLegX = 0;
+      let leftArmX = 0;
+      let rightArmX = 0;
+      let leftArmZ = 0;
+      let rightArmZ = 0;
+      let showShadow = !isSeated;
+
+      if (p.state === "inside_room" && slot) {
+        const pose = computeRoomActivityPose(
+          slot.room,
+          slot.slotIndex,
+          slot.totalInRoom,
+          t,
+          vis.phaseSeed,
+          simTime,
+          p.role,
+        );
+        const targetY = floorToWorldY(slot.room.floor) + pose.wy;
+        if (Math.hypot(pose.wx - vis.x, pose.wz - vis.z) > 2.2 || Math.abs(targetY - vis.y) > 1.5) {
+          vis.x = pose.wx;
+          vis.y = targetY;
+          vis.z = pose.wz;
+          vis.rotY = pose.rotY;
+        } else {
+          vis.x += (pose.wx - vis.x) * posLerp;
+          vis.y += (targetY - vis.y) * posLerp;
+          vis.z += (pose.wz - vis.z) * posLerp;
+          vis.rotY = lerpAngle(vis.rotY, pose.rotY, rotLerp);
+        }
+        bodyPitch = pose.bodyPitch;
+        bodyRoll = pose.bodyRoll;
+        headPitch = pose.headPitch;
+        headYaw = pose.headYaw;
+        leftLegX = pose.leftLegX;
+        rightLegX = pose.rightLegX;
+        leftArmX = pose.leftArmX;
+        rightArmX = pose.rightArmX;
+        leftArmZ = pose.leftArmZ;
+        rightArmZ = pose.rightArmZ;
+        showShadow = !isSeated && Math.abs(bodyPitch) <= 0.7;
+      } else {
+        const seatOffset = cache.passengerSeats.get(p.id);
+        const targetX = colToWorldX(p.col + (seatOffset?.col ?? 0));
+        const targetZ = rowToWorldZ(p.row + (seatOffset?.row ?? 0));
+        const baseY = floorToWorldY(p.floor) + (p.state === "riding_lift" ? 0.21 : 0.12);
+
+        const jumpDist = Math.hypot(targetX - vis.x, targetZ - vis.z);
+        const dx = targetX - vis.x;
+        const dz = targetZ - vis.z;
+        if (jumpDist > 3.2 || Math.abs(baseY - vis.y) > 2.4) {
+          vis.x = targetX;
+          vis.y = baseY;
+          vis.z = targetZ;
+        } else {
+          vis.x += dx * posLerp;
+          vis.y += (baseY - vis.y) * posLerp;
+          vis.z += dz * posLerp;
+        }
+
+        if (p.state === "waiting_lift" && p.waitingShaftId) {
+          const shaftDir = cache.shaftFacing.get(p.waitingShaftId) ?? "s";
+          vis.rotY = lerpAngle(vis.rotY, dirToRotationY(oppositeDir(shaftDir)), rotLerp);
+        } else if (jumpDist > 0.015) {
+          vis.rotY = lerpAngle(vis.rotY, Math.atan2(dx, dz), rotLerp);
+        }
+
+        const isWalkingStride =
+          p.state === "walking" ||
+          p.state === "leaving" ||
+          p.state === "using_stairs" ||
+          (p.state === "riding_lift" && jumpDist > 0.02);
+
+        let bobY = 0;
+        if (isWalkingStride) {
+          const pace = p.walkSpeed ?? 1;
+          const stride = Math.sin(t * (10.2 * pace) + vis.phaseSeed);
+          leftLegX = stride * 0.62;
+          rightLegX = -stride * 0.62;
+          leftArmX = -stride * 0.48;
+          rightArmX = stride * 0.48;
+          bobY = Math.abs(stride) * 0.026;
+          bodyRoll = stride * 0.04;
+        } else if (isAngry) {
+          const stomp = Math.max(0, Math.sin(t * 15 + vis.phaseSeed));
+          rightLegX = -stomp * 0.42;
+          leftArmX = -0.35 + Math.sin(t * 18 + vis.phaseSeed) * 0.25;
+          rightArmX = -0.35 - Math.sin(t * 18 + vis.phaseSeed) * 0.25;
+          bodyRoll = Math.sin(t * 22 + vis.phaseSeed) * 0.1;
+        } else if (p.state === "waiting_lift" && isImpatient) {
+          rightLegX = -Math.max(0, Math.sin(t * 8 + vis.phaseSeed)) * 0.16;
+        } else if (p.state === "inside_room") {
+          leftArmX = -0.14;
+          rightArmX = -0.14;
+        }
+        vis.y = baseY + bobY;
+      }
+
+      vis.bodyPitch = bodyPitch;
+      vis.bodyRoll = bodyRoll;
+      vis.headPitch = headPitch;
+      vis.headYaw = headYaw;
+
+      // Root & articulated body/head transform hierarchy (zero allocations!)
+      _vPos.set(vis.x, vis.y, vis.z);
+      _eRot.set(0, vis.rotY, 0);
+      _qRot.setFromEuler(_eRot);
+      _mRoot.compose(_vPos, _qRot, _unitScale);
+
+      _eRot.set(bodyPitch, 0, bodyRoll);
+      _qRot.setFromEuler(_eRot);
+      _vPos.set(0, 0, 0);
+      _mLocal.compose(_vPos, _qRot, _unitScale);
+      _mBody.multiplyMatrices(_mRoot, _mLocal);
+
+      _vPos.set(0, isSeated ? 0.66 : 0.84, 0);
+      _eRot.set(headPitch, headYaw, 0);
+      _qRot.setFromEuler(_eRot);
+      _mLocal.compose(_vPos, _qRot, _unitScale);
+      _mHead.multiplyMatrices(_mBody, _mLocal);
+
+      // 1. Contact shadow
+      if (showShadow) {
+        _vPos.set(0, 0.015, 0);
+        _mLocal.compose(_vPos, _shadowQuat, _unitScale);
+        _mFinal.multiplyMatrices(_mRoot, _mLocal);
+        shadowMesh.setMatrixAt(instanceIdx, _mFinal);
+      } else {
+        shadowMesh.setMatrixAt(instanceIdx, _mZero);
+      }
+
+      // 2. Hit cylinder (for 1-click inspector selection across all 1,000 people)
+      _mFinal.multiplyMatrices(_mRoot, composeLocal(0, 0.56, 0, 0, 0, 0));
+      hitMesh.setMatrixAt(instanceIdx, _mFinal);
+
+      // 3. Torso & Shoulders
+      const shirtHex = isVip ? "#fde047" : p.shirtColor;
+      const pantsHex = isVip ? "#ca8a04" : p.pantsColor;
+      const headHex = isAngry ? "#ef4444" : isImpatient ? "#fca5a5" : p.skinColor;
+
+      _vPos.set(0, isSeated ? 0.32 : 0.48, isSeated ? -0.02 : 0);
+      _qRot.identity();
+      _mLocal.compose(_vPos, _qRot, _torsoScale);
+      _mFinal.multiplyMatrices(_mBody, _mLocal);
+      torsoMesh.setMatrixAt(instanceIdx, _mFinal);
+      torsoMesh.setColorAt(instanceIdx, _color.set(shirtHex));
+
+      _vPos.set(0, isSeated ? 0.46 : 0.64, isSeated ? -0.02 : 0);
+      _mLocal.compose(_vPos, _qRot, _shoulderScale);
+      _mFinal.multiplyMatrices(_mBody, _mLocal);
+      shoulderMesh.setMatrixAt(instanceIdx, _mFinal);
+      shoulderMesh.setColorAt(instanceIdx, _color.set(shirtHex));
+
+      // 4. Head & Hair cap
+      headMesh.setMatrixAt(instanceIdx, _mHead);
+      headMesh.setColorAt(instanceIdx, _color.set(headHex));
+
+      if (!isStaff) {
+        _vPos.set(0, 0.03, -0.02);
+        _mLocal.compose(_vPos, _hairCapQuat, _hairScale);
+        _mFinal.multiplyMatrices(_mHead, _mLocal);
+        hairMesh.setMatrixAt(instanceIdx, _mFinal);
+        hairMesh.setColorAt(instanceIdx, _color.set(vis.hairColor));
+      } else {
+        hairMesh.setMatrixAt(instanceIdx, _mZero);
+      }
+
+      // 5. Expressive cartoon face decal (+Z forward on head)
+      _mFinal.multiplyMatrices(_mHead, composeLocal(0, -0.005, 0.158, 0, 0, 0));
+      if (isAngry || isImpatient) {
+        faceAngryMesh.setMatrixAt(angryCount++, _mFinal);
+      } else {
+        faceHappyMesh.setMatrixAt(happyCount++, _mFinal);
+      }
+
+      // 6. Legs, Shoes, Arms & Hands (seated vs upright/walking!)
+      if (isSeated) {
+        _vPos.set(-0.075, 0.1, 0.11);
+        _vScale.set(0.95, 0.85, 0.95);
+        _mLocal.compose(_vPos, _seatedThighQuat, _vScale);
+        _mFinal.multiplyMatrices(_mBody, _mLocal);
+        leftLegMesh.setMatrixAt(instanceIdx, _mFinal);
+        leftLegMesh.setColorAt(instanceIdx, _color.set(pantsHex));
+
+        _vPos.set(0.075, 0.1, 0.11);
+        _mLocal.compose(_vPos, _seatedThighQuat, _vScale);
+        _mFinal.multiplyMatrices(_mBody, _mLocal);
+        rightLegMesh.setMatrixAt(instanceIdx, _mFinal);
+        rightLegMesh.setColorAt(instanceIdx, _color.set(pantsHex));
+
+        _mFinal.multiplyMatrices(_mBody, composeLocal(-0.075, -0.1, 0.24, 0, 0, 0));
+        leftShoeMesh.setMatrixAt(instanceIdx, _mFinal);
+        _mFinal.multiplyMatrices(_mBody, composeLocal(0.075, -0.1, 0.24, 0, 0, 0));
+        rightShoeMesh.setMatrixAt(instanceIdx, _mFinal);
+
+        // Left seated arm + hand
+        _mPivot.multiplyMatrices(
+          _mBody,
+          composeLocal(-0.16, 0.35, 0.04, leftArmX + 0.85, 0, leftArmZ),
+        );
+        _mFinal.multiplyMatrices(_mPivot, composeLocal(0, -0.03, 0.12, Math.PI / 2, 0, 0));
+        leftArmMesh.setMatrixAt(instanceIdx, _mFinal);
+        leftArmMesh.setColorAt(instanceIdx, _color.set(shirtHex));
+        _mFinal.multiplyMatrices(_mPivot, composeLocal(0, -0.04, 0.25, 0, 0, 0));
+        leftHandMesh.setMatrixAt(instanceIdx, _mFinal);
+        leftHandMesh.setColorAt(instanceIdx, _color.set(p.skinColor));
+
+        // Right seated arm + hand
+        _mPivot.multiplyMatrices(
+          _mBody,
+          composeLocal(0.16, 0.35, 0.04, rightArmX + 0.85, 0, rightArmZ),
+        );
+        _mFinal.multiplyMatrices(_mPivot, composeLocal(0, -0.03, 0.12, Math.PI / 2, 0, 0));
+        rightArmMesh.setMatrixAt(instanceIdx, _mFinal);
+        rightArmMesh.setColorAt(instanceIdx, _color.set(shirtHex));
+        _mFinal.multiplyMatrices(_mPivot, composeLocal(0, -0.04, 0.25, 0, 0, 0));
+        rightHandMesh.setMatrixAt(instanceIdx, _mFinal);
+        rightHandMesh.setColorAt(instanceIdx, _color.set(p.skinColor));
+      } else {
+        // Left upright hip-pivoted leg + shoe
+        _mPivot.multiplyMatrices(_mBody, composeLocal(-0.075, 0.34, 0, leftLegX, 0, 0));
+        _mFinal.multiplyMatrices(_mPivot, composeLocal(0, -0.15, 0, 0, 0, 0));
+        leftLegMesh.setMatrixAt(instanceIdx, _mFinal);
+        leftLegMesh.setColorAt(instanceIdx, _color.set(pantsHex));
+        _mFinal.multiplyMatrices(_mPivot, composeLocal(0, -0.307, 0.03, 0, 0, 0));
+        leftShoeMesh.setMatrixAt(instanceIdx, _mFinal);
+
+        // Right upright hip-pivoted leg + shoe
+        _mPivot.multiplyMatrices(_mBody, composeLocal(0.075, 0.34, 0, rightLegX, 0, 0));
+        _mFinal.multiplyMatrices(_mPivot, composeLocal(0, -0.15, 0, 0, 0, 0));
+        rightLegMesh.setMatrixAt(instanceIdx, _mFinal);
+        rightLegMesh.setColorAt(instanceIdx, _color.set(pantsHex));
+        _mFinal.multiplyMatrices(_mPivot, composeLocal(0, -0.307, 0.03, 0, 0, 0));
+        rightShoeMesh.setMatrixAt(instanceIdx, _mFinal);
+
+        // Left shoulder-pivoted arm + hand
+        _mPivot.multiplyMatrices(_mBody, composeLocal(-0.19, 0.64, 0, leftArmX, 0, leftArmZ));
+        _mFinal.multiplyMatrices(_mPivot, composeLocal(0, -0.1, 0, 0, 0, 0));
+        leftArmMesh.setMatrixAt(instanceIdx, _mFinal);
+        leftArmMesh.setColorAt(instanceIdx, _color.set(shirtHex));
+        _mFinal.multiplyMatrices(_mPivot, composeLocal(0, -0.24, 0.01, 0, 0, 0));
+        leftHandMesh.setMatrixAt(instanceIdx, _mFinal);
+        leftHandMesh.setColorAt(instanceIdx, _color.set(p.skinColor));
+
+        // Right shoulder-pivoted arm + hand
+        _mPivot.multiplyMatrices(_mBody, composeLocal(0.19, 0.64, 0, rightArmX, 0, rightArmZ));
+        _mFinal.multiplyMatrices(_mPivot, composeLocal(0, -0.1, 0, 0, 0, 0));
+        rightArmMesh.setMatrixAt(instanceIdx, _mFinal);
+        rightArmMesh.setColorAt(instanceIdx, _color.set(shirtHex));
+        _mFinal.multiplyMatrices(_mPivot, composeLocal(0, -0.24, 0.01, 0, 0, 0));
+        rightHandMesh.setMatrixAt(instanceIdx, _mFinal);
+        rightHandMesh.setColorAt(instanceIdx, _color.set(p.skinColor));
+      }
+
+      // 7. Instanced briefcase (workers) / shopping bag (shoppers)
+      if ((p.role === "worker" || p.role === "shopper") && !isVip) {
+        const bx = isSeated && p.role === "worker" ? 0.24 : 0.21;
+        const by = isSeated && p.role === "worker" ? -0.06 : 0.34;
+        const bz = isSeated && p.role === "worker" ? -0.02 : 0.04;
+        _mFinal.multiplyMatrices(_mBody, composeLocal(bx, by, bz, 0, 0, 0));
+        accessoryMesh.setMatrixAt(instanceIdx, _mFinal);
+        accessoryMesh.setColorAt(
+          instanceIdx,
+          _color.set(p.role === "worker" ? "#78350f" : "#f472b6"),
+        );
+      } else {
+        accessoryMesh.setMatrixAt(instanceIdx, _mZero);
+      }
+
+      // Track special overlays (selected, VIP, staff, or speech bubble candidates)
+      const bubbleKind: SpecialOverlayEntry["bubbleKind"] =
+        p.rejectedByFullTimer > 0
+          ? "full"
+          : isAngry
+            ? "angry"
+            : isImpatient
+              ? "wait"
+              : null;
+      if (isSelected || isVip || isStaff) {
+        nextSpecials.push({
+          id: p.id,
+          role: p.role,
+          isVip,
+          isSelected,
+          bubbleKind,
+          isAngry,
+        });
+      } else if (bubbleKind) {
+        bubbleCandidates.push({
+          entry: {
+            id: p.id,
+            role: p.role,
+            isVip: false,
+            isSelected: false,
+            bubbleKind,
+            isAngry,
+          },
+          score: (bubbleKind === "full" ? 200 : bubbleKind === "angry" ? 100 : 0) + p.stress,
         });
       }
-    }
-    return map;
-  }, [people, rooms, timeMinutes]);
 
-  const visiblePeople = useMemo(() => {
-    if (!cutawayEnabled) return people;
-    // Always keep passengers riding inside lifts visible along the full lift well!
-    return people.filter((p) => p.state === "riding_lift" || p.floor <= activeFloor + 0.45);
-  }, [people, cutawayEnabled, activeFloor]);
+      visIds.push(p.id);
+      instanceIdx++;
+    }
+
+    // Add top highest-stress speech bubbles up to MAX_SPEECH_BUBBLES so UI stays crisp at 1,000 people
+    if (bubbleCandidates.length > 0) {
+      bubbleCandidates.sort((a, b) => b.score - a.score);
+      const limit = Math.min(MAX_SPEECH_BUBBLES, bubbleCandidates.length);
+      for (let i = 0; i < limit; i++) {
+        nextSpecials.push(bubbleCandidates[i].entry);
+      }
+    }
+
+    // Update InstancedMesh counts & GPU upload flags (16 draw calls total!)
+    const allMainMeshes = [
+      shadowMesh,
+      torsoMesh,
+      shoulderMesh,
+      headMesh,
+      hairMesh,
+      leftLegMesh,
+      rightLegMesh,
+      leftShoeMesh,
+      rightShoeMesh,
+      leftArmMesh,
+      rightArmMesh,
+      leftHandMesh,
+      rightHandMesh,
+      accessoryMesh,
+      hitMesh,
+    ];
+    for (let i = 0; i < allMainMeshes.length; i++) {
+      const mesh = allMainMeshes[i];
+      mesh.count = instanceIdx;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+    faceHappyMesh.count = happyCount;
+    faceHappyMesh.instanceMatrix.needsUpdate = true;
+    faceAngryMesh.count = angryCount;
+    faceAngryMesh.instanceMatrix.needsUpdate = true;
+
+    // Periodically prune departed person entries from visual interpolation cache
+    if (frameId % 120 === 0) {
+      for (const [id, v] of visMap) {
+        if (frameId - v.lastFrame > 120) visMap.delete(id);
+      }
+    }
+
+    // Sync lightweight special overlays ONLY when the set/status actually changes (check every 4 frames)
+    if (frameId % 4 === 0) {
+      let key = "";
+      for (let i = 0; i < nextSpecials.length; i++) {
+        const s = nextSpecials[i];
+        key += `${s.id}:${s.isSelected ? 1 : 0}:${s.bubbleKind ?? ""}:${s.isAngry ? 1 : 0}|`;
+      }
+      if (key !== specialKeyRef.current) {
+        specialKeyRef.current = key;
+        setSpecialOverlays(nextSpecials);
+      }
+    }
+  });
 
   const visibleCars = useMemo(() => {
     if (!cutawayEnabled) return cars;
@@ -1386,18 +1309,123 @@ export function AgentsRenderer() {
 
   return (
     <group>
-      {visiblePeople.map((person) => (
-        <PersonMesh
-          key={person.id}
-          person={person}
-          peopleByIdRef={peopleByIdRef}
-          isSelected={selected?.kind === "person" && selected.id === person.id}
-          shaftFacingMap={shaftFacingMap}
-          seatOffset={passengerSeats.get(person.id)}
-          activitySlot={roomOccupantSlots.get(person.id)}
-          onSelect={handleSelectPerson}
+      {/* 16 GPU InstancedMesh buffers render up to 1,200 articulated cartoon people in ~16 draw calls! */}
+      <instancedMesh
+        ref={shadowMeshRef}
+        args={[CONTACT_SHADOW_GEOM, CONTACT_SHADOW_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={torsoMeshRef}
+        args={[TORSO_GEOM, INSTANCED_TOON_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={shoulderMeshRef}
+        args={[SHOULDER_GEOM, INSTANCED_TOON_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={headMeshRef}
+        args={[HEAD_GEOM, INSTANCED_TOON_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={hairMeshRef}
+        args={[HAIR_CAP_GEOM, INSTANCED_TOON_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={faceHappyMeshRef}
+        args={[FACE_DECAL_GEOM, faceHappyMat, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={faceAngryMeshRef}
+        args={[FACE_DECAL_GEOM, faceAngryMat, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={leftLegMeshRef}
+        args={[LEG_GEOM, INSTANCED_TOON_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={rightLegMeshRef}
+        args={[LEG_GEOM, INSTANCED_TOON_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={leftShoeMeshRef}
+        args={[SHOE_GEOM, INSTANCED_SHOE_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={rightShoeMeshRef}
+        args={[SHOE_GEOM, INSTANCED_SHOE_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={leftArmMeshRef}
+        args={[WALK_ARM_GEOM, INSTANCED_TOON_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={rightArmMeshRef}
+        args={[WALK_ARM_GEOM, INSTANCED_TOON_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={leftHandMeshRef}
+        args={[HAND_GEOM, INSTANCED_TOON_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={rightHandMeshRef}
+        args={[HAND_GEOM, INSTANCED_TOON_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={accessoryMeshRef}
+        args={[BRIEFCASE_GEOM, INSTANCED_TOON_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={hitMeshRef}
+        args={[HIT_CYL_GEOM, HIT_MAT, MAX_CROWD_INSTANCES]}
+        frustumCulled={false}
+        onPointerDown={handleHitPointerDown}
+        onPointerUp={handleHitPointerUp}
+      />
+
+      {/* Lightweight overlays ONLY for selected person, VIPs, staff headgear/gear, and top 20 angry/full bubbles */}
+      {specialOverlays.map((entry) => (
+        <SpecialHeroOverlay
+          key={entry.id}
+          entry={entry}
+          visualStateMapRef={visualStateMapRef}
+          fullBubbleTex={fullBubbleTex}
+          angryBubbleTex={angryBubbleTex}
+          waitBubbleTex={waitBubbleTex}
         />
       ))}
+
       {visibleCars.map((car) => (
         <CarMesh key={car.id} car={car} carsByIdRef={carsByIdRef} nightGlow={nightGlow} />
       ))}

@@ -139,15 +139,134 @@ export function assignLiftBanks(lifts: LiftShaft[]): LiftShaft[] {
   }));
 }
 
-export function getWalkableCells(rooms: RoomInstance[]): Map<string, Cell> {
+interface BaseWalkableCache {
+  sig: string;
+  cells: Map<string, Cell>;
+  baseEdges: Map<string, Edge[]>;
+  skyLobbyFloors: Set<number>;
+  queueSlots: Map<string, Cell[]>;
+}
+
+const roomsSigWeakCache = new WeakMap<RoomInstance[], string>();
+let lastWalkableCache: BaseWalkableCache | null = null;
+
+function computeWalkTopologySig(rooms: RoomInstance[]): string {
+  const hit = roomsSigWeakCache.get(rooms);
+  if (hit !== undefined) return hit;
+  let sig = `${rooms.length}|`;
+  for (let i = 0; i < rooms.length; i++) {
+    const r = rooms[i];
+    if (ROOM_DEFS[r.type].walkable || r.type === "stairs" || r.type === "car_ramp") {
+      sig += `${r.type[0]}${r.floor},${r.col},${r.row},${r.width}x${r.depth},${r.facing};`;
+    }
+  }
+  roomsSigWeakCache.set(rooms, sig);
+  return sig;
+}
+
+function getBaseWalkableCache(rooms: RoomInstance[]): BaseWalkableCache {
+  const sig = computeWalkTopologySig(rooms);
+  if (lastWalkableCache && lastWalkableCache.sig === sig) {
+    return lastWalkableCache;
+  }
+
   const cells = new Map<string, Cell>();
-  for (const r of rooms)
+  const skyLobbyFloors = new Set<number>();
+  for (let i = 0; i < rooms.length; i++) {
+    const r = rooms[i];
+    if (r.type === "lobby" && r.floor > 0) skyLobbyFloors.add(r.floor);
     if (ROOM_DEFS[r.type].walkable) {
       for (let col = r.col; col < r.col + r.width; col++)
         for (let row = r.row; row < r.row + r.depth; row++)
           cells.set(cellKey(r.floor, col, row), { floor: r.floor, col, row });
     }
-  return cells;
+  }
+
+  const baseEdges = new Map<string, Edge[]>();
+  for (const [key, c] of cells) {
+    const outgoing: Edge[] = [];
+    for (const [dc, dr] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      const to = cellKey(c.floor, c.col + dc, c.row + dr);
+      if (cells.has(to))
+        outgoing.push({
+          to,
+          cost: 1 / 2.4,
+          step: {
+            kind: "walk",
+            fromFloor: c.floor,
+            toFloor: c.floor,
+            col: c.col + dc,
+            row: c.row + dr,
+          },
+        });
+    }
+    baseEdges.set(key, outgoing);
+  }
+
+  const addBase = (
+    a: Cell,
+    b: Cell,
+    cost: number,
+    stairCol?: number,
+    stairRow?: number,
+  ) => {
+    const from = cellKey(a.floor, a.col, a.row);
+    const to = cellKey(b.floor, b.col, b.row);
+    if (!cells.has(from) || !cells.has(to)) return;
+    baseEdges.get(from)!.push({
+      to,
+      cost,
+      step: {
+        kind: "stairs",
+        fromFloor: a.floor,
+        toFloor: b.floor,
+        col: b.col,
+        row: b.row,
+        ...(stairCol !== undefined && stairRow !== undefined
+          ? { stairCol, stairRow }
+          : {}),
+      },
+    });
+  };
+
+  // Pre-seed cache before calling getRoomDoor/getStairUpperLanding so they reuse `cells` immediately!
+  const cache: BaseWalkableCache = {
+    sig,
+    cells,
+    baseEdges,
+    skyLobbyFloors,
+    queueSlots: new Map(),
+  };
+  lastWalkableCache = cache;
+
+  for (let i = 0; i < rooms.length; i++) {
+    const r = rooms[i];
+    if (r.type === "stairs") {
+      const lowerLanding = getRoomDoor(r, rooms);
+      const upperLanding = getStairUpperLanding(r, rooms)?.cell ?? null;
+      if (lowerLanding && upperLanding) {
+        addBase(lowerLanding, upperLanding, 2.05, r.col, r.row);
+        addBase(upperLanding, lowerLanding, 2.05, r.col, r.row);
+      }
+    } else if (r.type === "car_ramp") {
+      const e = getCarRampEndpoints(r);
+      if (cells.has(keyOf(e.lowApproach)) && cells.has(keyOf(e.highExit))) {
+        addBase(e.lowApproach, e.highExit, 2.05);
+        addBase(e.highExit, e.lowApproach, 2.05);
+      }
+    }
+  }
+
+  return cache;
+}
+
+export function getWalkableCells(rooms: RoomInstance[]): Map<string, Cell> {
+  return getBaseWalkableCache(rooms).cells;
 }
 
 export interface CarRampEndpoints {
@@ -446,94 +565,23 @@ interface Edge {
   cost: number;
 }
 
-function buildGraph(
-  rooms: RoomInstance[],
+function buildLiftEdges(
+  cells: Map<string, Cell>,
+  skyLobbyFloors: Set<number>,
   lifts: LiftShaft[],
   queuePressure?: Map<string, number>,
   staffOnly = false,
-) {
-  const cells = getWalkableCells(rooms);
-  const edges = new Map<string, Edge[]>();
-  for (const [key, c] of cells) {
-    const outgoing: Edge[] = [];
-    for (const [dc, dr] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ]) {
-      const to = cellKey(c.floor, c.col + dc, c.row + dr);
-      if (cells.has(to))
-        outgoing.push({
-          to,
-          cost: 1 / 2.4,
-          step: {
-            kind: "walk",
-            fromFloor: c.floor,
-            toFloor: c.floor,
-            col: c.col + dc,
-            row: c.row + dr,
-          },
-        });
-    }
-    edges.set(key, outgoing);
-  }
-  const add = (
-    a: Cell,
-    b: Cell,
-    kind: "lift" | "stairs",
-    cost: number,
-    shaftId?: string,
-    stairCol?: number,
-    stairRow?: number,
-  ) => {
-    const from = cellKey(a.floor, a.col, a.row),
-      to = cellKey(b.floor, b.col, b.row);
-    if (!cells.has(from) || !cells.has(to)) return;
-    edges.get(from)!.push({
-      to,
-      cost,
-      step: {
-        kind,
-        fromFloor: a.floor,
-        toFloor: b.floor,
-        col: b.col,
-        row: b.row,
-        ...(shaftId ? { shaftId } : {}),
-        ...(stairCol !== undefined && stairRow !== undefined
-          ? { stairCol, stairRow }
-          : {}),
-      },
-    });
-  };
-  for (const r of rooms)
-    if (r.type === "stairs") {
-      // Stairs sit beside a walkable corridor/lobby on f, keep (f+1, col, row) open as the stairwell,
-      // and MUST connect to an adjacent walkable corridor/lobby landing on f+1!
-      const lowerLanding =
-        getRoomDoor(r, rooms);
-      const upperLanding = getStairUpperLanding(r, rooms)?.cell ?? null;
-      if (lowerLanding && upperLanding) {
-        add(lowerLanding, upperLanding, "stairs", 2.05, undefined, r.col, r.row);
-        add(upperLanding, lowerLanding, "stairs", 2.05, undefined, r.col, r.row);
-      }
-    }
-  for (const ramp of rooms.filter(r => r.type === "car_ramp")) {
-    const e = getCarRampEndpoints(ramp);
-    if (cells.has(keyOf(e.lowApproach)) && cells.has(keyOf(e.highExit))) {
-      add(e.lowApproach, e.highExit, "stairs", 2.05);
-      add(e.highExit, e.lowApproach, "stairs", 2.05);
-    }
-  }
-  const skyLobbyFloors = getSkyLobbyFloors(rooms);
+): Map<string, Edge[]> {
+  const liftEdges = new Map<string, Edge[]>();
   for (const s of lifts) {
-    // Classic SimTower Service Lift: strictly staff-only (Housekeepers & Security Firefighters)
     if (!staffOnly && s.type === "service") continue;
     const isService = s.type === "service";
     const stops = getLiftServedFloors(s, skyLobbyFloors).map((f) =>
       getLiftDoorCell(s, f),
     );
     for (const a of stops) {
+      const from = cellKey(a.floor, a.col, a.row);
+      if (!cells.has(from)) continue;
       const qCount = queuePressure?.get(`${s.id}:${a.floor}`) ?? 0;
       const queuePenalty = (qCount / Math.max(1, s.car.capacity)) * 5.0;
       const waitCost = isService
@@ -541,20 +589,53 @@ function buildGraph(
           queuePenalty * 0.5
         : Math.max(2.0, Math.min(20, s.avgWaitSec || 3.8)) + queuePenalty;
       const boardOverhead = isService ? 0.6 : 1.1;
-      for (const b of stops)
-        if (a.floor !== b.floor)
-          add(
-            a,
-            b,
-            "lift",
+      let bucket = liftEdges.get(from);
+      for (const b of stops) {
+        if (a.floor === b.floor) continue;
+        const to = cellKey(b.floor, b.col, b.row);
+        if (!cells.has(to)) continue;
+        if (!bucket) {
+          bucket = [];
+          liftEdges.set(from, bucket);
+        }
+        bucket.push({
+          to,
+          cost:
             waitCost +
-              Math.abs(a.floor - b.floor) / s.speedFloorsPerSec +
-              boardOverhead,
-            s.id,
-          );
+            Math.abs(a.floor - b.floor) / s.speedFloorsPerSec +
+            boardOverhead,
+          step: {
+            kind: "lift",
+            fromFloor: a.floor,
+            toFloor: b.floor,
+            col: b.col,
+            row: b.row,
+            shaftId: s.id,
+          },
+        });
+      }
     }
   }
-  return { cells, edges };
+  return liftEdges;
+}
+
+function buildGraph(
+  rooms: RoomInstance[],
+  lifts: LiftShaft[],
+  queuePressure?: Map<string, number>,
+  staffOnly = false,
+) {
+  const base = getBaseWalkableCache(rooms);
+  const liftEdges = buildLiftEdges(base.cells, base.skyLobbyFloors, lifts, queuePressure, staffOnly);
+  if (liftEdges.size === 0) {
+    return { cells: base.cells, edges: base.baseEdges };
+  }
+  const edges = new Map<string, Edge[]>(base.baseEdges);
+  for (const [k, extra] of liftEdges) {
+    const existing = edges.get(k);
+    edges.set(k, existing ? [...existing, ...extra] : extra);
+  }
+  return { cells: base.cells, edges };
 }
 
 export type CarParkDiagnostic = "ok" | "no_road" | "no_entrance" | "no_exit" | "no_pedestrian_link";
@@ -679,7 +760,7 @@ export function updateRoomConnectivity(
   return computeSpatialSynergies(connectedRooms, plotBounds);
 }
 
-/** Tile-by-tile routing preserves corners and never walks through unrelated rooms. */
+/** Fast binary min-heap Dijkstra over cached base walkable graph + dynamic lift edges. */
 export function computeRoute(
   fromFloor: number,
   fromCol: number,
@@ -692,7 +773,13 @@ export function computeRoute(
   queuePressure?: Map<string, number>,
   staffOnly = false,
 ): RouteStep[] | null {
-  const { cells, edges } = buildGraph(rooms, lifts, queuePressure, staffOnly);
+  const base = getBaseWalkableCache(rooms);
+  const { cells, baseEdges, skyLobbyFloors } = base;
+  const liftEdges =
+    lifts.length > 0
+      ? buildLiftEdges(cells, skyLobbyFloors, lifts, queuePressure, staffOnly)
+      : null;
+
   function resolve(f: number, c: number, r: number): Cell | null {
     const cell = {
       floor: Math.round(f),
@@ -707,31 +794,95 @@ export function computeRoute(
     );
     return room ? getRoomDoor(room, rooms) : null;
   }
+
   const start = resolve(fromFloor, fromCol, fromRow),
     goal = resolve(toFloor, toCol, toRow);
   if (!start || !goal) return null;
   const startKey = cellKey(start.floor, start.col, start.row),
     goalKey = cellKey(goal.floor, goal.col, goal.row);
-  const dist = new Map<string, number>([[startKey, 0]]),
-    prev = new Map<string, { from: string; edge: Edge }>();
-  const pending = new Set([startKey]);
-  while (pending.size) {
-    let key = "",
-      best = Infinity;
-    for (const k of pending)
-      if (dist.get(k)! < best) {
-        key = k;
-        best = dist.get(k)!;
-      }
-    pending.delete(key);
-    if (key === goalKey) break;
-    for (const e of edges.get(key) ?? [])
-      if (best + e.cost < (dist.get(e.to) ?? Infinity)) {
-        dist.set(e.to, best + e.cost);
-        prev.set(e.to, { from: key, edge: e });
-        pending.add(e.to);
-      }
+
+  if (startKey === goalKey) {
+    const direct: RouteStep[] = [];
+    if (Math.hypot(start.col - fromCol, start.row - fromRow) > 0.01)
+      direct.push({ kind: "walk", fromFloor: start.floor, toFloor: start.floor, col: start.col, row: start.row });
+    if (Math.hypot(goal.col - toCol, goal.row - toRow) > 0.01)
+      direct.push({ kind: "walk", fromFloor: goal.floor, toFloor: goal.floor, col: toCol, row: toRow });
+    return direct;
   }
+
+  const dist = new Map<string, number>([[startKey, 0]]);
+  const prev = new Map<string, { from: string; edge: Edge }>();
+  // Binary min-heap of [cost, key]
+  const heapCost: number[] = [0];
+  const heapKey: string[] = [startKey];
+
+  const pushHeap = (cost: number, key: string) => {
+    let i = heapCost.length;
+    heapCost.push(cost);
+    heapKey.push(key);
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (heapCost[parent] <= cost) break;
+      heapCost[i] = heapCost[parent];
+      heapKey[i] = heapKey[parent];
+      i = parent;
+    }
+    heapCost[i] = cost;
+    heapKey[i] = key;
+  };
+
+  while (heapCost.length > 0) {
+    const best = heapCost[0];
+    const key = heapKey[0];
+    const lastCost = heapCost.pop()!;
+    const lastKey = heapKey.pop()!;
+    if (heapCost.length > 0) {
+      let i = 0;
+      const n = heapCost.length;
+      while (true) {
+        const l = (i << 1) + 1;
+        const r = l + 1;
+        let smallest = i;
+        if (l < n && heapCost[l] < lastCost) smallest = l;
+        if (r < n && heapCost[r] < (smallest === i ? lastCost : heapCost[l])) smallest = r;
+        if (smallest === i) break;
+        heapCost[i] = heapCost[smallest];
+        heapKey[i] = heapKey[smallest];
+        i = smallest;
+      }
+      heapCost[i] = lastCost;
+      heapKey[i] = lastKey;
+    }
+
+    if (best > (dist.get(key) ?? Infinity)) continue;
+    if (key === goalKey) break;
+
+    const bList = baseEdges.get(key);
+    if (bList) {
+      for (let i = 0; i < bList.length; i++) {
+        const e = bList[i];
+        const nextCost = best + e.cost;
+        if (nextCost < (dist.get(e.to) ?? Infinity)) {
+          dist.set(e.to, nextCost);
+          prev.set(e.to, { from: key, edge: e });
+          pushHeap(nextCost, e.to);
+        }
+      }
+    }
+    const lList = liftEdges?.get(key);
+    if (lList) {
+      for (let i = 0; i < lList.length; i++) {
+        const e = lList[i];
+        const nextCost = best + e.cost;
+        if (nextCost < (dist.get(e.to) ?? Infinity)) {
+          dist.set(e.to, nextCost);
+          prev.set(e.to, { from: key, edge: e });
+          pushHeap(nextCost, e.to);
+        }
+      }
+    }
+  }
+
   if (!dist.has(goalKey)) return null;
   const route: RouteStep[] = [];
   let k = goalKey;
@@ -760,19 +911,74 @@ export function computeRoute(
   return route;
 }
 
-/** Breadth-first corridor slots keep every waiter out of walls and lift wells. */
+/**
+ * O(1) fast-path stepper for lift-queue waiters shuffling to their queue slot on the same floor.
+ * Avoids rebuilding the tower graph or running Dijkstra for 100s of queued commuters per tick!
+ */
+export function getNextQueueStep(
+  floor: number,
+  fromCol: number,
+  fromRow: number,
+  toCol: number,
+  toRow: number,
+  rooms: RoomInstance[],
+): { col: number; row: number } | null {
+  const base = getBaseWalkableCache(rooms);
+  const { cells, baseEdges } = base;
+  const fc = Math.round(fromCol);
+  const fr = Math.round(fromRow);
+  const tc = Math.round(toCol);
+  const tr = Math.round(toRow);
+  if (fc === tc && fr === tr) return { col: toCol, row: toRow };
+  if (Math.abs(fc - tc) + Math.abs(fr - tr) === 1 && cells.has(cellKey(floor, tc, tr))) {
+    return { col: toCol, row: toRow };
+  }
+  const startKey = cellKey(floor, fc, fr);
+  const goalKey = cellKey(floor, tc, tr);
+  if (!cells.has(startKey) || !cells.has(goalKey)) return { col: toCol, row: toRow };
+
+  // Tiny bounded same-floor BFS (max 48 cells)
+  const queue: string[] = [startKey];
+  const firstStep = new Map<string, Cell>();
+  const visited = new Set<string>([startKey]);
+  for (let i = 0; i < queue.length && visited.size < 48; i++) {
+    const cur = queue[i];
+    const edges = baseEdges.get(cur);
+    if (!edges) continue;
+    for (let j = 0; j < edges.length; j++) {
+      const e = edges[j];
+      if (e.step.kind !== "walk" || e.step.toFloor !== floor || visited.has(e.to)) continue;
+      visited.add(e.to);
+      const stepCell =
+        cur === startKey ? { floor, col: e.step.col, row: e.step.row } : firstStep.get(cur)!;
+      if (e.to === goalKey) return { col: stepCell.col, row: stepCell.row };
+      firstStep.set(e.to, stepCell);
+      queue.push(e.to);
+    }
+  }
+  return { col: toCol, row: toRow };
+}
+
+/** Breadth-first corridor slots keep every waiter out of walls and lift wells (cached per topology). */
 export function getQueuePositions(
   shaft: LiftShaft,
   floor: number,
   rooms: RoomInstance[],
   count: number,
 ): Cell[] {
-  const cells = getWalkableCells(rooms),
-    start = getLiftDoorCell(shaft, floor),
-    pending = [start],
-    seen = new Set([cellKey(floor, start.col, start.row)]),
-    slots: Cell[] = [];
-  for (let i = 0; i < pending.length && slots.length < count; i++) {
+  const base = getBaseWalkableCache(rooms);
+  const cacheKey = `${shaft.id}:${floor}:${shaft.col}:${shaft.row}:${shaft.doorFacing}`;
+  let slots = base.queueSlots.get(cacheKey);
+  if (slots && slots.length >= count) {
+    return slots.slice(0, count);
+  }
+  const cells = base.cells;
+  const start = getLiftDoorCell(shaft, floor);
+  const pending = [start];
+  const seen = new Set([cellKey(floor, start.col, start.row)]);
+  slots = [];
+  const targetLen = Math.max(count, 24);
+  for (let i = 0; i < pending.length && slots.length < targetLen; i++) {
     const c = pending[i];
     if (!cells.has(cellKey(floor, c.col, c.row))) continue;
     for (const offset of [0, -0.25, 0.25])
@@ -799,5 +1005,6 @@ export function getQueuePositions(
       }
     }
   }
+  base.queueSlots.set(cacheKey, slots);
   return slots.slice(0, count);
 }

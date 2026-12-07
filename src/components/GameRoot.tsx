@@ -288,15 +288,19 @@ export function GameRoot() {
     };
   }, [isRunning]);
 
-  // Main simulation requestAnimationFrame loop (clamped dt <= 0.1s + visibilitychange reset)
+  // Main simulation requestAnimationFrame loop:
+  // Fixed-cadence accumulator ticks simulation at 30 Hz (<=180 people) or 20 Hz (>180 people)
+  // while R3F interpolates all 1,000 instanced agents & lift cars smoothly at 60 FPS!
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
+    let simAccumulator = 0;
     let lastMotorSync = 0;
     let prevMovingCount = 0;
 
     const handleVisibilityChange = () => {
       lastTime = performance.now();
+      simAccumulator = 0;
       if (document.visibilityState === "hidden") {
         updateLiftMotorAudio(0, 0, true, 0);
         prevMovingCount = 0;
@@ -309,7 +313,18 @@ export function GameRoot() {
 
       if (rawDt > 0 && document.visibilityState !== "hidden") {
         const clampedDt = Math.min(rawDt, 0.1);
-        useGameStore.getState().tick(clampedDt);
+        const preState = useGameStore.getState();
+        if (preState.speed > 0) {
+          const tickInterval = preState.people.length > 180 ? 1 / 20 : 1 / 30;
+          simAccumulator = Math.min(simAccumulator + clampedDt, 0.15);
+          if (simAccumulator >= tickInterval) {
+            const stepDt = Math.min(simAccumulator, 0.1);
+            simAccumulator -= stepDt;
+            preState.tick(stepDt);
+          }
+        } else {
+          simAccumulator = 0;
+        }
 
         const state = useGameStore.getState();
         let movingCount = 0;

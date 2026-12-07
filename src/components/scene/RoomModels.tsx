@@ -24,6 +24,8 @@ import type {
   RentTier,
   RoomInstance,
   RoomType,
+  Season,
+  WeatherType,
 } from "@/game/types";
 import { getLiftDoorCell, getMetroConcourseDoor, getRoomDoor, getStairUpperLanding } from "@/game/pathfinding";
 import { getMainEntranceLobby } from "@/game/simulation";
@@ -90,6 +92,17 @@ interface RoomMeshProps {
   rampFlip?: boolean;
   /** hotel / hotel_single only: true during nighttime sleep hours (21:30–07:00) so lights & TV turn off */
   isSleeping?: boolean;
+  /** Offices before their staggered wind-down / overtime: keep lamps on even with 0 occupants */
+  forceLit?: boolean;
+  /** Night-owl hotel TV glow / office overtime warm glow */
+  lightMode?: RoomLightMode;
+  /** Exterior window dressing: closing hotel curtains / heatwave office blinds */
+  windowDressing?: "curtains" | "blinds" | null;
+  /** Room life stage: day-1 move-in crates / thriving accents */
+  lifeStage?: "movein" | "thriving" | null;
+  /** Corridor / lobby high-footfall scuffed floor wear */
+  worn?: boolean;
+  season?: Season;
   nightGlow: number;
   doorOffset: number;
   neighborMask: number;
@@ -1064,9 +1077,43 @@ const SkiInterior = React.memo(function SkiInterior({ W, D, H, glow, lit, sh }: 
 // ---------------------------------------------------------------------------
 // Open-air 1×1 tiles: Sky Garden, Car Road, Car Ramp & Car Park bay
 // ---------------------------------------------------------------------------
-const GardenTile = React.memo(function GardenTile({ w, d, variant, glow }: { w: number; d: number; variant: number; glow: number }) {
+const SEASON_CANOPY: Record<Season, [string, string]> = {
+  spring: ["#22a35a", "#4ade80"],
+  summer: ["#16a34a", "#22c55e"],
+  autumn: ["#c2410c", "#f59e0b"],
+  winter: ["#3f6b4f", "#5b8a6b"],
+};
+const SPRING_BLOSSOMS: ReadonlyArray<V3> = [
+  [-0.22, 0.4, 0.18],
+  [0.2, 0.3, -0.2],
+  [0.02, 0.62, -0.08],
+  [-0.1, 0.18, -0.28],
+  [0.28, 0.5, 0.12],
+];
+const AUTUMN_CLUSTERS: ReadonlyArray<V3> = [
+  [-0.24, 0.36, 0.16],
+  [0.22, 0.26, -0.18],
+  [0.04, 0.6, 0.12],
+];
+
+const GardenTile = React.memo(function GardenTile({
+  w,
+  d,
+  variant,
+  glow,
+  season = "summer",
+  phase = 0,
+}: {
+  w: number;
+  d: number;
+  variant: number;
+  glow: number;
+  season?: Season;
+  phase?: number;
+}) {
   const m = variant % 2 ? -1 : 1;
   const flower = ["#f472b6", "#facc15", "#f87171", "#c084fc"][variant % 4];
+  const [canopyA, canopyB] = SEASON_CANOPY[season];
   return (
     <group>
       <P p={[0, 0.135, 0]} s={[w - 0.12, 0.03, d - 0.12]} c="#4ade80" />
@@ -1075,10 +1122,55 @@ const GardenTile = React.memo(function GardenTile({ w, d, variant, glow }: { w: 
       ))}
       <group position={[-0.5 * m, 0.15, -0.5]}>
         <P g={UNIT_CYL_GEOM} p={[0, 0.3, 0]} s={[0.12, 0.6, 0.12]} c="#78350f" cast />
-        <P g={UNIT_SPHERE_GEOM} p={[0, 0.78, 0]} s={[0.7, 0.6, 0.7]} c="#16a34a" cast />
-        <P g={UNIT_SPHERE_GEOM} p={[0.12 * m, 0.98, 0.1]} s={[0.4, 0.36, 0.4]} c="#22c55e" />
-        <P g={UNIT_SPHERE_GEOM} p={[0.25 * m, 0.72, 0.22]} s={[0.12, 0.12, 0.12]} c={flower} />
+        {/* Canopy sways gently in the wind (stronger & faster in rain) with seasonal foliage tint */}
+        <SwayGroup phase={phase} amp={0.05} position={[0, 0.5, 0]}>
+          <P g={UNIT_SPHERE_GEOM} p={[0, 0.28, 0]} s={[0.7, 0.6, 0.7]} c={canopyA} cast />
+          <P g={UNIT_SPHERE_GEOM} p={[0.12 * m, 0.48, 0.1]} s={[0.4, 0.36, 0.4]} c={canopyB} />
+          {season !== "winter" && (
+            <P
+              g={UNIT_SPHERE_GEOM}
+              p={[0.25 * m, 0.22, 0.22]}
+              s={[0.12, 0.12, 0.12]}
+              c={season === "autumn" ? "#b45309" : flower}
+            />
+          )}
+          {season === "spring" &&
+            SPRING_BLOSSOMS.map((bp, i) => (
+              <P
+                key={i}
+                g={UNIT_SPHERE_GEOM}
+                p={[bp[0] * m, bp[1], bp[2]]}
+                s={[0.13, 0.11, 0.13]}
+                c={i % 2 ? "#fbcfe8" : "#f9a8d4"}
+              />
+            ))}
+          {season === "autumn" &&
+            AUTUMN_CLUSTERS.map((bp, i) => (
+              <P
+                key={i}
+                g={UNIT_SPHERE_GEOM}
+                p={[bp[0] * m, bp[1], bp[2]]}
+                s={[0.16, 0.13, 0.16]}
+                c={i % 2 ? "#ea580c" : "#b45309"}
+              />
+            ))}
+          {season === "winter" && (
+            <>
+              <P g={UNIT_DOME_GEOM} p={[0, 0.44, 0]} s={[0.6, 0.26, 0.6]} c="#f8fafc" />
+              <P g={UNIT_DOME_GEOM} p={[0.12 * m, 0.62, 0.1]} s={[0.34, 0.16, 0.34]} c="#ffffff" />
+            </>
+          )}
+        </SwayGroup>
       </group>
+      {season === "autumn" && (
+        <>
+          <P p={[-0.2 * m, 0.152, -0.15]} s={[0.12, 0.01, 0.08]} c="#ea580c" r={[0, 0.6, 0]} />
+          <P p={[-0.7 * m, 0.152, -0.1]} s={[0.1, 0.01, 0.07]} c="#b45309" r={[0, -0.4, 0]} />
+        </>
+      )}
+      {season === "winter" && (
+        <P g={UNIT_DOME_GEOM} p={[0.6 * m, 0.34, -0.55]} s={[0.36, 0.12, 0.32]} c="#f8fafc" />
+      )}
       <P g={UNIT_SPHERE_GEOM} p={[0.6 * m, 0.24, -0.55]} s={[0.38, 0.26, 0.34]} c="#15803d" />
       <P g={UNIT_SPHERE_GEOM} p={[0.62 * m, 0.35, -0.5]} s={[0.12, 0.12, 0.12]} c={flower} />
       <group position={[0.45 * m, 0.15, 0.55]} rotation={[0, m > 0 ? -Math.PI / 2 : Math.PI / 2, 0]}>
@@ -1372,6 +1464,8 @@ interface RoomStatusAccentsProps {
   isFlat: boolean;
   isHelipad: boolean;
   vacant: boolean;
+  /** Lease storefront types render a frosted FOR LEASE panel instead of a roll-down shutter */
+  storefront?: boolean;
   rentTier: RentTier | undefined;
   /** extra vertical offset so badges stack above FIRE!/DIRTY/? bubbles */
   stackOffset: number;
@@ -1385,6 +1479,7 @@ const RoomStatusAccents = React.memo(function RoomStatusAccents({
   isFlat,
   isHelipad,
   vacant,
+  storefront = false,
   rentTier,
   stackOffset,
   phase,
@@ -1437,7 +1532,7 @@ const RoomStatusAccents = React.memo(function RoomStatusAccents({
             scale={[w - 0.14, d - 0.14, 1]}
           />
           {/* Closed slate roll-down shutter across the camera-facing (south) facade */}
-          {!isFlat && !isHelipad && (
+          {!isFlat && !isHelipad && !storefront && (
             <group position={[0, 0.12, shutterZ]}>
               {/* Shutter header box */}
               <mesh
@@ -1508,6 +1603,610 @@ const RoomStatusAccents = React.memo(function RoomStatusAccents({
   );
 });
 
+// ---------------------------------------------------------------------------
+// Living rooms: staggered per-room light schedules, window dressing, construction pop-in,
+// vacancy storefronts, move-in / thriving life stages, seasonal bloom & floor wear.
+// Everything here uses module-level shared geometries & materials (zero per-room clones).
+// ---------------------------------------------------------------------------
+
+/** Deterministic 0..1 hash of a room id + salt (FNV-1a) for organic per-room schedules. */
+export function hashRoomUnit(id: string, salt: number): number {
+  let h = 2166136261 ^ Math.imul(salt + 1, 0x9e3779b1);
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  h ^= h >>> 13;
+  h = Math.imul(h, 0x5bd1e995);
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+type RoomLightMode = "tv" | "overtime" | null;
+
+interface RoomLightSchedule {
+  glow: number;
+  sleeping: boolean;
+  forceLit: boolean;
+  mode: RoomLightMode;
+  curtains: boolean;
+  blinds: boolean;
+}
+
+/** Day-minute helper that treats post-midnight minutes as "late evening" (e.g. 00:30 -> 1470). */
+const lateMinute = (m: number) => (m < 420 ? m + 1440 : m);
+
+/**
+ * Per-room hashed light schedule:
+ *  - dusk warm-up staggered 17:35–18:35,
+ *  - hotels go dark 22:15–00:45 (~6% night owls keep a cool TV glow until 02:00),
+ *  - offices wind down 18:00–19:30 (~15% overtime/cleaner glow until 21:00),
+ *  - curtains close on sleeping hotel rooms; blinds lower on heatwave office middays.
+ */
+function getRoomLightSchedule(
+  room: RoomInstance,
+  dayMinute: number,
+  globalGlow: number,
+  weather: WeatherType | undefined,
+): RoomLightSchedule {
+  const out: RoomLightSchedule = {
+    glow: globalGlow,
+    sleeping: false,
+    forceLit: false,
+    mode: null,
+    curtains: false,
+    blinds: false,
+  };
+  if (ROOM_DEFS[room.type].walkable) return out;
+
+  // Staggered dusk warm-up: windows illuminate organically across the skyline.
+  if (dayMinute >= 960 && dayMinute < 1290) {
+    const duskAt = 1055 + hashRoomUnit(room.id, 1) * 60; // 17:35 .. 18:35
+    if (dayMinute < duskAt) out.glow = 0;
+    else out.glow = Math.max(globalGlow, Math.round((0.3 + hashRoomUnit(room.id, 2) * 0.2) * 10) / 10);
+  }
+
+  const isHotel = room.type === "hotel" || room.type === "hotel_single";
+  if (isHotel) {
+    const late = lateMinute(dayMinute);
+    const nightOwl = hashRoomUnit(room.id, 3) < 0.06;
+    const sleepAt = 1335 + hashRoomUnit(room.id, 4) * 150; // 22:15 .. 00:45
+    const asleep = late >= sleepAt && late < 1860; // until 07:00
+    if (asleep) {
+      out.sleeping = true;
+      out.curtains = !room.vacant;
+      if (nightOwl && !room.vacant && late < 1560) out.mode = "tv"; // until 02:00
+    }
+  } else if (room.type === "commercial" && !room.vacant) {
+    const late = lateMinute(dayMinute);
+    // Lamps stay on through the late afternoon so the after-work exodus doesn't black out offices early
+    if (late >= 990 && late < 1860) {
+      const windDown = 1080 + hashRoomUnit(room.id, 5) * 90; // 18:00 .. 19:30
+      const overtime = hashRoomUnit(room.id, 6) < 0.15;
+      if (late < windDown) {
+        out.forceLit = true;
+      } else if (overtime && late < 1260) {
+        out.forceLit = true; // late overtime / cleaner warm glow until 21:00
+        out.mode = "overtime";
+      } else {
+        out.sleeping = true;
+      }
+    }
+    if (weather === "heatwave" && dayMinute >= 660 && dayMinute < 930) out.blinds = true;
+  }
+  return out;
+}
+
+/** Elapsed ms since a build timestamp (supports Date.now() or performance.now() epochs). */
+function msSinceBuilt(builtAtTime: number | undefined): number {
+  if (builtAtTime === undefined) return Infinity;
+  const now = builtAtTime > 1e12 ? Date.now() : typeof performance !== "undefined" ? performance.now() : Date.now();
+  return now - builtAtTime;
+}
+const CONSTRUCTION_MS = 2200;
+
+function elasticOut(t: number): number {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  return Math.pow(2, -10 * t) * Math.sin(((t * 10 - 0.75) * (2 * Math.PI)) / 3) + 1;
+}
+
+// Shared materials ------------------------------------------------------------
+function sharedMat<T extends THREE.Material>(m: T): T {
+  m.userData.shared = true;
+  return m;
+}
+const SCAFFOLD_MATS: THREE.MeshStandardMaterial[] = Array.from({ length: 11 }, (_, i) =>
+  sharedMat(
+    new THREE.MeshStandardMaterial({
+      color: "#facc15",
+      emissive: "#b45309",
+      emissiveIntensity: 0.35,
+      metalness: 0.4,
+      roughness: 0.4,
+      transparent: true,
+      opacity: i / 10,
+      depthWrite: i === 10,
+    }),
+  ),
+);
+const CURTAIN_COLORS = ["#f5e6d3", "#e9d5ff", "#fde68a", "#cbd5e1"] as const;
+const BLIND_SLAT_MAT = sharedMat(
+  new THREE.MeshStandardMaterial({ color: "#f1f5f9", roughness: 0.55, transparent: true, opacity: 0.82 }),
+);
+const TV_GLOW_MAT = sharedMat(
+  new THREE.MeshBasicMaterial({
+    color: "#60a5fa",
+    transparent: true,
+    opacity: 0.4,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  }),
+);
+const OVERTIME_WASH_MAT = sharedMat(
+  new THREE.MeshBasicMaterial({ color: "#fde68a", transparent: true, opacity: 0.2, depthWrite: false }),
+);
+const FROSTED_GLASS_MAT = sharedMat(
+  new THREE.MeshStandardMaterial({
+    color: "#e2e8f0",
+    transparent: true,
+    opacity: 0.55,
+    roughness: 0.15,
+    metalness: 0.05,
+    depthWrite: false,
+  }),
+);
+let leasePanelMat: THREE.MeshBasicMaterial | null = null;
+function getLeasePanelMat(): THREE.MeshBasicMaterial | null {
+  if (leasePanelMat) return leasePanelMat;
+  const tex = getForLeaseTexture();
+  if (!tex) return null;
+  leasePanelMat = sharedMat(new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false }));
+  return leasePanelMat;
+}
+const WORK_LIGHT_POOL_MAT = sharedMat(
+  new THREE.MeshBasicMaterial({ color: "#fbbf24", transparent: true, opacity: 0.16, depthWrite: false }),
+);
+const WEAR_DECAL_MAT = sharedMat(
+  new THREE.MeshBasicMaterial({
+    color: "#3f3a33",
+    transparent: true,
+    opacity: 0.2,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  }),
+);
+const FESTIVE_BULB_MATS = ["#f87171", "#fde047", "#4ade80", "#60a5fa"].map((c) =>
+  sharedMat(new THREE.MeshBasicMaterial({ color: c, toneMapped: false })),
+);
+const FESTIVE_BASE = FESTIVE_BULB_MATS.map((m) => m.color.clone());
+const SCREEN_PULSE_MAT = sharedMat(new THREE.MeshBasicMaterial({ color: "#38bdf8", toneMapped: false }));
+const SCREEN_BAND_MAT = sharedMat(
+  new THREE.MeshBasicMaterial({ color: "#f8fafc", transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false }),
+);
+const _screenA = new THREE.Color("#1d4ed8");
+const _screenB = new THREE.Color("#22d3ee");
+const SMALL_SPHERE_GEOM = new THREE.SphereGeometry(0.5, 6, 5);
+
+/** Ticks shared living materials once per rendered frame (frame-stamp guarded). */
+let livingTick = -1;
+let windAmp = 1;
+let windFreq = 1;
+function tickLivingShared(t: number) {
+  if (t === livingTick) return;
+  livingTick = t;
+  const rainy = useGameStore.getState().metrics.weather === "rainy";
+  windAmp += ((rainy ? 2.6 : 1) - windAmp) * 0.03;
+  windFreq += ((rainy ? 1.8 : 1) - windFreq) * 0.03;
+  TV_GLOW_MAT.opacity = 0.26 + 0.14 * Math.sin(t * 11) * Math.sin(t * 4.3) + 0.08 * Math.sin(t * 23);
+  OVERTIME_WASH_MAT.opacity = 0.18 + 0.03 * Math.sin(t * 0.9);
+  WORK_LIGHT_POOL_MAT.opacity = 0.13 + 0.03 * Math.sin(t * 1.3);
+  for (let i = 0; i < FESTIVE_BULB_MATS.length; i++) {
+    const k = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 3.2 + i * 1.7));
+    FESTIVE_BULB_MATS[i].color.copy(FESTIVE_BASE[i]).multiplyScalar(k);
+  }
+  SCREEN_PULSE_MAT.color.copy(_screenA).lerp(_screenB, 0.5 + 0.5 * Math.sin(t * 1.6));
+  SCREEN_BAND_MAT.opacity = 0.18 + 0.2 * (0.5 + 0.5 * Math.sin(t * 5.2));
+}
+
+/** Gentle wind sway wrapper (stronger & faster in rain). Pure ref rotation writes. */
+function SwayGroup({
+  phase,
+  amp = 0.045,
+  position,
+  children,
+}: {
+  phase: number;
+  amp?: number;
+  position?: V3;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<THREE.Group | null>(null);
+  const accum = useRef(phase);
+  useFrame(({ clock }, delta) => {
+    tickLivingShared(clock.getElapsedTime());
+    const g = ref.current;
+    if (!g) return;
+    accum.current += Math.min(delta, 0.1) * windFreq;
+    const t = accum.current;
+    g.rotation.z = (Math.sin(t * 1.3) * 0.7 + Math.sin(t * 2.9) * 0.3) * amp * windAmp;
+    g.rotation.x = Math.sin(t * 1.05 + 1.3) * amp * 0.55 * windAmp;
+  });
+  return (
+    <group ref={ref} position={position}>
+      {children}
+    </group>
+  );
+}
+
+/** Ticks shared living materials even where no SwayGroup is mounted. */
+function LivingTicker() {
+  useFrame(({ clock }) => tickLivingShared(clock.getElapsedTime()));
+  return null;
+}
+
+/** 2.2 s golden temporary scaffold that fades out (quantised shared opacity mats, zero clones). */
+const ConstructionScaffold = React.memo(function ConstructionScaffold({
+  w,
+  d,
+  h,
+  builtAtTime,
+}: {
+  w: number;
+  d: number;
+  h: number;
+  builtAtTime: number;
+}) {
+  const groupRef = useRef<THREE.Group | null>(null);
+  const meshes = useRef<Array<THREE.Mesh | null>>([]);
+  useFrame(() => {
+    const g = groupRef.current;
+    if (!g) return;
+    const age = msSinceBuilt(builtAtTime);
+    if (age >= CONSTRUCTION_MS) {
+      if (g.visible) g.visible = false;
+      return;
+    }
+    const k = Math.max(0, age / CONSTRUCTION_MS);
+    const mat = SCAFFOLD_MATS[Math.max(0, Math.min(10, Math.round((1 - k * k) * 10)))];
+    // Compare per mesh so a parent re-render (which resets JSX material) is corrected next frame
+    for (const m of meshes.current) if (m && m.material !== mat) m.material = mat;
+  });
+  const hx = w / 2 - 0.04;
+  const hz = d / 2 - 0.04;
+  const posts: V3[] = [
+    [-hx, h / 2, -hz],
+    [hx, h / 2, -hz],
+    [-hx, h / 2, hz],
+    [hx, h / 2, hz],
+  ];
+  const beams: Array<{ p: V3; s: V3 }> = [];
+  for (const y of [h * 0.5, h]) {
+    beams.push({ p: [0, y, -hz], s: [w - 0.08, 0.05, 0.05] });
+    beams.push({ p: [0, y, hz], s: [w - 0.08, 0.05, 0.05] });
+    beams.push({ p: [-hx, y, 0], s: [0.05, 0.05, d - 0.08] });
+    beams.push({ p: [hx, y, 0], s: [0.05, 0.05, d - 0.08] });
+  }
+  let i = 0;
+  const reg = (el: THREE.Mesh | null, n: number) => {
+    meshes.current[n] = el;
+  };
+  return (
+    <group ref={groupRef}>
+      {posts.map((p) => {
+        const n = i++;
+        return (
+          <mesh
+            key={`sp-${n}`}
+            ref={(el) => reg(el, n)}
+            geometry={UNIT_BOX_GEOM}
+            material={SCAFFOLD_MATS[10]}
+            position={p}
+            scale={[0.06, h, 0.06]}
+            raycast={() => null}
+          />
+        );
+      })}
+      {beams.map((b) => {
+        const n = i++;
+        return (
+          <mesh
+            key={`sb-${n}`}
+            ref={(el) => reg(el, n)}
+            geometry={UNIT_BOX_GEOM}
+            material={SCAFFOLD_MATS[10]}
+            position={b.p}
+            scale={b.s}
+            raycast={() => null}
+          />
+        );
+      })}
+    </group>
+  );
+});
+
+/**
+ * Hotel curtains (two fabric panels drawing closed) or heatwave office blinds (semi-lowered slats)
+ * on one exterior window bay. Local frame: bay runs along X (`alongX`) or Z, sill at y = 0.
+ */
+const WindowDressing = React.memo(function WindowDressing({
+  kind,
+  len,
+  h,
+  alongX,
+  colorIdx,
+}: {
+  kind: "curtains" | "blinds";
+  len: number;
+  h: number;
+  alongX: boolean;
+  colorIdx: number;
+}) {
+  const leftRef = useRef<THREE.Group | null>(null);
+  const rightRef = useRef<THREE.Group | null>(null);
+  const blindRef = useRef<THREE.Group | null>(null);
+  const prog = useRef(0);
+  useFrame((_, delta) => {
+    if (prog.current < 1) prog.current = Math.min(1, prog.current + Math.min(delta, 0.1) * 0.6);
+    const e = 1 - Math.pow(1 - prog.current, 3);
+    // Cheap guarded writes: settle once, and re-apply if a re-render reset the JSX scale
+    if (kind === "curtains") {
+      const sc = 0.14 + e * 0.86;
+      if (leftRef.current && leftRef.current.scale.x !== sc) leftRef.current.scale.x = sc;
+      if (rightRef.current && rightRef.current.scale.x !== sc) rightRef.current.scale.x = sc;
+    } else if (blindRef.current) {
+      const sy = 0.08 + e * 0.92;
+      if (blindRef.current.scale.y !== sy) blindRef.current.scale.y = sy;
+    }
+  });
+  const inner = len - 0.2;
+  const sillH = 0.42;
+  const paneH = Math.max(0.3, h - sillH - 0.08);
+  const topY = sillH + paneH;
+  const rotY = alongX ? 0 : Math.PI / 2;
+  if (kind === "curtains") {
+    const mat = getToonMaterial(CURTAIN_COLORS[colorIdx % CURTAIN_COLORS.length]);
+    const half = inner / 2;
+    return (
+      <group rotation={[0, rotY, 0]}>
+        {/* Panels pivot at the bay ends and draw toward the centre */}
+        <group ref={leftRef} position={[-inner / 2, 0, 0]} scale={[0.14, 1, 1]}>
+          <mesh geometry={UNIT_BOX_GEOM} material={mat} position={[half / 2, sillH + paneH / 2, 0]} scale={[half, paneH, 0.025]} raycast={() => null} />
+        </group>
+        <group ref={rightRef} position={[inner / 2, 0, 0]} scale={[0.14, 1, 1]}>
+          <mesh geometry={UNIT_BOX_GEOM} material={mat} position={[-half / 2, sillH + paneH / 2, 0]} scale={[half, paneH, 0.025]} raycast={() => null} />
+        </group>
+        <mesh geometry={UNIT_BOX_GEOM} material={CHAMPAGNE_MAT} position={[0, topY + 0.02, 0]} scale={[inner + 0.06, 0.03, 0.03]} raycast={() => null} />
+      </group>
+    );
+  }
+  const slats = 6;
+  const coverH = paneH * 0.55;
+  return (
+    <group rotation={[0, rotY, 0]}>
+      <mesh geometry={UNIT_BOX_GEOM} material={CHAMPAGNE_MAT} position={[0, topY + 0.02, 0]} scale={[inner + 0.06, 0.05, 0.05]} raycast={() => null} />
+      <group ref={blindRef} position={[0, topY, 0]} scale={[1, 0.08, 1]}>
+        {Array.from({ length: slats }, (_, i) => (
+          <mesh
+            key={i}
+            geometry={UNIT_BOX_GEOM}
+            material={BLIND_SLAT_MAT}
+            position={[0, -((i + 0.5) / slats) * coverH, 0]}
+            rotation={[0.5, 0, 0]}
+            scale={[inner, (coverH / slats) * 0.7, 0.02]}
+            raycast={() => null}
+          />
+        ))}
+      </group>
+    </group>
+  );
+});
+
+/** Soft flickering cool-blue TV glow for "night owl" hotel guests. */
+function NightOwlTvGlow({ w, d }: { w: number; d: number }) {
+  return (
+    <group>
+      <LivingTicker />
+      <mesh geometry={UNIT_PLANE_GEOM} material={TV_GLOW_MAT} position={[0, 0.16, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[w * 0.7, d * 0.7, 1]} raycast={() => null} />
+      <mesh geometry={UNIT_SPHERE_GEOM} material={TV_GLOW_MAT} position={[0, 0.7, -d * 0.2]} scale={[0.9, 0.6, 0.5]} raycast={() => null} />
+    </group>
+  );
+}
+
+/** Late overtime / cleaner warm glow wash + desk-lamp spot for offices after hours. */
+function OvertimeGlow({ w, d, h }: { w: number; d: number; h: number }) {
+  return (
+    <group>
+      <LivingTicker />
+      <mesh geometry={UNIT_PLANE_GEOM} material={OVERTIME_WASH_MAT} position={[0, 0.16, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[w - 0.3, d - 0.3, 1]} raycast={() => null} />
+      <mesh geometry={UNIT_BOX_GEOM} material={getGlowMat("#fffbeb", "#fbbf24", 1.2)} position={[w * 0.18, Math.min(h - 0.1, 1.9), -d * 0.12]} scale={[0.5, 0.05, 0.16]} raycast={() => null} />
+    </group>
+  );
+}
+
+/** Vacant shop/office: frosted "FOR LEASE" storefront panel + dim warm tripod work-light. */
+const VacantStorefront = React.memo(function VacantStorefront({ w, d, h }: { w: number; d: number; h: number }) {
+  const leaseMat = getLeasePanelMat();
+  const panelW = Math.min(w - 0.5, 2.2);
+  const panelH = Math.min(h * 0.55, 1.0);
+  const z = d / 2 - 0.2;
+  return (
+    <group>
+      <LivingTicker />
+      {/* Frosted glazing across the storefront */}
+      <mesh geometry={UNIT_BOX_GEOM} material={FROSTED_GLASS_MAT} position={[0, 0.12 + h * 0.42, z]} scale={[w - 0.3, h * 0.8, 0.03]} raycast={() => null} />
+      {/* FOR LEASE signage panel */}
+      {leaseMat && (
+        <mesh geometry={UNIT_PLANE_GEOM} material={leaseMat} position={[0, 0.12 + h * 0.5, z + 0.03]} scale={[panelW, panelW * 0.39, 1]} raycast={() => null} />
+      )}
+      <mesh geometry={UNIT_BOX_GEOM} material={CHAMPAGNE_MAT} position={[0, 0.12 + h * 0.5 - panelH * 0.3, z + 0.02]} scale={[panelW + 0.06, 0.03, 0.03]} raycast={() => null} />
+      {/* Dim warm work-light on a tripod */}
+      <group position={[-w * 0.22, 0.12, -d * 0.1]}>
+        {[0, (Math.PI * 2) / 3, (Math.PI * 4) / 3].map((a, i) => (
+          <mesh key={i} geometry={UNIT_CYL_GEOM} material={getToonMaterial("#334155")} position={[Math.sin(a) * 0.12, 0.3, Math.cos(a) * 0.12]} rotation={[Math.cos(a) * 0.35, 0, -Math.sin(a) * 0.35]} scale={[0.025, 0.62, 0.025]} raycast={() => null} />
+        ))}
+        <mesh geometry={UNIT_BOX_GEOM} material={getToonMaterial("#f59e0b")} position={[0, 0.66, 0]} scale={[0.22, 0.16, 0.12]} raycast={() => null} />
+        <mesh geometry={UNIT_PLANE_GEOM} material={getGlowMat("#fef3c7", "#fbbf24", 0.9)} position={[0, 0.66, 0.065]} scale={[0.18, 0.12, 1]} raycast={() => null} />
+        <mesh geometry={UNIT_CYL_GEOM} material={WORK_LIGHT_POOL_MAT} position={[0, 0.03, 0.55]} scale={[1.3, 0.005, 1.0]} raycast={() => null} />
+      </group>
+      {/* Folded step ladder & paint tin */}
+      <group position={[w * 0.25, 0.12, -d * 0.18]}>
+        <mesh geometry={UNIT_BOX_GEOM} material={getToonMaterial("#94a3b8")} position={[0, 0.4, 0]} rotation={[0.14, 0, 0]} scale={[0.3, 0.8, 0.04]} raycast={() => null} />
+        <mesh geometry={UNIT_CYL_GEOM} material={getToonMaterial("#e2e8f0")} position={[0.3, 0.08, 0.1]} scale={[0.16, 0.16, 0.16]} raycast={() => null} />
+      </group>
+    </group>
+  );
+});
+
+/** Day-1 tenants: neat cardboard move-in crates & a rolled rug tucked in the interior corner. */
+const MoveInCrates = React.memo(function MoveInCrates({ w, d, variant }: { w: number; d: number; variant: number }) {
+  const m = variant % 2 ? -1 : 1;
+  const bx = (-w / 2 + 0.5) * m;
+  const bz = -d / 2 + 0.45;
+  const card = getToonMaterial("#c8a165");
+  const cardDark = getToonMaterial("#a8814a");
+  const tape = getToonMaterial("#e7d7b1");
+  const crates: Array<{ p: V3; s: V3; r: number }> = [
+    { p: [bx, 0.3, bz], s: [0.42, 0.36, 0.38], r: 0.1 },
+    { p: [bx + 0.46 * m, 0.27, bz + 0.05], s: [0.36, 0.3, 0.34], r: -0.18 },
+    { p: [bx + 0.06 * m, 0.64, bz + 0.02], s: [0.32, 0.28, 0.3], r: 0.32 },
+  ];
+  return (
+    <group>
+      {crates.map((c, i) => (
+        <group key={i} position={c.p} rotation={[0, c.r, 0]}>
+          <mesh geometry={UNIT_BOX_GEOM} material={i === 1 ? cardDark : card} scale={c.s} castShadow raycast={() => null} />
+          <mesh geometry={UNIT_BOX_GEOM} material={tape} position={[0, c.s[1] / 2 + 0.003, 0]} scale={[0.07, 0.008, c.s[2] + 0.004]} raycast={() => null} />
+        </group>
+      ))}
+      {/* Rolled rug */}
+      <mesh
+        geometry={UNIT_CYL_GEOM}
+        material={getToonMaterial(["#b91c1c", "#1d4ed8", "#047857", "#7c3aed"][variant % 4])}
+        position={[bx + 0.2 * m, 0.2, bz + 0.48]}
+        rotation={[0, 0, Math.PI / 2]}
+        scale={[0.16, 0.9, 0.16]}
+        raycast={() => null}
+      />
+    </group>
+  );
+});
+
+/** Thriving tenants: lush potted accent plant (+ warm boutique neon strip on shops). */
+const ThrivingAccent = React.memo(function ThrivingAccent({
+  w,
+  d,
+  h,
+  type,
+  variant,
+  glow,
+  phase,
+}: {
+  w: number;
+  d: number;
+  h: number;
+  type: RoomType;
+  variant: number;
+  glow: number;
+  phase: number;
+}) {
+  const m = variant % 2 ? 1 : -1;
+  const neon = ["#f472b6", "#f59e0b", "#a78bfa", "#2dd4bf"][variant % 4];
+  return (
+    <group>
+      <group position={[(w / 2 - 0.42) * m, 0.12, -d / 2 + 0.42]}>
+        <mesh geometry={UNIT_CYL_GEOM} material={getToonMaterial("#c2410c")} position={[0, 0.17, 0]} scale={[0.3, 0.34, 0.3]} castShadow raycast={() => null} />
+        <SwayGroup phase={phase} amp={0.03} position={[0, 0.34, 0]}>
+          <mesh geometry={UNIT_SPHERE_GEOM} material={getToonMaterial("#15803d")} position={[0, 0.3, 0]} scale={[0.52, 0.5, 0.52]} castShadow raycast={() => null} />
+          <mesh geometry={UNIT_SPHERE_GEOM} material={getToonMaterial("#22c55e")} position={[0.08, 0.55, 0.06]} scale={[0.32, 0.32, 0.32]} raycast={() => null} />
+          <mesh geometry={UNIT_CONE_GEOM} material={getToonMaterial("#16a34a")} position={[-0.12, 0.62, -0.05]} rotation={[0, 0, 0.4]} scale={[0.1, 0.42, 0.06]} raycast={() => null} />
+        </SwayGroup>
+      </group>
+      {type !== "commercial" && (
+        <mesh
+          geometry={UNIT_BOX_GEOM}
+          material={getGlowMat(neon, neon, 0.9 + glow * 1.2)}
+          position={[0, Math.min(h - 0.12, 2.1), -d / 2 + 0.2]}
+          scale={[Math.max(0.4, w * 0.6), 0.05, 0.04]}
+          raycast={() => null}
+        />
+      )}
+    </group>
+  );
+});
+
+/** High-footfall scuffed floor wear (vanishes once cleaners sweep the floor below 25 litter). */
+const FloorWearDecals = React.memo(function FloorWearDecals({ w, d, seed }: { w: number; d: number; seed: string }) {
+  const marks = useMemo(() => {
+    const out: Array<{ x: number; z: number; sx: number; sz: number; r: number }> = [];
+    for (let i = 0; i < 5; i++) {
+      out.push({
+        x: (hashRoomUnit(seed, 20 + i) - 0.5) * (w - 0.5),
+        z: (hashRoomUnit(seed, 40 + i) - 0.5) * (d - 0.5),
+        sx: 0.25 + hashRoomUnit(seed, 60 + i) * 0.45,
+        sz: 0.08 + hashRoomUnit(seed, 80 + i) * 0.12,
+        r: hashRoomUnit(seed, 100 + i) * Math.PI,
+      });
+    }
+    return out;
+  }, [w, d, seed]);
+  return (
+    <group>
+      {marks.map((mk, i) => (
+        <mesh
+          key={i}
+          geometry={UNIT_PLANE_GEOM}
+          material={WEAR_DECAL_MAT}
+          position={[mk.x, 0.147, mk.z]}
+          rotation={[-Math.PI / 2, 0, mk.r]}
+          scale={[mk.sx, mk.sz, 1]}
+          raycast={() => null}
+        />
+      ))}
+    </group>
+  );
+});
+
+/** Winter festive warm string lights: a gently drooping catenary of twinkling bulbs. */
+function FestiveStringLights({ len, y, sag = 0.18, count = 9 }: { len: number; y: number; sag?: number; count?: number }) {
+  return (
+    <group>
+      <LivingTicker />
+      {Array.from({ length: count }, (_, i) => {
+        const u = count === 1 ? 0.5 : i / (count - 1);
+        const x = (u - 0.5) * len;
+        const dy = -Math.sin(u * Math.PI) * sag;
+        return (
+          <mesh
+            key={i}
+            geometry={SMALL_SPHERE_GEOM}
+            material={FESTIVE_BULB_MATS[i % FESTIVE_BULB_MATS.length]}
+            position={[x, y + dy, 0]}
+            scale={0.07}
+            raycast={() => null}
+          />
+        );
+      })}
+    </group>
+  );
+}
+
+/** Pulsing digital departures/info screen (shared ticked material). */
+function PulsingDigitalScreen({ width, height, position, rotationY = 0 }: { width: number; height: number; position: V3; rotationY?: number }) {
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <LivingTicker />
+      <mesh geometry={UNIT_BOX_GEOM} material={getToonMaterial("#0f172a")} scale={[width + 0.08, height + 0.08, 0.06]} raycast={() => null} />
+      <mesh geometry={UNIT_PLANE_GEOM} material={SCREEN_PULSE_MAT} position={[0, 0, 0.032]} scale={[width, height, 1]} raycast={() => null} />
+      {[0.25, -0.05, -0.32].map((fy, i) => (
+        <mesh key={i} geometry={UNIT_PLANE_GEOM} material={SCREEN_BAND_MAT} position={[-width * 0.08 * i, fy * height, 0.034]} scale={[width * (0.78 - i * 0.14), height * 0.1, 1]} raycast={() => null} />
+      ))}
+    </group>
+  );
+}
+
 const RoomMesh = React.memo(function RoomMesh({
   room,
   isSelected,
@@ -1519,6 +2218,12 @@ const RoomMesh = React.memo(function RoomMesh({
   overlayRadiant = false,
   rampFlip = false,
   isSleeping = false,
+  forceLit = false,
+  lightMode = null,
+  windowDressing = null,
+  lifeStage = null,
+  worn = false,
+  season = "summer",
   nightGlow: nightGlowIn,
   doorOffset,
   neighborMask,
@@ -1604,9 +2309,13 @@ const RoomMesh = React.memo(function RoomMesh({
   const isDouble = (room.heightFloors ?? 1) >= 2;
 
   // Lights & TV OFF for unleased (vacant), currently empty tenant rooms, or sleeping hotel rooms at night.
+  // Per-room hashed schedules (staggered dusk, hotel bedtimes, office wind-down) feed isSleeping/forceLit.
   const lightsOff =
-    (DARKENABLE_TYPES.has(room.type) && (Boolean(room.vacant) || room.occupants === 0)) ||
+    (DARKENABLE_TYPES.has(room.type) &&
+      (Boolean(room.vacant) || (room.occupants === 0 && !forceLit))) ||
     isSleeping;
+  const isLeaseType = room.type === "mall" || room.type === "foodcourt" || room.type === "commercial";
+  const rootRef = useRef<THREE.Group | null>(null);
   const shade = !lightsOff ? 1 : room.vacant ? VACANT_SHADE : UNUSED_SHADE;
   const nightGlow = lightsOff ? 0 : nightGlowIn;
   useLightsOff(
@@ -1635,6 +2344,21 @@ const RoomMesh = React.memo(function RoomMesh({
   useFrame(({ clock }, delta) => {
     const t = clock.getElapsedTime();
     const dt = Math.min(delta, 0.1);
+
+    // Construction pop-in: elastic Y-scale rise 0.08 -> 1.0 over 2.2 s after placement
+    const root = rootRef.current;
+    if (root) {
+      if (room.builtAtTime !== undefined) {
+        const age = msSinceBuilt(room.builtAtTime);
+        if (age < CONSTRUCTION_MS) {
+          root.scale.y = 0.08 + 0.92 * elasticOut(Math.max(0, age) / CONSTRUCTION_MS);
+        } else if (root.scale.y !== 1) {
+          root.scale.y = 1;
+        }
+      } else if (root.scale.y !== 1) {
+        root.scale.y = 1;
+      }
+    }
 
     if (selectMatRef.current && isSelected) {
       selectMatRef.current.opacity = 0.55 + Math.sin(t * 6) * 0.25;
@@ -1985,6 +2709,7 @@ const RoomMesh = React.memo(function RoomMesh({
 
   return (
     <group
+      ref={rootRef}
       position={[centerX, baseY, centerZ]}
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
@@ -2012,6 +2737,8 @@ const RoomMesh = React.memo(function RoomMesh({
           <mesh position={[0, 0.132, 0]} receiveShadow material={getTexturedSurfaceMaterial("#3a9399", "terrazzo")}>
             <boxGeometry args={[runnerW, 0.018, runnerW]} />
           </mesh>
+          {/* Visible high-footfall scuff wear (vanishes when cleaners sweep the floor) */}
+          {worn && <FloorWearDecals w={w} d={d} seed={room.id} />}
 
           {hasN && (
             <group>
@@ -2142,22 +2869,36 @@ const RoomMesh = React.memo(function RoomMesh({
             <boxGeometry args={[0.44, 0.012, 0.44]} />
           </mesh>
 
+          {/* Visible high-footfall entrance wear (swept clean by cleaners) */}
+          {worn && <FloorWearDecals w={w} d={d} seed={room.id} />}
+
           {/* Occasional corner potted palm tucked neatly out of runner lanes */}
           {room.variant === 0 && (
             <group position={[w * 0.36, 0.12, -d * 0.36]}>
               <mesh position={[0, 0.16, 0]} castShadow material={getTexturedSurfaceMaterial("#c9b48a", "travertine")}>
                 <cylinderGeometry args={[0.15, 0.11, 0.32, 8]} />
               </mesh>
-              <mesh position={[0, 0.44, 0]} castShadow material={getToonMaterial("#22c55e")}>
-                <dodecahedronGeometry args={[0.23, 0]} />
-              </mesh>
+              <SwayGroup phase={room.col * 1.7 + room.row} amp={0.035} position={[0, 0.32, 0]}>
+                <mesh position={[0, 0.12, 0]} castShadow material={getToonMaterial("#22c55e")}>
+                  <dodecahedronGeometry args={[0.23, 0]} />
+                </mesh>
+              </SwayGroup>
             </group>
           )}
         </group>
       )}
 
       {/* Open-air tiles: lush Sky Garden, auto-tiled Car Road, sloped Car Ramp, Car Park bay, Mall Atrium Void & 6×2 Live Stage */}
-      {room.type === "garden" && <GardenTile w={w} d={d} variant={room.variant} glow={nightGlowIn} />}
+      {room.type === "garden" && (
+        <GardenTile
+          w={w}
+          d={d}
+          variant={room.variant}
+          glow={nightGlowIn}
+          season={season}
+          phase={(room.col * 5 + room.row * 3 + room.floor * 13) * 0.29}
+        />
+      )}
       {room.type === "road" && <RoadTile w={w} d={d} mask={neighborMask} />}
       {room.type === "car_ramp" && <CarRampTile w={w} d={d} flip={rampFlip} />}
       {room.type === "carpark" && (
@@ -2193,6 +2934,12 @@ const RoomMesh = React.memo(function RoomMesh({
                   <group position={[0, 0.11, 0]}>
                     <HallBalustrade len={edge.len} alongX={edge.alongX} h={0.82} lobby />
                   </group>
+                  {/* Winter: festive warm string lights draped along the atrium balcony rail */}
+                  {season === "winter" && (
+                    <group rotation={[0, edge.alongX ? 0 : Math.PI / 2, 0]}>
+                      <FestiveStringLights len={edge.len - 0.12} y={0.98} sag={0.07} count={5} />
+                    </group>
+                  )}
                 </group>
               ),
           )}
@@ -2287,6 +3034,12 @@ const RoomMesh = React.memo(function RoomMesh({
             <mesh position={[0, 2.1, deckZ + deckD * 0.36]} material={TITANIUM_MAT}>
               <boxGeometry args={[deckW * 0.96, 0.16, 0.18]} />
             </mesh>
+            {/* Winter: festive warm string lights swagged beneath the lighting truss */}
+            {season === "winter" && (
+              <group position={[0, 0, deckZ + deckD * 0.36 + 0.14]}>
+                <FestiveStringLights len={deckW * 0.9} y={2.0} sag={0.24} count={13} />
+              </group>
+            )}
             {spotColors.map((col, idx) => {
               const sx = ((idx - 2.5) / 5) * (deckW * 0.8);
               return (
@@ -2798,6 +3551,11 @@ const RoomMesh = React.memo(function RoomMesh({
                   <boxGeometry args={[0.08, backWallH, 0.12]} />
                 </mesh>
               ))}
+              {windowDressing && (
+                <group position={[0, 0, 0.1]}>
+                  <WindowDressing kind={windowDressing} len={shellW} h={backWallH} alongX colorIdx={room.variant} />
+                </group>
+              )}
             </group>
           ) : (
             <>
@@ -2839,6 +3597,11 @@ const RoomMesh = React.memo(function RoomMesh({
                     <boxGeometry args={[0.12, wallH, 0.08]} />
                   </mesh>
                 ))}
+                {windowDressing && (
+                  <group position={[sx < 0 ? 0.1 : -0.1, 0, 0]}>
+                    <WindowDressing kind={windowDressing} len={shellD} h={wallH} alongX={false} colorIdx={room.variant} />
+                  </group>
+                )}
               </group>
             ) : (
               <group key={key}>
@@ -4894,8 +5657,52 @@ const RoomMesh = React.memo(function RoomMesh({
         </group>
       )}
 
+      {/* Night-owl hotel guests: soft flickering cool-blue TV glow until 02:00 */}
+      {lightMode === "tv" && !isFlat && <NightOwlTvGlow w={w} d={d} />}
+
+      {/* Late office overtime / cleaner warm glow until 21:00 */}
+      {lightMode === "overtime" && !isFlat && !lightsOff && <OvertimeGlow w={w} d={d} h={backWallH} />}
+
+      {/* Construction pop-in: slim golden temporary scaffold fading out over 2.2 s */}
+      {room.builtAtTime !== undefined && msSinceBuilt(room.builtAtTime) < CONSTRUCTION_MS && (
+        <ConstructionScaffold
+          w={w}
+          d={d}
+          h={isFlat ? 0.9 : isHelipad ? 0.8 : wallH + 0.15}
+          builtAtTime={room.builtAtTime}
+        />
+      )}
+
+      {/* Vacant shops/offices: frosted FOR LEASE storefront + dim warm work-light (not a black void) */}
+      {room.vacant && isLeaseType && room.connected && <VacantStorefront w={w} d={d} h={frontWallH} />}
+
+      {/* Room life stages: day-1 move-in crates & rolled rug / thriving accent plant + neon */}
+      {!isFlat && !isHelipad && room.connected && !room.vacant && lifeStage === "movein" && (
+        <MoveInCrates w={w} d={d} variant={room.variant} />
+      )}
+      {!isFlat && !isHelipad && room.connected && !room.vacant && lifeStage === "thriving" && (
+        <ThrivingAccent
+          w={w}
+          d={d}
+          h={backWallH}
+          type={room.type}
+          variant={room.variant}
+          glow={nightGlow}
+          phase={(room.col * 3 + room.row * 5 + room.floor * 7) * 0.31}
+        />
+      )}
+
+      {/* Animated metro digital departures screen pulse */}
+      {room.type === "metro" && (
+        <PulsingDigitalScreen
+          width={Math.min(w * 0.4, 1.8)}
+          height={0.42}
+          position={[0, Math.max(1.0, wallH * 0.62), -d / 2 + 0.24]}
+        />
+      )}
+
       {/* Lights-off interior shadow: empty rooms read unmistakably DARK beside lively, occupied ones */}
-      {lightsOff && !isFlat && (
+      {lightsOff && !isFlat && !(room.vacant && isLeaseType) && (
         <mesh
           geometry={UNIT_PLANE_GEOM}
           material={room.vacant ? VACANT_DIM_MAT : UNUSED_DARK_MAT}
@@ -4992,6 +5799,7 @@ const RoomMesh = React.memo(function RoomMesh({
               doorRotY={doorRotY}
               phase={(room.col * 5 + room.row * 7 + room.floor * 13) * 0.41}
               nightGlow={nightGlow}
+              season={season}
             />
           )}
           {LIVING_PROPS_B_TYPES.has(room.type) && (
@@ -5004,6 +5812,7 @@ const RoomMesh = React.memo(function RoomMesh({
               doorRotY={doorRotY}
               phase={(room.col * 5 + room.row * 7 + room.floor * 13) * 0.41}
               nightGlow={nightGlow}
+              season={season}
             />
           )}
         </>
@@ -5018,6 +5827,7 @@ const RoomMesh = React.memo(function RoomMesh({
           isFlat={isFlat}
           isHelipad={isHelipad}
           vacant={Boolean(room.vacant)}
+          storefront={isLeaseType}
           rentTier={room.rentTier}
           stackOffset={
             (room.onFire ? 1.05 : 0) +
@@ -5169,7 +5979,14 @@ const RoomMesh = React.memo(function RoomMesh({
     a.rentTier === b.rentTier &&
     a.upgradeLevel === b.upgradeLevel &&
     a.exhibitId === b.exhibitId &&
+    a.builtAtTime === b.builtAtTime &&
     aLit === bLit &&
+    Boolean(prev.forceLit) === Boolean(next.forceLit) &&
+    prev.lightMode === next.lightMode &&
+    prev.windowDressing === next.windowDressing &&
+    prev.lifeStage === next.lifeStage &&
+    Boolean(prev.worn) === Boolean(next.worn) &&
+    prev.season === next.season &&
     prev.isSelected === next.isSelected &&
     prev.isActiveSlice === next.isActiveSlice &&
     prev.cutawayEnabled === next.cutawayEnabled &&
@@ -6100,6 +6917,10 @@ export function RoomModels() {
   const overlayMode = useGameStore((s) => s.overlayMode);
   const floorStats = useGameStore((s) => s.metrics.floorStats);
   const floorLitter = useGameStore((s) => s.metrics.floorLitter);
+  const floorFootfall = useGameStore((s) => s.metrics.floorFootfall);
+  const season = useGameStore((s) => s.metrics.season);
+  const weather = useGameStore((s) => s.metrics.weather);
+  const day = useGameStore((s) => s.day);
   const timeMinutes = useGameStore((s) => s.timeMinutes);
   const plotBounds = useGameStore((s) => s.plotBounds) ?? INITIAL_PLOT_BOUNDS;
   const setSelected = useGameStore((s) => s.setSelected);
@@ -6107,8 +6928,8 @@ export function RoomModels() {
 
   // Quantize nightGlow slightly so rooms don't re-render every frame unnecessarily
   const nightGlow = Math.round(getSkyPalette(timeMinutes).nightGlow * 10) / 10;
-  const dayMinute = ((timeMinutes % 1440) + 1440) % 1440;
-  const isHotelSleepTime = dayMinute >= 1290 || dayMinute < 420;
+  // Whole-minute resolution is plenty for staggered per-room schedules (props stay referentially stable)
+  const dayMinute = Math.floor(((timeMinutes % 1440) + 1440) % 1440);
 
   const handleSelectRoom = useCallback(
     (id: string) => setSelected({ kind: "room", id }),
@@ -6465,6 +7286,20 @@ export function RoomModels() {
 
       {visibleRooms.map((room) => {
         const attract = overlayMode === "zones" ? getAttractiveness(room) : null;
+        const sched = getRoomLightSchedule(room, dayMinute, nightGlow, weather);
+        const isLease = room.type === "mall" || room.type === "foodcourt" || room.type === "commercial";
+        const lifeStage: "movein" | "thriving" | null =
+          room.vacant
+            ? null
+            : room.leasedDay !== undefined && day - room.leasedDay <= 1
+              ? "movein"
+              : isLease && (room.thrivingDays ?? 0) >= 2
+                ? "thriving"
+                : null;
+        const worn =
+          (room.type === "corridor" || room.type === "lobby") &&
+          (floorFootfall?.[room.floor] ?? 0) > 65 &&
+          (floorLitter?.[room.floor] ?? 0) > 25;
         return (
         <RoomMesh
           key={room.id}
@@ -6483,8 +7318,14 @@ export function RoomModels() {
           overlayLabel={attract?.label ?? null}
           overlayRadiant={attract?.radiant ?? false}
           rampFlip={rampFlips.get(room.id) ?? false}
-          isSleeping={isHotelSleepTime && (room.type === "hotel" || room.type === "hotel_single")}
-          nightGlow={nightGlow}
+          isSleeping={sched.sleeping}
+          forceLit={sched.forceLit}
+          lightMode={sched.mode}
+          windowDressing={sched.curtains ? "curtains" : sched.blinds ? "blinds" : null}
+          lifeStage={lifeStage}
+          worn={worn}
+          season={season}
+          nightGlow={sched.glow}
           doorOffset={doorOffsets.get(room.id) ?? 0}
           neighborMask={neighborMasks.get(room.id) ?? 0}
           wallMask={wallMasks.get(room.id) ?? 0}

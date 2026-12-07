@@ -17,7 +17,7 @@
 import React, { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import type { RoomType } from "@/game/types";
+import type { RoomType, Season } from "@/game/types";
 import { getToonMaterial } from "./CartoonMaterials";
 
 export interface RoomLivingPropsInput {
@@ -29,6 +29,8 @@ export interface RoomLivingPropsInput {
   doorRotY: number;
   phase: number;
   nightGlow: number;
+  /** Seasonal accents (winter festive string lights over shop pennants) */
+  season?: Season;
 }
 
 export const LIVING_PROPS_A_TYPES: ReadonlySet<RoomType> = new Set<RoomType>([
@@ -54,6 +56,7 @@ const TRI = new THREE.ConeGeometry(0.5, 1, 3);
 const STAR = new THREE.OctahedronGeometry(0.5, 0);
 // Projector beam: open-ended cone so the additive volume reads as a soft light shaft.
 const BEAM = new THREE.ConeGeometry(0.5, 1, 14, 1, true);
+const PLANE = new THREE.PlaneGeometry(1, 1);
 
 const Y0 = 0.12; // interior floor height used by RoomModels
 
@@ -91,7 +94,15 @@ const M = {
   scoreDigits: basic("#fde047"),
   towGlow: basic("#38bdf8"),
   snow: basic("#ffffff", { transparent: true, opacity: 0.9, depthWrite: false }),
+  digital: basic("#38bdf8"),
+  digitalBand: basic("#f8fafc", { transparent: true, opacity: 0.4, depthWrite: false }),
+  candleFlame: basic("#fde68a"),
+  festive0: basic("#f87171"),
+  festive1: basic("#fde047"),
+  festive2: basic("#4ade80"),
 };
+const FESTIVE = [M.festive0, M.festive1, M.festive2] as const;
+const FESTIVE_BASE = FESTIVE.map((m) => m.color.clone());
 
 // Preallocated colour keys (lerp in place → zero allocations per frame)
 const C = {
@@ -115,6 +126,9 @@ const C = {
   towB: new THREE.Color("#bae6fd"),
   candleA: new THREE.Color("#f59e0b"),
   candleB: new THREE.Color("#fde68a"),
+  digA: new THREE.Color("#7c3aed"),
+  digB: new THREE.Color("#22d3ee"),
+  digC: new THREE.Color("#f472b6"),
 };
 const CRT_CYCLE: readonly THREE.Color[] = [
   new THREE.Color("#22d3ee"),
@@ -182,6 +196,21 @@ function tickShared(t: number, nightGlow: number) {
 
   // Ski tow handle
   M.towGlow.color.copy(C.towA).lerp(C.towB, 0.5 + 0.5 * Math.sin(t * 6));
+
+  // Mall digital ad screen: slow hue drift between promo scenes + pulsing scan band
+  const dPhase = (t * 0.18) % 2;
+  if (dPhase < 1) M.digital.color.copy(C.digA).lerp(C.digB, 0.5 - 0.5 * Math.cos(dPhase * Math.PI));
+  else M.digital.color.copy(C.digB).lerp(C.digC, 0.5 - 0.5 * Math.cos((dPhase - 1) * Math.PI));
+  M.digital.color.multiplyScalar((0.86 + 0.14 * Math.sin(t * 3.4)) * g);
+  M.digitalBand.opacity = 0.18 + 0.24 * (0.5 + 0.5 * Math.sin(t * 5.1));
+
+  // Restaurant candle flame colour flicker
+  M.candleFlame.color.copy(C.candleA).lerp(C.candleB, 0.55 + 0.45 * Math.sin(t * 17) * Math.sin(t * 6.3));
+
+  // Winter festive bulbs twinkle
+  for (let i = 0; i < FESTIVE.length; i++) {
+    FESTIVE[i].color.copy(FESTIVE_BASE[i]).multiplyScalar(0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 3 + i * 2.1)));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -218,7 +247,7 @@ const toon = getToonMaterial;
 // ---------------------------------------------------------------------------
 const PENNANT_COLORS = ["#f43f5e", "#facc15", "#38bdf8"] as const;
 
-function MallProps({ innerW, innerD, wallH, phase, variant }: PropsCore) {
+function MallProps({ innerW, innerD, wallH, phase, variant, season }: PropsCore) {
   const spinRef = useRef<THREE.Group>(null);
   const ringRef = useRef<THREE.Mesh>(null);
   const cashierRef = useRef<THREE.Group>(null);
@@ -246,9 +275,33 @@ function MallProps({ innerW, innerD, wallH, phase, variant }: PropsCore) {
   const counterZ = -innerD * 0.24;
   const cashierZ = Math.max(-innerD / 2 + 0.22, counterZ - 0.42);
   const flagY = Math.max(1.2, Math.min(wallH - 0.18, 2.3));
+  const screenW = Math.min(innerW * 0.32, 1.1);
+  const screenY = Math.max(0.9, Math.min(wallH - 0.45, 1.55));
 
   return (
     <group>
+      {/* Animated digital promo screen on the back wall */}
+      <group position={[innerW * 0.26, screenY, -innerD / 2 + 0.17]}>
+        <Part m={toon("#0f172a")} s={[screenW + 0.08, 0.52, 0.05]} />
+        <Part g={PLANE} m={M.digital} p={[0, 0, 0.027]} s={[screenW, 0.44, 1]} />
+        <Part g={PLANE} m={M.digitalBand} p={[-screenW * 0.1, 0.08, 0.029]} s={[screenW * 0.7, 0.07, 1]} />
+        <Part g={PLANE} m={M.digitalBand} p={[screenW * 0.12, -0.1, 0.029]} s={[screenW * 0.5, 0.05, 1]} />
+      </group>
+
+      {/* Winter: festive twinkling string lights along the pennant line */}
+      {season === "winter" &&
+        Array.from({ length: 7 }, (_, i) => {
+          const u = i / 6;
+          return (
+            <Part
+              key={`fest-${i}`}
+              g={SPH}
+              m={FESTIVE[i % 3]}
+              p={[(u - 0.5) * innerW * 0.7, flagY - 0.04 - Math.sin(u * Math.PI) * 0.06, innerD * 0.05 + 0.04]}
+              s={0.07}
+            />
+          );
+        })}
       {/* Boutique turntable */}
       <group position={[innerW * 0.1, Y0, innerD * 0.12]}>
         <Part g={CYL} m={toon("#f8fafc")} p={[0, 0.04, 0]} s={[0.62, 0.08, 0.62]} />
@@ -313,6 +366,7 @@ function KitchenProps({ type, innerW, innerD, wallH, phase }: PropsCore) {
   const steamRefs = useRef<Array<THREE.Mesh | null>>([]);
   const signRef = useRef<THREE.Group>(null);
   const haloRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const candleRefs = useRef<Array<THREE.Mesh | null>>([]);
 
   const chefX = isHotel ? innerW * 0.37 : -innerW * 0.12;
   const chefZ = isHotel ? -innerD / 2 + 0.32 : -innerD / 2 + 0.2;
@@ -352,6 +406,12 @@ function KitchenProps({ type, innerW, innerD, wallH, phase }: PropsCore) {
     for (let i = 0; i < 3; i++) {
       const h = haloRefs.current[i];
       if (h) h.scale.setScalar(0.24 + Math.sin(t * 11 + i * 2.1) * 0.025 + Math.sin(t * 4.3 + i) * 0.02);
+      const c = candleRefs.current[i];
+      if (c) {
+        const f = 0.85 + Math.sin(t * 19 + i * 1.7) * 0.12 + Math.sin(t * 31 + i) * 0.06;
+        c.scale.set(0.035 * (1.05 - (f - 0.85)), 0.09 * f, 0.035);
+        c.rotation.z = Math.sin(t * 7.3 + i * 2.4) * 0.12;
+      }
     }
   });
 
@@ -427,6 +487,22 @@ function KitchenProps({ type, innerW, innerD, wallH, phase }: PropsCore) {
             p={[innerW * fx, Y0 + 0.86, innerD * fz]}
             s={0.24}
           />
+        ))}
+      {/* Flickering candle flames (per-room phase so tables never flicker in unison) */}
+      {isHotel &&
+        RESTAURANT_TABLES.map(([fx, fz], i) => (
+          <group key={`cd-${i}`} position={[innerW * fx, Y0 + 0.72, innerD * fz]}>
+            <Part g={CYL} m={toon("#fef3c7")} p={[0, 0.05, 0]} s={[0.04, 0.1, 0.04]} />
+            <Part
+              ref={(el) => {
+                candleRefs.current[i] = el;
+              }}
+              g={CONE}
+              m={M.candleFlame}
+              p={[0, 0.15, 0]}
+              s={[0.035, 0.09, 0.035]}
+            />
+          </group>
         ))}
     </group>
   );
@@ -849,9 +925,10 @@ export const RoomLivingPropsA = React.memo(function RoomLivingPropsA({
   doorRotY,
   phase,
   nightGlow,
+  season,
 }: RoomLivingPropsInput) {
   if (!LIVING_PROPS_A_TYPES.has(type)) return null;
-  const core: PropsCore = { type, variant, innerW, innerD, wallH, phase };
+  const core: PropsCore = { type, variant, innerW, innerD, wallH, phase, season };
   return (
     <group rotation={[0, doorRotY, 0]}>
       <SharedTicker nightGlow={nightGlow} />

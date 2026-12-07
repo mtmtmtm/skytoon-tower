@@ -1057,6 +1057,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           ? "lobby"
           : s.activeTool;
       const created = makeRoom(resolvedType, floor, col, row, s.buildRotation);
+      created.builtAtTime = Date.now();
       if (resolvedType === "door") {
         const b = s.plotBounds ?? INITIAL_PLOT_BOUNDS;
         const rotDir = rotationToDir(s.buildRotation);

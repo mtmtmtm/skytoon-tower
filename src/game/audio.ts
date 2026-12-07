@@ -1,4 +1,4 @@
-import type { SoundEvent } from "./types";
+import type { SoundEvent, SoundscapeContext } from "./types";
 
 type AudioContextCtor = typeof AudioContext;
 
@@ -1567,4 +1567,233 @@ export function playBreakdownAlert(muted: boolean, masterVolume = 1): void {
       filterFreq: 1600,
     });
   });
+}
+
+// ---------------------------------------------------------------------------
+// Camera-Responsive Diegetic Soundscape (zero per-frame node allocations)
+// ---------------------------------------------------------------------------
+interface DiegeticSoundscapeNodes {
+  ctx: AudioContext;
+  masterGain: GainNode;
+  windSource: AudioBufferSourceNode;
+  windFilter: BiquadFilterNode;
+  windGain: GainNode;
+  crowdSource: AudioBufferSourceNode;
+  crowdFilter: BiquadFilterNode;
+  crowdGain: GainNode;
+  rainSource: AudioBufferSourceNode;
+  rainFilter: BiquadFilterNode;
+  rainGain: GainNode;
+  metroOsc: OscillatorNode;
+  metroGain: GainNode;
+}
+
+let diegeticNodes: DiegeticSoundscapeNodes | null = null;
+let lastStagePluckMs = 0;
+let stageNoteIdx = 0;
+const STAGE_PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5] as const;
+
+function createLoopedNoiseBuffer(ctx: AudioContext, durationSec: number, pink: boolean): AudioBuffer {
+  const sampleRate = ctx.sampleRate || 44100;
+  const len = Math.max(256, Math.floor(sampleRate * durationSec));
+  const buffer = ctx.createBuffer(1, len, sampleRate);
+  const data = buffer.getChannelData(0);
+  let acc = 0;
+  for (let i = 0; i < len; i++) {
+    const white = Math.random() * 2 - 1;
+    if (pink) {
+      acc = acc * 0.94 + white * 0.18;
+      data[i] = Math.max(-1, Math.min(1, acc));
+    } else {
+      data[i] = white * 0.65;
+    }
+  }
+  return buffer;
+}
+
+export function stopDiegeticSoundscape(): void {
+  const nodes = diegeticNodes;
+  diegeticNodes = null;
+  if (!nodes) return;
+  const stopSafe = (n?: { stop?: () => void; disconnect?: () => void }) => {
+    try { n?.stop?.(); } catch { /* ignore */ }
+    try { n?.disconnect?.(); } catch { /* ignore */ }
+  };
+  stopSafe(nodes.windSource);
+  stopSafe(nodes.crowdSource);
+  stopSafe(nodes.rainSource);
+  stopSafe(nodes.metroOsc);
+  stopSafe(nodes.windFilter);
+  stopSafe(nodes.crowdFilter);
+  stopSafe(nodes.rainFilter);
+  stopSafe(nodes.windGain);
+  stopSafe(nodes.crowdGain);
+  stopSafe(nodes.rainGain);
+  stopSafe(nodes.metroGain);
+  stopSafe(nodes.masterGain);
+}
+
+/**
+ * Smoothly adapts the ambient soundscape to camera zoom, viewed floor, footfall, metro proximity,
+ * active live stages, and indoor-vs-outdoor rain acoustics. Called at ~4 Hz from TowerScene.
+ */
+export function updateDiegeticSoundscape(
+  sc: SoundscapeContext,
+  enabled: boolean,
+  muted: boolean,
+  volume = 0.85,
+): void {
+  const safeVol = Math.max(0, Math.min(1, volume));
+  if (!enabled || muted || safeVol <= 0.01) {
+    if (diegeticNodes) stopDiegeticSoundscape();
+    return;
+  }
+
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state !== "running") return;
+
+  if (!diegeticNodes || diegeticNodes.ctx !== ctx) {
+    stopDiegeticSoundscape();
+    try {
+      const masterGain = ctx.createGain();
+      masterGain.gain.setValueAtTime(0.0001, ctx.currentTime ?? 0);
+      masterGain.connect(ctx.destination);
+
+      const pinkBuf = createLoopedNoiseBuffer(ctx, 2.2, true);
+      const whiteBuf = createLoopedNoiseBuffer(ctx, 1.8, false);
+
+      const windSource = ctx.createBufferSource();
+      windSource.buffer = pinkBuf;
+      windSource.loop = true;
+      const windFilter = ctx.createBiquadFilter();
+      windFilter.type = "lowpass";
+      windFilter.frequency.setValueAtTime(340, ctx.currentTime ?? 0);
+      const windGain = ctx.createGain();
+      windGain.gain.setValueAtTime(0.0001, ctx.currentTime ?? 0);
+      windSource.connect(windFilter);
+      windFilter.connect(windGain);
+      windGain.connect(masterGain);
+      windSource.start();
+
+      const crowdSource = ctx.createBufferSource();
+      crowdSource.buffer = whiteBuf;
+      crowdSource.loop = true;
+      const crowdFilter = ctx.createBiquadFilter();
+      crowdFilter.type = "bandpass";
+      crowdFilter.frequency.setValueAtTime(920, ctx.currentTime ?? 0);
+      crowdFilter.Q.setValueAtTime(1.5, ctx.currentTime ?? 0);
+      const crowdGain = ctx.createGain();
+      crowdGain.gain.setValueAtTime(0.0001, ctx.currentTime ?? 0);
+      crowdSource.connect(crowdFilter);
+      crowdFilter.connect(crowdGain);
+      crowdGain.connect(masterGain);
+      crowdSource.start();
+
+      const rainSource = ctx.createBufferSource();
+      rainSource.buffer = whiteBuf;
+      rainSource.loop = true;
+      const rainFilter = ctx.createBiquadFilter();
+      rainFilter.type = "bandpass";
+      rainFilter.frequency.setValueAtTime(2200, ctx.currentTime ?? 0);
+      rainFilter.Q.setValueAtTime(0.85, ctx.currentTime ?? 0);
+      const rainGain = ctx.createGain();
+      rainGain.gain.setValueAtTime(0.0001, ctx.currentTime ?? 0);
+      rainSource.connect(rainFilter);
+      rainFilter.connect(rainGain);
+      rainGain.connect(masterGain);
+      rainSource.start();
+
+      const metroOsc = ctx.createOscillator();
+      metroOsc.type = "triangle";
+      metroOsc.frequency.setValueAtTime(58, ctx.currentTime ?? 0);
+      const metroGain = ctx.createGain();
+      metroGain.gain.setValueAtTime(0.0001, ctx.currentTime ?? 0);
+      metroOsc.connect(metroGain);
+      metroGain.connect(masterGain);
+      metroOsc.start();
+
+      diegeticNodes = {
+        ctx,
+        masterGain,
+        windSource,
+        windFilter,
+        windGain,
+        crowdSource,
+        crowdFilter,
+        crowdGain,
+        rainSource,
+        rainFilter,
+        rainGain,
+        metroOsc,
+        metroGain,
+      };
+    } catch {
+      stopDiegeticSoundscape();
+      return;
+    }
+  }
+
+  const n = diegeticNodes;
+  if (!n) return;
+  const now = ctx.currentTime ?? 0;
+  const ramp = (param: AudioParam, value: number) => {
+    try {
+      if (typeof param.setTargetAtTime === "function") {
+        param.setTargetAtTime(Math.max(0.0001, value), now, 0.25);
+      } else {
+        param.setValueAtTime(Math.max(0.0001, value), now);
+      }
+    } catch {
+      // Ignore on minimal mocks
+    }
+  };
+
+  // Zoom factor: 0 = intimate close-up (<=24), 1 = wide skyline view (>=95)
+  const zoomOut = Math.max(0, Math.min(1, (sc.camDist - 24) / 72));
+  const closeUp = 1 - zoomOut;
+  const nightDuck = sc.hour >= 23 || sc.hour < 6 ? 0.35 : 1.0;
+
+  // 1. High-altitude city wind swells when zoomed out
+  const windLevel = (0.006 + zoomOut * 0.024) * (sc.weather === "rainy" ? 1.25 : 1);
+  ramp(n.windGain.gain, windLevel);
+  ramp(n.windFilter.frequency, 260 + zoomOut * 280);
+
+  // 2. Warm mall crowd murmur & café ambience rises when zoomed into busy daytime floors
+  const footNorm = Math.max(0, Math.min(1, sc.mallFootfall / 85));
+  const crowdLevel = closeUp * footNorm * (sc.hasCafe ? 0.024 : 0.017) * nightDuck;
+  ramp(n.crowdGain.gain, crowdLevel);
+  ramp(n.crowdFilter.frequency, sc.hasCafe ? 1120 : 880);
+
+  // 3. Rain patter outdoors -> warm low-passed rain-on-glass when zoomed inside cutaway
+  const isIndoors = sc.cutawayEnabled && closeUp > 0.35;
+  const rainLevel = sc.weather === "rainy" ? (isIndoors ? 0.014 : 0.026) : 0.0001;
+  ramp(n.rainGain.gain, rainLevel);
+  ramp(n.rainFilter.frequency, isIndoors ? 680 : 2350);
+
+  // 4. Subterranean B1/B2 metro hum
+  const metroLevel = sc.nearMetro && closeUp > 0.2 ? 0.018 * closeUp : 0.0001;
+  ramp(n.metroGain.gain, metroLevel);
+
+  ramp(n.masterGain.gain, safeVol * 0.9);
+
+  // 5. Occasional gentle pentatonic piano shimmer near an active 6x2 Live Stage
+  const perfNow = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (sc.hasActiveStage && closeUp > 0.42 && nightDuck > 0.5 && perfNow - lastStagePluckMs > 2800) {
+    lastStagePluckMs = perfNow;
+    const freq = STAGE_PENTATONIC[stageNoteIdx % STAGE_PENTATONIC.length];
+    stageNoteIdx++;
+    try {
+      playTone(ctx, {
+        type: "triangle",
+        freqStart: freq,
+        startTime: now + 0.02,
+        duration: 0.45,
+        peakGain: 0.018 * safeVol * closeUp,
+        attack: 0.012,
+        filterFreq: 1800,
+      });
+    } catch {
+      // Ignore on minimal mocks
+    }
+  }
 }

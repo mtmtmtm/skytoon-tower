@@ -17,7 +17,7 @@
 import React, { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import type { RoomType } from "@/game/types";
+import type { RoomType, Season } from "@/game/types";
 import { getToonMaterial } from "./CartoonMaterials";
 
 export interface RoomLivingPropsInput {
@@ -29,6 +29,8 @@ export interface RoomLivingPropsInput {
   doorRotY: number;
   phase: number;
   nightGlow: number;
+  /** Seasonal accents (garden butterflies → autumn moths / winter rest) */
+  season?: Season;
 }
 
 export const LIVING_PROPS_B_TYPES: ReadonlySet<RoomType> = new Set<RoomType>([
@@ -108,6 +110,8 @@ const M = {
   sunAmber: additive("#f59e0b", 0.14),
   lantern: basic("#fde047"),
   pond: basic("#5eead4", { transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }),
+  caustic: additive("#bae6fd", 0.16),
+  glint: basic("#ffffff", { transparent: true, opacity: 0.8, depthWrite: false }),
 };
 
 const C = {
@@ -145,6 +149,8 @@ function tickShared(t: number) {
   M.pond.opacity = 0.32 + 0.18 * Math.sin(t * 1.45);
   M.surgical.opacity = 0.32 + 0.16 * Math.sin(t * 1.15);
   M.windowGlow.opacity = 0.07 + 0.04 * Math.sin(t * 0.6);
+  M.caustic.opacity = 0.1 + 0.07 * (0.5 + 0.5 * Math.sin(t * 2.3) * Math.sin(t * 1.1 + 0.7));
+  M.glint.opacity = 0.35 + 0.5 * Math.max(0, Math.sin(t * 4.7));
 
   const flick = 0.82 + 0.18 * Math.sin(t * 13);
   M.tvWarm.color.copy(C.tvWarm).multiplyScalar(flick);
@@ -312,6 +318,9 @@ function PoolProps({ innerW, innerD, phase, variant }: PropsCore) {
   const bub0 = useRef<THREE.Mesh>(null);
   const bub1 = useRef<THREE.Mesh>(null);
   const bub2 = useRef<THREE.Mesh>(null);
+  const causticA = useRef<THREE.Mesh>(null);
+  const causticB = useRef<THREE.Mesh>(null);
+  const glintRefs = useRef<Array<THREE.Mesh | null>>([]);
 
   const cx = -innerW * 0.08;
   const ampX = innerW * 0.16;
@@ -348,6 +357,24 @@ function PoolProps({ innerW, innerD, phase, variant }: PropsCore) {
     if (bub0.current) setRise(bub0.current, t, 0, jx, jz, 0.26, 0.55, 0.08);
     if (bub1.current) setRise(bub1.current, t, 1, jx + 0.08, jz - 0.06, 0.26, 0.5, 0.06);
     if (bub2.current) setRise(bub2.current, t, 2, jx - 0.06, jz + 0.05, 0.26, 0.6, 0.07);
+    // Shimmering water caustics: two counter-drifting light sheets + twinkling glints
+    const ca = causticA.current;
+    if (ca) {
+      ca.rotation.z = t * 0.12;
+      ca.scale.set(innerW * (0.5 + Math.sin(t * 0.9) * 0.04), innerD * (0.46 + Math.cos(t * 0.7) * 0.04), 1);
+    }
+    const cb = causticB.current;
+    if (cb) {
+      cb.rotation.z = -t * 0.09 + 0.8;
+      cb.position.x = cx + Math.sin(t * 0.5) * innerW * 0.05;
+    }
+    for (let i = 0; i < 4; i++) {
+      const g = glintRefs.current[i];
+      if (!g) continue;
+      const k = fract(t * 0.6 + i * 0.27);
+      g.position.set(cx + Math.sin(i * 2.3 + Math.floor(t * 0.6 + i * 0.27) * 1.7) * innerW * 0.2, 0.245, Math.cos(i * 1.9 + Math.floor(t * 0.6 + i * 0.27) * 2.3) * innerD * 0.18);
+      g.scale.setScalar(0.05 * Math.sin(k * Math.PI));
+    }
   });
 
   return (
@@ -366,6 +393,21 @@ function PoolProps({ innerW, innerD, phase, variant }: PropsCore) {
       <Part ref={rip0} g={TORUS} m={M.ripple} p={[cx, 0.24, 0]} r={[Math.PI / 2, 0, 0]} />
       <Part ref={rip1} g={TORUS} m={M.ripple} p={[cx - innerW * 0.1, 0.24, innerD * 0.1]} r={[Math.PI / 2, 0, 0]} />
       <Part ref={rip2} g={TORUS} m={M.ripple} p={[cx + innerW * 0.08, 0.24, -innerD * 0.1]} r={[Math.PI / 2, 0, 0]} />
+
+      <Part ref={causticA} g={PLANE} m={M.caustic} p={[cx, 0.232, 0]} r={[-Math.PI / 2, 0, 0]} s={[innerW * 0.5, innerD * 0.46, 1]} />
+      <Part ref={causticB} g={PLANE} m={M.caustic} p={[cx, 0.236, 0]} r={[-Math.PI / 2, 0, 0.8]} s={[innerW * 0.34, innerD * 0.3, 1]} />
+      {[0, 1, 2, 3].map((i) => (
+        <Part
+          key={`gl-${i}`}
+          ref={(el) => {
+            glintRefs.current[i] = el;
+          }}
+          g={SPH}
+          m={M.glint}
+          p={[cx, 0.245, 0]}
+          s={0.001}
+        />
+      ))}
 
       <Part ref={bub0} g={SPH} m={M.bubble} p={[jx, 0.4, jz]} s={0.06} />
       <Part ref={bub1} g={SPH} m={M.bubble} p={[jx, 0.5, jz]} s={0.05} />
@@ -716,7 +758,14 @@ function HousekeepingProps({ innerW, innerD, phase, variant }: PropsCore) {
 // ---------------------------------------------------------------------------
 // GARDEN — flapping butterflies around the canopy + a zen-pond ring
 // ---------------------------------------------------------------------------
-function GardenProps({ phase, variant }: PropsCore) {
+const BUTTERFLY_WINGS: Record<Season, [string, string, string, string]> = {
+  spring: ["#fde047", "#facc15", "#fb7185", "#f472b6"],
+  summer: ["#fde047", "#facc15", "#38bdf8", "#60a5fa"],
+  autumn: ["#f59e0b", "#d97706", "#ea580c", "#c2410c"],
+  winter: ["#e2e8f0", "#f8fafc", "#e2e8f0", "#f8fafc"],
+};
+
+function GardenProps({ phase, variant, season = "spring" }: PropsCore) {
   const buttA = useRef<THREE.Group>(null);
   const wingAL = useRef<THREE.Group>(null);
   const wingAR = useRef<THREE.Group>(null);
@@ -743,22 +792,23 @@ function GardenProps({ phase, variant }: PropsCore) {
 
   return (
     <group>
-      <group ref={buttA}>
-        <Part g={SPH} m={toon("#1e293b")} s={0.06} />
-        <group ref={wingAL}>
-          <Part m={toon("#fde047")} p={[-0.09, 0, 0]} s={[0.16, 0.022, 0.11]} />
+      {/* Winter: butterflies rest — a pair of drifting snow motes keeps the garden alive */}
+      <group ref={buttA} scale={season === "winter" ? 0.55 : 1}>
+        <Part g={SPH} m={toon(season === "winter" ? "#f8fafc" : "#1e293b")} s={0.06} />
+        <group ref={wingAL} visible={season !== "winter"}>
+          <Part m={toon(BUTTERFLY_WINGS[season][0])} p={[-0.09, 0, 0]} s={[0.16, 0.022, 0.11]} />
         </group>
-        <group ref={wingAR}>
-          <Part m={toon("#facc15")} p={[0.09, 0, 0]} s={[0.16, 0.022, 0.11]} />
+        <group ref={wingAR} visible={season !== "winter"}>
+          <Part m={toon(BUTTERFLY_WINGS[season][1])} p={[0.09, 0, 0]} s={[0.16, 0.022, 0.11]} />
         </group>
       </group>
-      <group ref={buttB}>
-        <Part g={SPH} m={toon("#1e293b")} s={0.055} />
-        <group ref={wingBL}>
-          <Part m={toon("#fb7185")} p={[-0.08, 0, 0]} s={[0.15, 0.02, 0.1]} />
+      <group ref={buttB} scale={season === "winter" ? 0.55 : 1}>
+        <Part g={SPH} m={toon(season === "winter" ? "#f8fafc" : "#1e293b")} s={0.055} />
+        <group ref={wingBL} visible={season !== "winter"}>
+          <Part m={toon(BUTTERFLY_WINGS[season][2])} p={[-0.08, 0, 0]} s={[0.15, 0.02, 0.1]} />
         </group>
-        <group ref={wingBR}>
-          <Part m={toon("#f472b6")} p={[0.08, 0, 0]} s={[0.15, 0.02, 0.1]} />
+        <group ref={wingBR} visible={season !== "winter"}>
+          <Part m={toon(BUTTERFLY_WINGS[season][3])} p={[0.08, 0, 0]} s={[0.15, 0.02, 0.1]} />
         </group>
       </group>
       <Part ref={pondRef} g={TORUS} m={M.pond} p={[-treeX * 0.35, 0.18, 0.38]} r={[Math.PI / 2, 0, 0]} s={0.36} />
@@ -858,9 +908,10 @@ export const RoomLivingPropsB = React.memo(function RoomLivingPropsB({
   doorRotY,
   phase,
   nightGlow,
+  season,
 }: RoomLivingPropsInput) {
   if (!LIVING_PROPS_B_TYPES.has(type)) return null;
-  const core: PropsCore = { type, variant, innerW, innerD, wallH, phase, nightGlow };
+  const core: PropsCore = { type, variant, innerW, innerD, wallH, phase, nightGlow, season };
   return (
     <group rotation={[0, doorRotY, 0]}>
       <SharedTicker />

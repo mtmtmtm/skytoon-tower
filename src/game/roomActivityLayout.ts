@@ -1,5 +1,5 @@
 import { FLOOR_HEIGHT, TILE_SIZE, colToWorldX, rowToWorldZ } from "./constants";
-import type { Language, PersonRole, RoomInstance, RoomType } from "./types";
+import type { Language, PersonRole, RoomInstance, RoomType, WeatherType } from "./types";
 
 export type RoomActivityKind =
   | "office_typing"
@@ -272,6 +272,8 @@ export function computeRoomActivityPose(
   phaseSeed: number,
   timeMinutes: number,
   personRole?: PersonRole,
+  bodyScale?: number,
+  weather?: WeatherType,
 ): RoomActivityPose {
   const slot = Math.max(0, Math.floor(slotIndex));
   const count = Math.max(1, Math.floor(totalInRoom), slot + 1);
@@ -293,6 +295,7 @@ export function computeRoomActivityPose(
   const kind = activity(room.type, slot, timeMinutes, personRole);
   const t = elapsedSec;
   const phase = t + phaseSeed;
+  const dayMinute = ((timeMinutes % 1440) + 1440) % 1440;
 
   // Deterministic fallback grid for overflow occupants beyond primary furniture slots
   const columns = Math.ceil(Math.sqrt((count * w) / d));
@@ -342,6 +345,20 @@ export function computeRoomActivityPose(
       // Subtle head glance between screen and notes
       hy = Math.sin(phase * 0.35) * 0.09;
       hp = 0.06;
+      // Mid-afternoon stretch (around 15:00) — arms lift, torso stays upright
+      if (dayMinute >= 880 && dayMinute <= 940) {
+        const stretch = intermittentPulse(phase + 1.1, 8.2, 0.26);
+        la = (-0.88 + tap) * (1 - stretch) + -1.65 * stretch;
+        ra = (-0.88 - tap) * (1 - stretch) + -1.6 * stretch;
+        hp = 0.06 * (1 - stretch) + -0.18 * stretch;
+        hy *= 1 - stretch;
+      } else if (dayMinute >= 1080) {
+        // After 18:00, a slight forward slump. bodyRoll stays 0 so desks never sway.
+        pitch = 0.1;
+        hp += 0.08;
+        la += 0.16;
+        ra += 0.16;
+      }
       break;
     }
 
@@ -469,12 +486,22 @@ export function computeRoomActivityPose(
       yaw = seat.yaw;
       seated = true;
       y = 0.30;
-      // Calm dining: hands resting comfortably at table, raising fork/cup smoothly once every ~4.4s
-      const bite = intermittentPulse(phase, 4.4, 0.32);
-      la = -0.78;
-      ra = -0.76 - bite * 0.46;
-      hp = 0.06 - bite * 0.08;
-      hy = Math.sin(phase * 0.32) * 0.12;
+      // Calm dining: hands resting at the table, raising a fork/cup on a short beat.
+      // Rainy weather slows the sip and lets café guests linger a little longer.
+      const rainyLinger = weather === "rainy";
+      const bite = intermittentPulse(phase, rainyLinger ? 6.6 : 4.4, rainyLinger ? 0.46 : 0.32);
+      if (rainyLinger) {
+        la = -0.62;
+        ra = -0.55 - bite * 0.62;
+        hp = 0.02 - bite * 0.1;
+        hy = Math.sin(phase * 0.18) * 0.18;
+        pitch = 0.035;
+      } else {
+        la = -0.78;
+        ra = -0.76 - bite * 0.46;
+        hp = 0.06 - bite * 0.08;
+        hy = Math.sin(phase * 0.32) * 0.12;
+      }
       break;
     }
 
@@ -1187,6 +1214,23 @@ export function computeRoomActivityPose(
       if (isRotated) yaw += Math.PI / 2;
       break;
     }
+  }
+
+  // Occasional head-glance fidget while feet are planted. Never touches legs or bodyRoll.
+  if (ll === 0 && rl === 0 && Math.abs(pitch) < 1.2) {
+    const glance = intermittentPulse(phase + slot * 1.37, 7.6, 0.18);
+    if (glance > 0) hy += (slot % 2 === 0 ? 0.12 : -0.12) * glance;
+  }
+
+  // Shorter guests reach a little less and sit a touch lower; scale 1 matches the unscaled pose.
+  const stature = bodyScale ?? 1;
+  if (stature !== 1) {
+    const reach = 0.84 + 0.16 * stature;
+    la *= reach;
+    ra *= reach;
+    laz *= reach;
+    raz *= reach;
+    if (seated) y += (stature - 1) * 0.05;
   }
 
   x = clamp(x, -w * 0.4, w * 0.4);

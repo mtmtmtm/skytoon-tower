@@ -227,6 +227,11 @@ export interface RoomInstance {
   onFire?: boolean; // Active SimTower fire emergency
   fireProgress?: number; // 0..100 fire intensity (firefighters drain to 0)
   metroTrainTimer?: number; // >0 shows animated subway train docked at B2 Metro Station
+  metroPendingReleases?: number; // Staggered wave of alighting metro passengers releasing over 7.5s
+  metroReleaseAccum?: number;
+  builtAtTime?: number; // Timestamp (ms) when room was built for 2.2s construction pop-in animation
+  leasedDay?: number; // Game day when room finished leasing (drives day-1 move-in crates & thriving tenure)
+  thrivingDays?: number; // Days of healthy occupancy (drives thriving decor/signs)
   salePrice?: number; // Upfront sale price earned when a residential condo flat was sold
 }
 
@@ -286,6 +291,21 @@ export interface RouteStep {
   isEscalator?: boolean;
 }
 
+export type CarryPropType = "none" | "briefcase" | "coffee" | "bag" | "suitcase" | "umbrella";
+export type SocialBubbleKind = "chat" | "laugh" | "heart" | "music" | "coffee" | "zzz";
+
+export interface SoundscapeContext {
+  camDist: number;
+  focusFloor: number;
+  cutawayEnabled: boolean;
+  weather: WeatherType;
+  hour: number;
+  mallFootfall: number;
+  hasActiveStage: boolean;
+  nearMetro: boolean;
+  hasCafe: boolean;
+}
+
 export interface PersonAgent {
   id: string;
   role: PersonRole;
@@ -306,6 +326,13 @@ export interface PersonAgent {
   shirtColor: string;
   pantsColor: string;
   skinColor: string;
+  bodyScale?: number; // 0.72 kid, 0.88 teen, 1.0 adult, 0.94 senior
+  carryProp?: CarryPropType; // Contextual hand/weather prop (briefcase, coffee, bag, suitcase, umbrella)
+  pairId?: string | null; // Paired walking buddy ID (coworkers at lunch, shoppers arriving together)
+  pairOffset?: number; // Side-by-side corridor offset when walking in a pair (-0.16 or +0.16)
+  microPauseTimer?: number; // Brief organic hesitation/window-browse pause timer (seconds)
+  socialBubble?: SocialBubbleKind | null; // Positive social micro-bubble
+  socialBubbleTimer?: number;
   ridingCarId: string | null;
   waitingShaftId: string | null;
   queueIndex: number; // 0 = front of line, 1 = 2nd in line, -1 = not queuing
@@ -317,6 +344,8 @@ export interface PersonAgent {
   laneOffset?: number; // Personal off-center corridor lane offset in tiles (-0.28..+0.28)
   lunchDoneDay?: number; // Day an office worker already took lunch break
   breakfastDoneDay?: number; // Day a hotel guest already went for morning breakfast
+  afterWorkDoneDay?: number; // Day an office worker stopped for 17:30 happy hour / stage show
+  crossSectorDoneDay?: number; // Day an agent did a cross-sector visit (hotel->conference, exec->hotel restaurant)
   hotelCheckoutPending?: boolean; // Hotel guest leaving tower after breakfast
   route: RouteStep[];
 }
@@ -325,7 +354,7 @@ export interface CarAgent {
   id: string;
   color: string;
   style: "sedan" | "hatch" | "van" | "taxi";
-  state: "arriving" | "parking" | "parked" | "leaving";
+  state: "arriving" | "parking" | "parked" | "leaving" | "curb_dropoff";
   x: number; // world X
   y: number; // world Y
   z: number; // world Z
@@ -337,6 +366,8 @@ export interface CarAgent {
   slotIndex: number; // 0 inside 1x1 carpark
   ownerPersonId: string | null;
   progress: number; // 0..1 interpolation along ramp/road
+  curbTimer?: number; // Pause seconds at main entrance curb while releasing passengers
+  curbDropped?: boolean; // Whether curb drop-off passengers were already released
   roadPath?: Array<{ floor: number; col: number; row: number }>;
   exitRoadPath?: Array<{ floor: number; col: number; row: number }>;
   blockedSeconds?: number;

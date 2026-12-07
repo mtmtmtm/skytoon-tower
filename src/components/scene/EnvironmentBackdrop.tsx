@@ -1160,6 +1160,256 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
         <mesh geometry={ORB_GEOM} material={mats.moonHalo} scale={4.4} />
       </group>
       <points ref={starsRef} geometry={starGeom} material={mats.star} visible={false} frustumCulled={false} />
+
+      {/* === 9. LIVING SIDEWALK PASSERSBY & PLAZA PIGEONS (4 instanced draw calls total) === */}
+      <SidewalkAndPlazaLife3D entranceX={entranceX} frontZ={frame.maxZ} minX={frame.minX} maxX={frame.maxX} />
+    </group>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Living Street: 36 Cosmetic Sidewalk Passersby (umbrellas in rain + lively-mall curiosity)
+// + 32 Plaza Pigeons that peck & flutter upward when commuters pass nearby!
+// ---------------------------------------------------------------------------
+const SIDEWALK_COUNT = 36;
+const PIGEON_COUNT = 32;
+const SW_BODY_GEOM = new THREE.CapsuleGeometry(0.14, 0.34, 4, 8);
+const SW_HEAD_GEOM = new THREE.SphereGeometry(0.13, 8, 6);
+const SW_UMBRELLA_GEOM = new THREE.ConeGeometry(0.42, 0.16, 8);
+const PIGEON_BODY_GEOM = new THREE.SphereGeometry(0.09, 6, 5);
+const _swDummy = new THREE.Object3D();
+const _swColor = new THREE.Color();
+
+const SIDEWALK_SHIRTS = [
+  "#38bdf8", "#f472b6", "#fb923c", "#a78bfa", "#34d399", "#fbbf24", "#f87171", "#60a5fa",
+];
+const SIDEWALK_UMBRELLAS = ["#ef4444", "#3b82f6", "#facc15", "#ec4899", "#14b8a6", "#f8fafc"];
+
+const SidewalkAndPlazaLife3D = React.memo(function SidewalkAndPlazaLife3D({
+  entranceX,
+  frontZ,
+  minX,
+  maxX,
+}: {
+  entranceX: number;
+  frontZ: number;
+  minX: number;
+  maxX: number;
+}) {
+  const bodyRef = useRef<THREE.InstancedMesh | null>(null);
+  const headRef = useRef<THREE.InstancedMesh | null>(null);
+  const umbrellaRef = useRef<THREE.InstancedMesh | null>(null);
+  const pigeonRef = useRef<THREE.InstancedMesh | null>(null);
+
+  const whiteMat = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.05 }), []);
+  const skinMat = useMemo(() => new THREE.MeshStandardMaterial({ color: "#fde2c4", roughness: 0.78 }), []);
+  const pigeonMat = useMemo(() => new THREE.MeshStandardMaterial({ color: "#94a3b8", roughness: 0.8 }), []);
+
+  // Deterministic initial sidewalk walker state
+  const walkersRef = useRef(
+    Array.from({ length: SIDEWALK_COUNT }, (_, i) => ({
+      x: -36 + (i / SIDEWALK_COUNT) * 72,
+      zOff: 1.55 + (i % 4) * 0.42,
+      dir: i % 2 === 0 ? 1 : -1,
+      speed: 1.25 + ((i * 37) % 10) * 0.12,
+      scale: i % 9 === 0 ? 0.76 : i % 7 === 0 ? 0.92 : 1.0,
+      pauseTimer: 0,
+      glanced: false,
+      hasUmbrella: (i * 13) % 10 < 7,
+      phase: i * 1.37,
+    })),
+  );
+
+  // Deterministic plaza pigeon flock
+  const pigeonsRef = useRef(
+    Array.from({ length: PIGEON_COUNT }, (_, i) => ({
+      x: -14 + ((i * 7.3) % 28),
+      zOff: 0.55 + ((i * 1.9) % 2.15),
+      y: 0.08,
+      vy: 0,
+      vx: 0,
+      vz: 0,
+      flying: false,
+      homeX: -14 + ((i * 7.3) % 28),
+      homeZOff: 0.55 + ((i * 1.9) % 2.15),
+      phase: i * 0.91,
+    })),
+  );
+
+  useLayoutEffect(() => {
+    const bm = bodyRef.current;
+    const um = umbrellaRef.current;
+    if (bm) {
+      for (let i = 0; i < SIDEWALK_COUNT; i++) {
+        _swColor.set(SIDEWALK_SHIRTS[i % SIDEWALK_SHIRTS.length]);
+        bm.setColorAt(i, _swColor);
+      }
+      if (bm.instanceColor) bm.instanceColor.needsUpdate = true;
+    }
+    if (um) {
+      for (let i = 0; i < SIDEWALK_COUNT; i++) {
+        _swColor.set(SIDEWALK_UMBRELLAS[i % SIDEWALK_UMBRELLAS.length]);
+        um.setColorAt(i, _swColor);
+      }
+      if (um.instanceColor) um.instanceColor.needsUpdate = true;
+    }
+  }, []);
+
+  useFrame(({ clock }, rawDelta) => {
+    const state = useGameStore.getState();
+    const dt = state.speed > 0 ? Math.min(rawDelta, 0.05) * Math.min(state.speed, 2.5) : 0;
+    const t = clock.getElapsedTime();
+    const hour = (state.timeMinutes % 1440) / 60;
+    const isRain = state.metrics.weather === "rainy";
+    const isNight = hour >= 23 || hour < 6;
+    const groundFootfall = state.metrics.floorFootfall?.[0] ?? 36;
+    const livelyMall = groundFootfall >= 46 && !isNight;
+    const spanMin = Math.min(-34, minX - 18);
+    const spanMax = Math.max(34, maxX + 18);
+
+    // 1. Update 36 Sidewalk Passersby
+    const bm = bodyRef.current;
+    const hm = headRef.current;
+    const um = umbrellaRef.current;
+    if (bm && hm && um) {
+      const walkers = walkersRef.current;
+      const activeCount = isNight ? 10 : SIDEWALK_COUNT;
+      for (let i = 0; i < SIDEWALK_COUNT; i++) {
+        const w = walkers[i];
+        if (i >= activeCount) {
+          _swDummy.scale.set(0, 0, 0);
+          _swDummy.updateMatrix();
+          bm.setMatrixAt(i, _swDummy.matrix);
+          hm.setMatrixAt(i, _swDummy.matrix);
+          um.setMatrixAt(i, _swDummy.matrix);
+          continue;
+        }
+
+        let facingYaw = w.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+        if (w.pauseTimer > 0) {
+          w.pauseTimer = Math.max(0, w.pauseTimer - dt);
+          // Turn toward the glowing lobby entrance while deciding!
+          facingYaw = Math.PI;
+        } else if (dt > 0) {
+          const rainBoost = isRain ? 1.18 : 1.0;
+          w.x += w.dir * w.speed * rainBoost * dt;
+          if (w.x > spanMax) {
+            w.x = spanMin;
+            w.glanced = false;
+          } else if (w.x < spanMin) {
+            w.x = spanMax;
+            w.glanced = false;
+          }
+          // When passing the main entrance of a lively mall, ~35% pause & glance inside!
+          if (!w.glanced && livelyMall && Math.abs(w.x - entranceX) < 2.0 && (i * 17) % 10 < 4) {
+            w.glanced = true;
+            w.pauseTimer = 1.4 + (i % 3) * 0.45;
+          }
+        }
+
+        const wz = frontZ + w.zOff;
+        const bob = w.pauseTimer > 0 ? 0 : Math.abs(Math.sin(t * 7.5 + w.phase)) * 0.05;
+        const s = w.scale;
+        _swDummy.position.set(w.x, 0.38 * s + bob, wz);
+        _swDummy.rotation.set(0, facingYaw, 0);
+        _swDummy.scale.set(s, s, s);
+        _swDummy.updateMatrix();
+        bm.setMatrixAt(i, _swDummy.matrix);
+
+        _swDummy.position.set(w.x, 0.78 * s + bob, wz);
+        _swDummy.updateMatrix();
+        hm.setMatrixAt(i, _swDummy.matrix);
+
+        if (isRain && w.hasUmbrella) {
+          _swDummy.position.set(w.x, 1.08 * s + bob, wz);
+          _swDummy.rotation.set(0.08, facingYaw, 0);
+          _swDummy.scale.set(s, s, s);
+          _swDummy.updateMatrix();
+          um.setMatrixAt(i, _swDummy.matrix);
+        } else {
+          _swDummy.scale.set(0, 0, 0);
+          _swDummy.updateMatrix();
+          um.setMatrixAt(i, _swDummy.matrix);
+        }
+      }
+      bm.instanceMatrix.needsUpdate = true;
+      hm.instanceMatrix.needsUpdate = true;
+      um.instanceMatrix.needsUpdate = true;
+    }
+
+    // 2. Update 32 Plaza Pigeons (peck in daytime, scatter upward if a person walks near, roost at dusk!)
+    const pm = pigeonRef.current;
+    if (pm) {
+      const pigeons = pigeonsRef.current;
+      const roosting = hour < 6.5 || hour >= 19.5 || isRain;
+      // Gather a few ground-floor near-plaza commuter positions for scatter triggers (O(small))
+      const groundWalkers = state.people;
+      for (let i = 0; i < PIGEON_COUNT; i++) {
+        const p = pigeons[i];
+        if (roosting) {
+          _swDummy.scale.set(0, 0, 0);
+          _swDummy.updateMatrix();
+          pm.setMatrixAt(i, _swDummy.matrix);
+          continue;
+        }
+        const pz = frontZ + p.zOff;
+        if (!p.flying && dt > 0) {
+          // Check sidewalk walkers & ground-floor commuters for startling proximity
+          let startled = false;
+          for (let j = 0; j < SIDEWALK_COUNT; j += 3) {
+            const w = walkersRef.current[j];
+            if (Math.hypot(w.x - p.x, frontZ + w.zOff - pz) < 1.3) {
+              startled = true;
+              break;
+            }
+          }
+          if (!startled) {
+            for (let j = 0; j < Math.min(groundWalkers.length, 40); j++) {
+              const g = groundWalkers[j];
+              if (Math.abs(g.floor) < 0.3 && Math.hypot(colToWorldX(g.col) - p.x, rowToWorldZ(g.row) - pz) < 1.6) {
+                startled = true;
+                break;
+              }
+            }
+          }
+          if (startled) {
+            p.flying = true;
+            p.vy = 2.6 + (i % 3) * 0.4;
+            p.vx = (i % 2 === 0 ? 1 : -1) * (1.8 + (i % 4) * 0.35);
+            p.vz = 0.6 + (i % 3) * 0.25;
+          }
+        }
+        if (p.flying && dt > 0) {
+          p.x += p.vx * dt;
+          p.zOff += p.vz * dt;
+          p.y += p.vy * dt;
+          p.vy -= 2.4 * dt;
+          if (p.y <= 0.08) {
+            p.y = 0.08;
+            p.flying = false;
+            // Gently stay near plaza bounds
+            if (Math.abs(p.x) > 18) p.x = p.homeX;
+            if (p.zOff < 0.4 || p.zOff > 3.2) p.zOff = p.homeZOff;
+          }
+        }
+        const peck = p.flying ? 0 : Math.max(0, Math.sin(t * 5.2 + p.phase)) * 0.45;
+        const wingFlap = p.flying ? 1.35 + Math.sin(t * 28 + p.phase) * 0.45 : 1.0;
+        _swDummy.position.set(p.x, p.y, frontZ + p.zOff);
+        _swDummy.rotation.set(peck, p.phase + (p.flying ? t * 2 : 0), 0);
+        _swDummy.scale.set(wingFlap, 0.85, 1.3);
+        _swDummy.updateMatrix();
+        pm.setMatrixAt(i, _swDummy.matrix);
+      }
+      pm.instanceMatrix.needsUpdate = true;
+    }
+  });
+
+  return (
+    <group>
+      <instancedMesh ref={bodyRef} args={[SW_BODY_GEOM, whiteMat, SIDEWALK_COUNT]} castShadow raycast={() => null} />
+      <instancedMesh ref={headRef} args={[SW_HEAD_GEOM, skinMat, SIDEWALK_COUNT]} raycast={() => null} />
+      <instancedMesh ref={umbrellaRef} args={[SW_UMBRELLA_GEOM, whiteMat, SIDEWALK_COUNT]} raycast={() => null} />
+      <instancedMesh ref={pigeonRef} args={[PIGEON_BODY_GEOM, pigeonMat, PIGEON_COUNT]} raycast={() => null} />
     </group>
   );
 });

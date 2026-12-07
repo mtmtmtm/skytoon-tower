@@ -7,6 +7,7 @@ import {
   playPaChime,
   playSound,
   setAmbientAudio,
+  stopDiegeticSoundscape,
   unlockAudio,
   updateLiftMotorAudio,
 } from "@/game/audio";
@@ -268,6 +269,7 @@ export function GameRoot() {
   useEffect(() => {
     return () => {
       setAmbientAudio(false, true, 0);
+      stopDiegeticSoundscape();
       updateLiftMotorAudio(0, 0, true, 0);
     };
   }, []);

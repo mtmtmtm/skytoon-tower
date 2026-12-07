@@ -706,8 +706,14 @@ describe("Classic SimTower Features QA Suite", () => {
     } finally {
       randSpy.mockRestore();
     }
+    const afterArrive = useGameStore.getState();
+    const arrivedMetro = afterArrive.rooms.find((r) => r.type === "metro")!;
+    expect(arrivedMetro.metroTrainTimer).toBeGreaterThan(0);
+    // Staggered metro wave streams commuters out across the 7.5s platform stop!
+    for (let step = 0; step < 28; step++) {
+      useGameStore.getState().tick(0.25);
+    }
     const postTrain = useGameStore.getState();
-    expect(postTrain.rooms.find((r) => r.type === "metro")!.metroTrainTimer).toBeGreaterThan(0);
     expect(postTrain.people.length).toBeGreaterThanOrEqual(15);
   });
 });

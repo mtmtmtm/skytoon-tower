@@ -54,6 +54,9 @@ import {
 } from "./pathfinding";
 import type {
   CarAgent,
+  CarryPropType,
+  RouteStep,
+  SocialBubbleKind,
   GameMetrics,
   GameNotification,
   GameStoreState,
@@ -383,47 +386,62 @@ export function getRoomCenterRow(room: RoomInstance): number {
   return room.row + (room.depth - 1) / 2;
 }
 
-export function makePersonAppearance(role: PersonRole) {
-  if (role === "housekeeper") {
-    return {
-      shirtColor: "#0d9488",
-      pantsColor: "#f472b6",
-      skinColor: ["#fde6c4", "#e0ac69", "#c68642"][Math.floor(Math.random() * 3)],
-    };
-  }
-  if (role === "cleaner") {
-    return {
-      shirtColor: "#14b8a6",
-      pantsColor: "#1e293b",
-      skinColor: ["#fde6c4", "#e0ac69", "#c68642"][Math.floor(Math.random() * 3)],
-    };
-  }
-  if (role === "security_guard") {
-    return {
-      shirtColor: "#1e3a8a",
-      pantsColor: "#0f172a",
-      skinColor: ["#fde6c4", "#e0ac69", "#c68642"][Math.floor(Math.random() * 3)],
-    };
-  }
-  if (role === "firefighter") {
-    return {
-      shirtColor: "#dc2626",
-      pantsColor: "#1e293b",
-      skinColor: ["#fde6c4", "#e0ac69", "#c68642"][Math.floor(Math.random() * 3)],
-    };
-  }
+const WARDROBE: Record<PersonRole, [string[], string[]]> = {
+  worker: [
+    ["#38bdf8", "#779abd", "#506a9a", "#407e86", "#a5b4cf", "#d2e3ef", "#546383"],
+    ["#334155", "#25364e", "#49576a", "#526273", "#273448", "#646c78"],
+  ],
+  shopper: [
+    ["#f472b6", "#fb923c", "#2dd4bf", "#a78bfa", "#facc15", "#60a5fa", "#fb7185"],
+    ["#334155", "#395984", "#565087", "#386c67", "#aa7855", "#715365"],
+  ],
+  resident: [
+    ["#83b873", "#dc9867", "#c97869", "#f1c98c", "#aa7776", "#8db3a1", "#d9a782"],
+    ["#6d514b", "#98755a", "#665e52", "#585c40", "#9b8069", "#585567"],
+  ],
+  vip: [["#facc15"], ["#334155"]],
+  housekeeper: [["#0d9488"], ["#f472b6"]],
+  cleaner: [["#14b8a6"], ["#1e293b"]],
+  security_guard: [["#1e3a8a"], ["#0f172a"]],
+  firefighter: [["#dc2626"], ["#1e293b"]],
+};
+const SKIN_COLORS = ["#fde6c4", "#e0ac69", "#c68642"];
+
+export function makePersonAppearance(role: PersonRole, id?: string) {
+  const unit = (salt: number) => id ? personHashUnit(id, salt) : Math.random();
+  const [shirts, pants] = WARDROBE[role];
+  const pick = (colors: string[], salt: number) =>
+    colors[Math.min(colors.length - 1, Math.floor(unit(salt) * colors.length))];
+  const age = unit(37);
+  const bodyScale = role === "shopper" || role === "resident"
+    ? age < 0.14 ? 0.72 : age < 0.28 ? 0.88 : age < 0.42 ? 0.94 : 1
+    : 0.96 + age * 0.07;
   return {
-    shirtColor:
-      role === "worker"
-        ? "#38bdf8"
-        : role === "resident"
-          ? "#4ade80"
-          : role === "vip"
-            ? "#facc15"
-            : "#f472b6",
-    pantsColor: "#334155",
-    skinColor: ["#fde6c4", "#e0ac69", "#c68642"][Math.floor(Math.random() * 3)],
+    shirtColor: pick(shirts, 41),
+    pantsColor: pick(pants, 43),
+    skinColor: pick(SKIN_COLORS, 47),
+    bodyScale,
   };
+}
+
+function showSocialBubble(person: PersonAgent, kind: SocialBubbleKind, seconds = 5) {
+  person.socialBubble = kind;
+  person.socialBubbleTimer = seconds;
+}
+
+function pairWalkers(first: PersonAgent, second: PersonAgent) {
+  first.pairId = second.id;
+  second.pairId = first.id;
+  first.pairOffset = -0.16;
+  second.pairOffset = 0.16;
+  const pace = Math.min(
+    first.walkSpeed ?? getPersonalWalkSpeed(first.role, first.id),
+    second.walkSpeed ?? getPersonalWalkSpeed(second.role, second.id),
+  );
+  first.walkSpeed = second.walkSpeed = pace;
+  const bubble = Math.random() < 0.25 ? "laugh" : "chat";
+  showSocialBubble(first, bubble);
+  showSocialBubble(second, bubble);
 }
 
 export function getCarParkingSlotPos(room: RoomInstance, _slotIndex: number) {
@@ -614,6 +632,8 @@ export function makePerson(
   lifts: LiftShaft[],
   carId: string | null = null,
   queuePressure?: Map<string, number>,
+  timeMinutes = 480,
+  pendingHotelRoomId?: string,
 ): PersonAgent | null {
   const targetCol = getRoomCenterCol(room),
     targetRow = getRoomCenterRow(room);
@@ -632,6 +652,16 @@ export function makePerson(
   );
   if (!route) return null;
   const id = nextEntityId("person");
+  const appearance = makePersonAppearance(role, id);
+  const carryProp: CarryPropType = isStaff ? "none"
+    : pendingHotelRoomId ? "suitcase"
+    : role === "shopper" ? "bag"
+    : role === "worker"
+      ? timeMinutes < 600 && timeMinutes >= 330 && personHashUnit(id, 79) < 0.4 ? "coffee" : "briefcase"
+      : "none";
+  const pace = appearance.bodyScale === 0.72 ? 0.89
+    : appearance.bodyScale === 0.94 && (role === "shopper" || role === "resident") ? 0.92
+    : appearance.bodyScale === 0.88 ? 0.97 : 1;
   return {
     id,
     role,
@@ -648,13 +678,15 @@ export function makePerson(
     stress: 0,
     waitSeconds: 0,
     staySeconds: 0,
-    ...makePersonAppearance(role),
+    ...appearance,
+    carryProp,
+    pendingHotelRoomId,
     ridingCarId: null,
     waitingShaftId: null,
     queueIndex: -1,
     queueTimestamp: 0,
     rejectedByFullTimer: 0,
-    walkSpeed: getPersonalWalkSpeed(role, id),
+    walkSpeed: getPersonalWalkSpeed(role, id) * pace * (carryProp === "coffee" ? 1.07 : 1),
     laneOffset: getPersonalLaneOffset(id),
     route,
   };
@@ -925,6 +957,15 @@ const moveToward = (value: number, target: number, distance: number) =>
   value +
   Math.sign(target - value) * Math.min(distance, Math.abs(target - value));
 
+type SimulationPerson = PersonAgent & {
+  walkAnchor?: Pick<RouteStep, "col" | "row">;
+  corner?: { step: RouteStep; phase: number; lane: number };
+  rainShelterDay?: number;
+  festivalVisit?: number;
+  conferenceReturnId?: string;
+  happyHourRoomId?: string;
+};
+
 function movePerson(
   p: PersonAgent,
   col: number,
@@ -993,9 +1034,10 @@ export function stepSimulation(
         passengerIds: [...l.car.passengerIds],
       },
     })),
-    people = state.people.map((p) => ({
+    people = state.people.map((p: SimulationPerson): SimulationPerson => ({
       ...p,
       route: [...p.route],
+      corner: p.corner ? { ...p.corner } : undefined,
     })),
     cars = state.cars.map((c) => ({ ...c }));
   let contracts: ManagementContract[] = (state.contracts ?? []).map((c) => ({
@@ -1067,6 +1109,12 @@ export function stepSimulation(
   if (timeMinutes >= 1440) {
     timeMinutes -= 1440;
     day++;
+    for (const room of rooms) {
+      if (room.connected && !room.vacant && room.capacity > 0 &&
+          (room.occupants >= room.capacity * 0.5 || room.satisfaction >= 78)) {
+        room.thrivingDays = (room.thrivingDays ?? 0) + 1;
+      }
+    }
     const completed = getYearAndQuarter(state.day);
     const nextQuarter = getYearAndQuarter(day);
     if (completed.year !== nextQuarter.year || completed.quarter !== nextQuarter.quarter) {
@@ -1150,6 +1198,16 @@ export function stepSimulation(
   const queuePressure = new Map<string, number>();
   // Live tile crowd density for corridor throughput drag
   const tileCrowd = new Map<string, number>();
+  const walkerDirections = new Map<string, number>();
+  const tightCells = new Set<string>();
+  for (const room of rooms) {
+    if (room.type !== "door" && room.type !== "stairs" && room.type !== "escalator") continue;
+    for (let col = room.col; col < room.col + room.width; col++) {
+      for (let row = room.row; row < room.row + room.depth; row++) {
+        tightCells.add(cellKey(room.floor, col, row));
+      }
+    }
+  }
   // O(N) live room targeting counts (replaces repeated O(R*N) people.filter scans)
   const destCountByRoom = new Map<string, number>();
   const pendingHotelCountByRoom = new Map<string, number>();
@@ -1163,19 +1221,29 @@ export function stepSimulation(
     if (p.destinationRoomId) {
       destCountByRoom.set(p.destinationRoomId, (destCountByRoom.get(p.destinationRoomId) ?? 0) + 1);
     }
-    if (p.pendingHotelRoomId) {
+    const reservedHotel = p.pendingHotelRoomId ?? p.conferenceReturnId;
+    if (reservedHotel) {
       pendingHotelCountByRoom.set(
-        p.pendingHotelRoomId,
-        (pendingHotelCountByRoom.get(p.pendingHotelRoomId) ?? 0) + 1,
+        reservedHotel,
+        (pendingHotelCountByRoom.get(reservedHotel) ?? 0) + 1,
       );
     }
     if (p.state === "waiting_lift" && p.waitingShaftId) {
       const k = `${p.waitingShaftId}:${Math.round(p.floor)}`;
       queuePressure.set(k, (queuePressure.get(k) ?? 0) + 1);
     }
-    if (p.state === "walking" || p.state === "waiting_lift") {
+    if (p.state === "walking" || p.state === "leaving" || p.state === "waiting_lift") {
       const ck = cellKey(Math.round(p.floor), Math.round(p.col), Math.round(p.row));
       tileCrowd.set(ck, (tileCrowd.get(ck) ?? 0) + 1);
+      const step = p.route[0];
+      if (step?.kind === "walk" && p.state !== "waiting_lift") {
+        const dx = step.col - (p.walkAnchor?.col ?? p.col);
+        const dz = step.row - (p.walkAnchor?.row ?? p.row);
+        if (Math.abs(dx) + Math.abs(dz) > 0.01) {
+          const direction = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 1 : 2) : (dz > 0 ? 4 : 8);
+          walkerDirections.set(ck, (walkerDirections.get(ck) ?? 0) | direction);
+        }
+      }
     }
   }
   const trackAddedPerson = (person: PersonAgent) => {
@@ -1271,6 +1339,19 @@ export function stepSimulation(
         (destCountByRoom.get(p.destinationRoomId) ?? 0) + 1,
       );
     }
+    const walker: SimulationPerson = p;
+    walker.walkAnchor = undefined;
+    walker.corner = undefined;
+    p.microPauseTimer = 0;
+    if (p.pairId) {
+      const buddy = personMap.get(p.pairId);
+      if (buddy?.pairId === p.id) {
+        buddy.pairId = null;
+        buddy.pairOffset = 0;
+      }
+      p.pairId = null;
+      p.pairOffset = 0;
+    }
     p.route = route;
     p.state = "walking";
     p.waitingShaftId = null;
@@ -1288,7 +1369,6 @@ export function stepSimulation(
         room.satisfaction = Math.max(0, room.satisfaction - 15);
       }
     }
-    if (room.type === "metro") room.metroTrainTimer = Math.max(0, (room.metroTrainTimer ?? 0) - dt);
   }
   const tenantTypes = [
     "commercial",
@@ -1376,7 +1456,7 @@ export function stepSimulation(
     }
   }
   // 2-Level Subway Station (4×10×2, B2 Train & Platform + B1 Concourse):
-  // Frequent train arrivals flood the tower with massive commuter & shopper footfall!
+  // Docked trains release their passengers at platform pace throughout the stop.
   const metroArrivalRate =
     (timeMinutes >= 420 && timeMinutes < 570) ||
     (timeMinutes >= 720 && timeMinutes < 810) ||
@@ -1385,14 +1465,42 @@ export function stepSimulation(
       : timeMinutes >= 570 && timeMinutes < 1320
         ? 0.048 // Regular daytime service
         : 0.012; // Occasional late-night train
-  for (const metro of rooms.filter((r) => r.type === "metro" && r.connected && !r.brokenDown && r.floor === -2)) {
-    if ((metro.metroTrainTimer ?? 0) > 0 || Math.random() >= metroArrivalRate * dt) continue;
-    metro.metroTrainTimer = 7.5;
-    const fare = Math.round(ROOM_DEFS.metro.baseRentOrFee * roomRevenueMultiplier(metro, techs));
-    funds += fare;
-    metro.dailyRevenue += fare;
-    lastSoundEvent = createSoundEvent("metro_arrive");
-    pushVisualEffect("metro", metro.floor + 1, getRoomCenterCol(metro), getRoomCenterRow(metro), "SUBWAY!");
+  for (const metro of rooms) {
+    if (metro.type !== "metro") continue;
+    if (!metro.connected || metro.brokenDown || metro.floor !== -2) {
+      if (metro.metroTrainTimer) metro.metroTrainTimer = Math.max(0, metro.metroTrainTimer - dt);
+      metro.metroPendingReleases = 0;
+      metro.metroReleaseAccum = 0;
+      continue;
+    }
+    const activeTime = Math.min(dt, metro.metroTrainTimer ?? 0);
+    const isMorningPeak = timeMinutes >= 435 && timeMinutes < 570;
+    if (activeTime > 0) {
+      metro.metroTrainTimer = Math.max(0, (metro.metroTrainTimer ?? 0) - dt);
+      metro.metroReleaseAccum = (metro.metroReleaseAccum ?? 0) + activeTime * 4;
+    } else {
+      metro.metroPendingReleases = 0;
+      metro.metroReleaseAccum = 0;
+      if (Math.random() >= metroArrivalRate * dt) continue;
+      metro.metroTrainTimer = 7.5;
+      metro.metroPendingReleases = 23 + Math.floor(Math.random() * 8);
+      const fare = Math.round(ROOM_DEFS.metro.baseRentOrFee * roomRevenueMultiplier(metro, techs));
+      funds += fare;
+      metro.dailyRevenue += fare;
+      lastSoundEvent = createSoundEvent("metro_arrive");
+      pushVisualEffect("metro", metro.floor + 1, getRoomCenterCol(metro), getRoomCenterRow(metro), "SUBWAY!");
+    }
+    const due = Math.min(metro.metroPendingReleases ?? 0, Math.floor((metro.metroReleaseAccum ?? 0) + 1e-9));
+    if (due <= 0) {
+      if (metro.metroTrainTimer === 0) metro.metroPendingReleases = 0;
+      continue;
+    }
+    metro.metroReleaseAccum = Math.max(0, (metro.metroReleaseAccum ?? 0) - due);
+    const surgeCount = Math.min(due, MAX_ACTIVE_PEOPLE - people.length);
+    if (surgeCount <= 0) {
+      if (metro.metroTrainTimer === 0) metro.metroPendingReleases = 0;
+      continue;
+    }
     const destinations = rooms.filter(
       (r) =>
         r.connected &&
@@ -1423,24 +1531,24 @@ export function stepSimulation(
     const exitPoint = concourseDoor
       ? { floor: concourseDoor.floor, col: concourseDoor.col, row: concourseDoor.row }
       : { floor: metro.floor, col: getRoomCenterCol(metro), row: getRoomCenterRow(metro) };
-    const isMorningPeak = timeMinutes >= 435 && timeMinutes < 570;
-    const baseSurge = isMorningPeak ? 20 : timeMinutes >= 570 && timeMinutes < 1230 ? 18 : 8;
-    const surgeCount = Math.min(
-      MAX_ACTIVE_PEOPLE - people.length,
-      baseSurge + Math.floor(Math.random() * 10),
-    );
     const officeDests = destinations.filter((r) => r.type === "commercial");
     for (let i = 0; i < surgeCount && destinations.length > 0; i++) {
-      const pool =
-        isMorningPeak && officeDests.length > 0 && Math.random() < 0.6
-          ? officeDests
-          : destinations;
-      const dest = pool[Math.floor(Math.random() * pool.length)];
-      if ((destCountByRoom.get(dest.id) ?? 0) >= dest.capacity) continue;
-      const role: PersonRole = dest.type === "commercial" ? "worker" : "shopper";
-      const guest = makePerson(role, exitPoint, dest, rooms, lifts, null, queuePressure);
-      if (guest) trackAddedPerson(guest);
+      const preferOffice = isMorningPeak && officeDests.length > 0 && Math.random() < 0.6;
+      const pool = preferOffice ? officeDests : destinations;
+      const start = Math.floor(Math.random() * pool.length);
+      const stagger = (Math.random() - 0.5) * 0.64;
+      for (let j = 0; j < pool.length; j++) {
+        const dest = pool[(start + j) % pool.length];
+        if ((destCountByRoom.get(dest.id) ?? 0) >= dest.capacity) continue;
+        const role = dest.type === "commercial" ? "worker" : "shopper";
+        const guest = makePerson(role, { ...exitPoint, col: exitPoint.col + stagger }, dest, rooms, lifts, null, queuePressure, timeMinutes);
+        if (!guest) continue;
+        trackAddedPerson(guest);
+        metro.metroPendingReleases = (metro.metroPendingReleases ?? 1) - 1;
+        break;
+      }
     }
+    if (metro.metroTrainTimer === 0) metro.metroPendingReleases = 0;
   }
   if (stars >= 5 && isWeekendDay(day) && Math.random() < 0.008 * dt) {
     const cathedral = rooms.find((r) => r.type === "cathedral" && r.connected);
@@ -1475,7 +1583,13 @@ export function stepSimulation(
 
   // Schedule windows (in-game minutes 0..1439)
   const inOfficeLunchWindow = timeMinutes >= 720 && timeMinutes < 810; // 12:00 - 13:30
-  const inOfficeLeaveWindow = timeMinutes >= 1050 && timeMinutes < 1140; // 17:30 - 19:00 (rush around 17:30-18:00)
+  const inOfficeLeaveWindow = timeMinutes >= 1040 && timeMinutes < 1170;
+  const inHappyHour = timeMinutes >= 1040 && timeMinutes < 1095;
+  const inConferenceWindow = timeMinutes >= 600 && timeMinutes < 690;
+  const showcase = timeMinutes >= 750 && timeMinutes < 810;
+  const concert = timeMinutes >= 1110 && timeMinutes < 1230;
+  const festivalVisit = day * 2 + (concert ? 1 : 0);
+  const inRestockWindow = timeMinutes >= 330 && timeMinutes < 405;
   const inHotelBreakfastWindow = timeMinutes >= 480 && timeMinutes < 540; // 08:00 - 09:00
   const inHotelCheckoutWindow = timeMinutes >= 480 && timeMinutes < 630; // 08:00 - 10:30
   const inHotelOvernightRest = timeMinutes >= 1140 || timeMinutes < 480; // 19:00 - 08:00
@@ -1484,16 +1598,95 @@ export function stepSimulation(
     inOfficeLunchWindow ||
     (timeMinutes >= 1050 && timeMinutes < 1110);
 
+  const openVenues = new Map<RoomType, RoomInstance[]>();
+  const browseCells = new Set<string>();
+  for (const room of rooms) {
+    if (!room.connected || room.vacant || room.onFire || room.brokenDown) continue;
+    if (room.capacity > 0) {
+      const pool = openVenues.get(room.type);
+      if (pool) pool.push(room);
+      else openVenues.set(room.type, [room]);
+    }
+    if (!inRushWalkWindow && (room.type === "mall" || room.type === "stage" || room.type === "atrium")) {
+      for (let col = room.col; col < room.col + room.width; col++) {
+        browseCells.add(cellKey(room.floor, col, room.row - 1));
+        browseCells.add(cellKey(room.floor, col, room.row + room.depth));
+      }
+      for (let row = room.row; row < room.row + room.depth; row++) {
+        browseCells.add(cellKey(room.floor, room.col - 1, row));
+        browseCells.add(cellKey(room.floor, room.col + room.width, row));
+      }
+    }
+  }
+  const visitVenue = (p: SimulationPerson, types: RoomType[]) => {
+    for (const type of types) {
+      const pool = openVenues.get(type);
+      if (!pool?.length) continue;
+      const start = Math.floor(Math.random() * pool.length);
+      for (let i = 0; i < pool.length; i++) {
+        const room = pool[(start + i) % pool.length];
+        if (p.destinationRoomId !== room.id &&
+            (destCountByRoom.get(room.id) ?? 0) < room.capacity && assignTrip(p, room)) return room;
+      }
+    }
+    return undefined;
+  };
+  const lunchWorkers = new Map<string, PersonAgent[]>();
+  if (inOfficeLunchWindow && connectedLunchFallbackRooms.length) {
+    for (const p of people) {
+      if (p.state !== "inside_room" || p.role !== "worker" || p.lunchDoneDay === day ||
+          !p.destinationRoomId || roomMap.get(p.destinationRoomId)?.type !== "commercial") continue;
+      const coworkers = lunchWorkers.get(p.destinationRoomId);
+      if (coworkers) coworkers.push(p);
+      else lunchWorkers.set(p.destinationRoomId, [p]);
+    }
+  }
+  let shelterTrips = 0;
+  let festivalTrips = 0;
+  const hasFestival = (showcase || concert) && !!openVenues.get("stage")?.length;
+
   // Advance walkers along each orthogonal tile segment
   for (const p of people) {
     p.rejectedByFullTimer = Math.max(0, p.rejectedByFullTimer - dt);
+    if (p.socialBubbleTimer) {
+      p.socialBubbleTimer = Math.max(0, p.socialBubbleTimer - dt);
+      if (!p.socialBubbleTimer) p.socialBubble = null;
+    }
+    if (weather === "rainy" && shelterTrips < 6 && Math.abs(p.floor) < 0.01 &&
+        (p.state === "leaving" || (p.state === "walking" && !p.destinationRoomId)) &&
+        !isStaffRole(p.role) && !p.isVipInspector && p.rainShelterDay !== day) {
+      const shelter = visitVenue(p, ["mall", "foodcourt", "cinema"]);
+      if (shelter) {
+        shelterTrips++;
+        p.rainShelterDay = day;
+        showSocialBubble(p, shelter.type === "foodcourt" ? "coffee" : "chat");
+      }
+    }
+    const presentRoom = p.destinationRoomId ? roomMap.get(p.destinationRoomId) : undefined;
+    if (hasFestival && festivalTrips < 4 && p.festivalVisit !== festivalVisit &&
+        (p.state === "walking" || p.state === "inside_room") && presentRoom &&
+        (presentRoom.type === "lobby" || presentRoom.type === "atrium" ||
+          (p.role === "shopper" && ["mall", "foodcourt", "arcade"].includes(presentRoom.type))) &&
+        !isStaffRole(p.role) && !p.isVipInspector && Math.random() < 0.14 * dt &&
+        personHashUnit(p.id, 221 + festivalVisit) < 0.35) {
+      if (visitVenue(p, ["stage"])) {
+        p.festivalVisit = festivalVisit;
+        festivalTrips++;
+        showSocialBubble(p, "music", 8);
+      }
+    }
     if (p.state === "inside_room") {
       const currentRoom = p.destinationRoomId
         ? roomMap.get(p.destinationRoomId)
         : undefined;
       // Realistic daily schedules:
-      // - Office workers stay at desks during work hours, rush to lunch at 12:00-13:30, and rush to leave at 17:30-18:00!
+      // Office workers stagger lunch and evening departures around their shift.
       // - Hotel travelers rest overnight (19:00-08:00), head to breakfast at 08:00-09:00, and check out cleanly!
+      const officeWorker = currentRoom?.type === "commercial" && p.role === "worker";
+      const leaveMin = officeWorker && inOfficeLeaveWindow ? 1040 + personHashUnit(p.id, 53) * 35 : 0;
+      const dinnerMin = leaveMin && openVenues.has("hotel_restaurant") &&
+        p.crossSectorDoneDay !== day && personHashUnit(p.id, day + 191) < 0.25
+        ? 1080 + personHashUnit(p.id, 193) * 75 : 0;
       let stayDrain = dt;
       if (currentRoom && isHotelRoomType(currentRoom.type)) {
         if (inHotelBreakfastWindow && p.breakfastDoneDay !== day) {
@@ -1517,16 +1710,25 @@ export function stepSimulation(
           }
         } else if (inOfficeLeaveWindow) {
           // Evening exodus wave peaking right around 17:30 - 18:00
-          const leaveMin = 1050 + personHashUnit(p.id, 53) * 35;
-          if (timeMinutes >= leaveMin) {
-            stayDrain = dt * 24;
-          }
+          if (timeMinutes < (dinnerMin || leaveMin)) stayDrain = 0;
+          else stayDrain = dt * 24;
         } else if (timeMinutes >= 435 && timeMinutes < 720) {
           // Morning work shift: stay settled at desks until lunch rush
           stayDrain = dt * 0.25;
         } else if (timeMinutes >= 810 && timeMinutes < 1050) {
           // Afternoon work shift: stay settled at desks until 17:30 rush
           stayDrain = dt * 0.25;
+        }
+      }
+      if (currentRoom && isHotelRoomType(currentRoom.type) && p.role === "resident" &&
+          inConferenceWindow && p.crossSectorDoneDay !== day && openVenues.has("conference") &&
+          personHashUnit(p.id, day + 173) < 0.25) {
+        p.crossSectorDoneDay = day;
+        if (visitVenue(p, ["conference"])) {
+          p.conferenceReturnId = currentRoom.id;
+          pendingHotelCountByRoom.set(currentRoom.id, (pendingHotelCountByRoom.get(currentRoom.id) ?? 0) + 1);
+          showSocialBubble(p, "chat");
+          continue;
         }
       }
       p.staySeconds -= stayDrain;
@@ -1649,6 +1851,18 @@ export function stepSimulation(
         continue;
       }
       if (p.staySeconds <= 0) {
+        if (dinnerMin && timeMinutes < dinnerMin) continue;
+        if (p.conferenceReturnId) {
+          const hotel = roomMap.get(p.conferenceReturnId);
+          pendingHotelCountByRoom.set(p.conferenceReturnId, Math.max(0, (pendingHotelCountByRoom.get(p.conferenceReturnId) ?? 1) - 1));
+          p.conferenceReturnId = undefined;
+          if (hotel?.connected && !hotel.onFire && assignTrip(p, hotel)) continue;
+        }
+        if (p.happyHourRoomId === currentRoom?.id && p.happyHourRoomId) {
+          p.happyHourRoomId = undefined;
+          if (!assignTrip(p, null)) p.staySeconds = 8;
+          continue;
+        }
         // After checking in at the Hotel Counter, route directly to the guest's assigned Hotel Room!
         if (currentRoom?.type === "hotel_counter" && p.pendingHotelRoomId) {
           const targetHotel = roomMap.get(p.pendingHotelRoomId);
@@ -1679,6 +1893,14 @@ export function stepSimulation(
 
         // 1. Hotel guest finishing morning breakfast -> check out & leave the tower cleanly!
         if (p.hotelCheckoutPending) {
+          if (inConferenceWindow && p.crossSectorDoneDay !== day && openVenues.has("conference") &&
+              personHashUnit(p.id, day + 173) < 0.25) {
+            p.crossSectorDoneDay = day;
+            if (visitVenue(p, ["conference"])) {
+              showSocialBubble(p, "chat");
+              continue;
+            }
+          }
           p.hotelCheckoutPending = false;
           if (!assignTrip(p, null)) p.staySeconds = 8;
           continue;
@@ -1735,15 +1957,52 @@ export function stepSimulation(
             connectedLunchFallbackRooms[
               Math.floor(Math.random() * connectedLunchFallbackRooms.length)
             ];
-          if (assignTrip(p, lunchSpot)) continue;
+          if (assignTrip(p, lunchSpot)) {
+            const coworkers = lunchWorkers.get(currentRoom.id);
+            if (coworkers && Math.random() < 0.18 &&
+                (destCountByRoom.get(lunchSpot.id) ?? 0) < lunchSpot.capacity) {
+              while (coworkers.length) {
+                const buddy = coworkers.pop()!;
+                if (buddy.state !== "inside_room" || buddy.lunchDoneDay === day) continue;
+                if (assignTrip(buddy, lunchSpot)) {
+                  buddy.lunchDoneDay = day;
+                  pairWalkers(p, buddy);
+                }
+                break;
+              }
+            }
+            continue;
+          }
         }
 
-        // 5. Office worker evening exodus (17:30-19:00): rush straight out of the tower!
+        // Office workers may stop for dinner or happy hour before heading out.
         if (
           currentRoom?.type === "commercial" &&
           p.role === "worker" &&
           inOfficeLeaveWindow
         ) {
+          if (dinnerMin) {
+            p.crossSectorDoneDay = day;
+            const dinner = visitVenue(p, ["hotel_restaurant"]);
+            if (dinner) {
+              p.happyHourRoomId = dinner.id;
+              showSocialBubble(p, "chat");
+              continue;
+            }
+          }
+          // Workers catching up on an already missed departure head straight out.
+          if (inHappyHour && timeMinutes < leaveMin + 10 && p.afterWorkDoneDay !== day) {
+            p.afterWorkDoneDay = day;
+            if (personHashUnit(p.id, day + 197) < 0.4) {
+              const stop = visitVenue(p, personHashUnit(p.id, 199) < 0.5
+                ? ["foodcourt", "stage"] : ["stage", "foodcourt"]);
+              if (stop) {
+                p.happyHourRoomId = stop.id;
+                showSocialBubble(p, stop.type === "stage" ? "music" : "coffee", 8);
+                continue;
+              }
+            }
+          }
           if (!assignTrip(p, null)) p.staySeconds = 8;
           continue;
         }
@@ -1878,6 +2137,13 @@ export function stepSimulation(
                           : isHotelFacilityType(room.type)
                             ? 24
                             : 18;
+        if (p.happyHourRoomId === room.id) p.staySeconds = 20 + personHashUnit(p.id, 211) * 15;
+        if (room.type === "stage" && p.festivalVisit === festivalVisit) showSocialBubble(p, "music", 10);
+        if (!isStaffRole(p.role)) {
+          if (isHotelRoomType(room.type)) p.carryProp = "none";
+          else if (room.type === "foodcourt") p.carryProp = "coffee";
+          else if (room.type === "mall") p.carryProp = "bag";
+        }
         p.stress = Math.max(0, p.stress - (room.type === "toilet" || room.type === "stage" ? 25 : 15));
         servedToday++;
         if (room.brokenDown) {
@@ -2024,35 +2290,93 @@ export function stepSimulation(
           : 1;
       const walkSpeed = baseSpeed * personalPace * rushBoost;
 
-      // Natural off-center pedestrian lane target:
-      // Compute right-hand perpendicular normal from the immutable (step -> nextStep) corridor direction
-      // so walkers stay in natural parallel traffic lanes instead of marching single-file down exact tile centers!
-      let goalCol = step.col;
-      let goalRow = step.row;
-      const nextStep = p.route[1];
-      const lane = p.laneOffset ?? getPersonalLaneOffset(p.id);
-      if (nextStep && nextStep.kind === "walk") {
-        const tx = nextStep.col - step.col;
-        const tz = nextStep.row - step.row;
-        const tLen = Math.hypot(tx, tz);
-        if (tLen > 0.01) {
-          // Right-hand perpendicular normal in (col=+X, row=+Z): (-tz/len, +tx/len)
-          const clampedLane = Math.max(-0.3, Math.min(0.3, lane));
-          goalCol = step.col + (-tz / tLen) * clampedLane;
-          goalRow = step.row + (tx / tLen) * clampedLane;
-        }
-      } else if (!nextStep && p.destinationRoomId) {
-        // Gentle doorway spread when entering a room (avoids stacking on one pixel)
-        const spread = Math.max(-0.18, Math.min(0.18, lane * 0.6));
-        goalCol = step.col + spread;
-        goalRow = step.row + (personHashUnit(p.id, 131) - 0.5) * 0.24;
+      const next = p.route[1];
+      const targetCell = cellKey(step.toFloor, Math.round(step.col), Math.round(step.row));
+      const narrow = next?.kind !== "walk" || tightCells.has(targetCell);
+      const browse = p.role === "shopper" && p.state !== "leaving" && p.destinationRoomId &&
+        !inRushWalkWindow && !p.pairId && !narrow;
+      if (browse && (p.microPauseTimer ?? 0) > 0) {
+        p.microPauseTimer = Math.max(0, p.microPauseTimer! - dt);
+        continue;
+      }
+      if (browse && browseCells.has(ck) && Math.random() < 0.045 * dt) {
+        p.microPauseTimer = 0.35 + Math.random() * 0.55;
+        continue;
+      }
+      p.microPauseTimer = 0;
+
+      const anchor = p.walkAnchor ??= { col: Math.round(p.col), row: Math.round(p.row) };
+      const dx = step.col - anchor.col;
+      const dz = step.row - anchor.row;
+      const incomingLength = Math.hypot(dx, dz);
+      const ix = incomingLength > 0.01 ? dx / incomingLength : 0;
+      const iz = incomingLength > 0.01 ? dz / incomingLength : 0;
+      const opposite = Math.abs(ix) >= Math.abs(iz) ? (ix > 0 ? 2 : 1) : (iz > 0 ? 8 : 4);
+      const oncoming = ((walkerDirections.get(ck) ?? 0) | (walkerDirections.get(targetCell) ?? 0)) & opposite;
+      const buddy = p.pairId ? personMap.get(p.pairId) : undefined;
+      if (p.pairId && !buddy) {
+        p.pairId = null;
+        p.pairOffset = 0;
+      }
+      const abreast = buddy?.pairId === p.id && buddy.state === "walking" &&
+        buddy.floor === p.floor && Math.abs(buddy.col - p.col) + Math.abs(buddy.row - p.row) < 1.2;
+      const personalLane = abreast ? (p.pairOffset ?? 0) : (p.laneOffset ?? getPersonalLaneOffset(p.id));
+      const lane = oncoming
+        ? abreast ? personalLane + 0.14 : Math.min(0.32, Math.max(0.12, personalLane + 0.19))
+        : personalLane;
+      let distance = dt * walkSpeed;
+      const remaining = (step.col - p.col) * ix + (step.row - p.row) * iz;
+      if (narrow && abreast && (p.pairOffset ?? 0) > 0 && remaining < 0.8) {
+        const headway = (buddy.col - p.col) * ix + (buddy.row - p.row) * iz;
+        if (headway >= -0.15 && headway < 0.25) distance *= 0.65;
       }
 
-      if (movePerson(p, goalCol, goalRow, dt * walkSpeed)) {
-        p.floor = step.toFloor;
-        p.route.shift();
+      // Four short chords sample the quadratic between the incoming and outgoing lane tangents.
+      const ox = next?.kind === "walk" ? next.col - step.col : 0;
+      const oz = next?.kind === "walk" ? next.row - step.row : 0;
+      const turn = !narrow && incomingLength >= 0.68 &&
+        ((Math.abs(ix) > 0.99 && ox === 0 && Math.abs(oz) >= 0.68) ||
+         (Math.abs(iz) > 0.99 && oz === 0 && Math.abs(ox) >= 0.68));
+      if (turn) {
+        if (p.corner?.step !== step) p.corner = { step, phase: 0, lane };
+        const corner = p.corner;
+        const ux = Math.sign(ox);
+        const uz = Math.sign(oz);
+        const startCol = step.col - ix * 0.34 - iz * corner.lane;
+        const startRow = step.row - iz * 0.34 + ix * corner.lane;
+        const controlCol = step.col - (iz + uz) * corner.lane;
+        const controlRow = step.row + (ix + ux) * corner.lane;
+        const endCol = step.col + ux * 0.34 - uz * corner.lane;
+        const endRow = step.row + uz * 0.34 + ux * corner.lane;
+        while (corner.phase <= 4) {
+          const t = corner.phase / 4;
+          const u = 1 - t;
+          const col = u * u * startCol + 2 * u * t * controlCol + t * t * endCol;
+          const row = u * u * startRow + 2 * u * t * controlRow + t * t * endRow;
+          const gap = Math.hypot(col - p.col, row - p.row);
+          if (!movePerson(p, col, row, distance)) break;
+          distance -= gap;
+          corner.phase++;
+        }
+        if (corner.phase <= 4) continue;
+        p.corner = undefined;
+      } else {
+        // Hold the lane up to the last quarter tile, then merge at the threshold.
+        if (narrow && remaining > 0.250001) {
+          const entryCol = step.col - ix * 0.25 - iz * lane;
+          const entryRow = step.row - iz * 0.25 + ix * lane;
+          const gap = Math.hypot(entryCol - p.col, entryRow - p.row);
+          if (!movePerson(p, entryCol, entryRow, distance)) continue;
+          distance -= gap;
+        }
+        const offset = narrow ? 0 : lane;
+        if (!movePerson(p, step.col - iz * offset, step.row + ix * offset, distance)) continue;
       }
+      p.floor = step.toFloor;
+      p.walkAnchor = step;
+      p.route.shift();
     } else if (step.kind === "stairs") {
+      p.walkAnchor = undefined;
       p.state = "using_stairs";
       const stairPace = step.isEscalator
         ? 1.88 // Smooth motorized Mall Escalator glide (much faster than stairs!)
@@ -2079,6 +2403,7 @@ export function stepSimulation(
         p.state = p.destinationRoomId ? "walking" : "leaving";
       }
     } else {
+      p.walkAnchor = undefined;
       const shaft = step.shaftId ? liftMap.get(step.shaftId) : undefined;
       if (!shaft) {
         assignTrip(p, null);
@@ -2501,7 +2826,52 @@ export function stepSimulation(
   const rampOutX = rampCenterX - TILE_WIDTH * 0.5;  // West lane of dual outdoor ramp = OUT (ascending)
   const gateWorldZ = rowToWorldZ(B1_CAR_IN_ROW);
   const exitWorldZ = rowToWorldZ(B1_CAR_OUT_ROW);
+  const curbEntrance = cars.some((car) => car.state === "curb_dropoff")
+    ? getMainEntranceLobby(rooms)
+    : undefined;
+  const streetSpeed = (STREET_START_X - rampInX) / 4.2;
+  const curbExitX = -STREET_START_X;
   for (const car of cars) {
+    if (car.state === "curb_dropoff") {
+      const curbX = curbEntrance ? colToWorldX(getRoomCenterCol(curbEntrance)) : curbExitX;
+      const nextX = moveToward(car.x, car.curbDropped || !curbEntrance ? curbExitX : curbX, dt * streetSpeed);
+      const blocked = cars.some((other) =>
+        other !== car && (other.state === "arriving" || other.state === "curb_dropoff") &&
+        other.x < car.x && other.x - nextX > -2.45,
+      );
+      if (!blocked) car.x = nextX;
+      if (car.x <= curbExitX) car.progress = 1;
+      if (!car.curbDropped && curbEntrance && car.x === curbX) {
+        if (car.curbTimer === undefined) {
+          car.curbTimer = 2;
+          const count = 3 + Math.floor(Math.random() * 2);
+          const destinations = [
+            ...(openVenues.get("commercial") ?? []),
+            ...(openVenues.get("mall") ?? []),
+            ...(openVenues.get("foodcourt") ?? []),
+          ];
+          if (destinations.length === 0) destinations.push(curbEntrance);
+          for (let i = 0; i < count && people.length < MAX_ACTIVE_PEOPLE; i++) {
+            const start = Math.floor(Math.random() * destinations.length);
+            for (let j = 0; j < destinations.length; j++) {
+              const target = destinations[(start + j) % destinations.length];
+              if ((destCountByRoom.get(target.id) ?? 0) >= target.capacity) continue;
+              const commuter = makePerson(target.type === "commercial" ? "worker" : "shopper",
+                { floor: 0, col: getRoomCenterCol(curbEntrance) + (i - 1.5) * 0.14, row: getRoomCenterRow(curbEntrance) },
+                target, rooms, lifts, null, queuePressure, timeMinutes);
+              if (commuter) {
+                trackAddedPerson(commuter);
+                break;
+              }
+            }
+          }
+        } else {
+          car.curbTimer = Math.max(0, car.curbTimer - dt);
+          if (car.curbTimer === 0) car.curbDropped = true;
+        }
+      }
+      continue;
+    }
     const existingRoom = car.parkedRoomId ? roomMap.get(car.parkedRoomId) : undefined;
     const room = existingRoom ?? ({ id: car.parkedRoomId ?? car.id, type: "carpark", floor: car.parkedFloor, col: car.parkedCol, row: car.parkedRow, width: 1, depth: 1, facing: "s" } as RoomInstance);
     if (!existingRoom && car.state !== "leaving") { car.state = "leaving"; car.progress = 0; }
@@ -2552,7 +2922,7 @@ export function stepSimulation(
       const streetBlocked = cars.some(
         (other) =>
           other.id !== car.id &&
-          other.state === "arriving" &&
+          (other.state === "arriving" || other.state === "curb_dropoff") &&
           other.x < car.x &&
           car.x - other.x < 2.45,
       );
@@ -2631,6 +3001,7 @@ export function stepSimulation(
               lifts,
               car.id,
               queuePressure,
+              timeMinutes,
             )
           : null;
         if (p) {
@@ -2872,8 +3243,30 @@ export function stepSimulation(
           : dest.type === "residential"
             ? "resident"
             : "shopper";
-      const p = makePerson(role, lobby, dest, rooms, lifts, null, queuePressure);
-      if (p) trackAddedPerson(p);
+      const p = makePerson(role, lobby, dest, rooms, lifts, null, queuePressure, timeMinutes);
+      if (!p) continue;
+      trackAddedPerson(p);
+      if (role === "shopper" && Math.random() < 0.18 && people.length < MAX_ACTIVE_PEOPLE &&
+          (destCountByRoom.get(dest.id) ?? 0) < dest.capacity) {
+        const buddy = makePerson(role, lobby, dest, rooms, lifts, null, queuePressure, timeMinutes);
+        if (buddy) {
+          pairWalkers(p, buddy);
+          trackAddedPerson(buddy);
+        }
+      }
+    }
+  }
+
+  if (inRestockWindow && people.length < MAX_ACTIVE_PEOPLE && Math.random() < 0.35 * capacityScale * dt) {
+    const entrance = getMainEntranceLobby(rooms);
+    const target = [...(openVenues.get("mall") ?? []), ...(openVenues.get("foodcourt") ?? [])]
+      .find((room) => (destCountByRoom.get(room.id) ?? 0) < room.capacity);
+    if (entrance && target) {
+      const courier = makePerson("shopper", entrance, target, rooms, lifts, null, queuePressure, timeMinutes);
+      if (courier) {
+        courier.crossSectorDoneDay = day;
+        trackAddedPerson(courier);
+      }
     }
   }
 
@@ -2935,7 +3328,8 @@ export function stepSimulation(
     if (
       lobby &&
       checkInRate > 0 &&
-      Math.random() < checkInRate * capacityScale * campaignFootfall("hotel") * dt
+      Math.random() < checkInRate * capacityScale * campaignFootfall("hotel") *
+        (inHotelEveningPeak && weather !== "sunny" ? 1.6 : 1) * dt
     ) {
       const openHotels = connectedHotels.filter((h) => {
         if (h.cleanliness === "infested" || h.cleanliness === "dirty") return false;
@@ -2959,11 +3353,10 @@ export function stepSimulation(
           lifts,
           null,
           queuePressure,
+          timeMinutes,
+          assignedRoom.id,
         );
-        if (guest) {
-          guest.pendingHotelRoomId = assignedRoom.id;
-          trackAddedPerson(guest);
-        }
+        if (guest) trackAddedPerson(guest);
       }
     }
   }
@@ -2999,6 +3392,7 @@ export function stepSimulation(
         lifts,
         null,
         queuePressure,
+        timeMinutes,
       );
       if (visitor) trackAddedPerson(visitor);
     }
@@ -3140,8 +3534,35 @@ export function stepSimulation(
     }
   }
 
+  if (people.length < MAX_ACTIVE_PEOPLE && cars.length < 24 && phase !== "late_night" &&
+      (openVenues.has("commercial") || openVenues.has("mall") || openVenues.has("foodcourt")) &&
+      !cars.some((car) => car.state === "curb_dropoff" ||
+        (car.state === "arriving" && STREET_START_X - car.x < 2.45)) &&
+      Math.random() < (phase === "morning_rush" ? 0.16 : 0.075) * dt &&
+      getMainEntranceLobby(rooms)) {
+    cars.push({
+      id: nextEntityId("car"),
+      color: CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)],
+      style: Math.random() < 0.75 ? "taxi" : "van",
+      state: "curb_dropoff",
+      x: STREET_START_X,
+      y: 0,
+      z: STREET_IN_Z,
+      rotationY: Math.PI,
+      parkedRoomId: null,
+      parkedFloor: 0,
+      parkedCol: 0,
+      parkedRow: 0,
+      slotIndex: 0,
+      ownerPersonId: null,
+      progress: 0,
+    });
+  }
+
   const carSpawnRate = phase === "late_night" ? 0.02 : phase === "morning_rush" ? 0.34 : 0.22;
-  if (people.length < MAX_ACTIVE_PEOPLE && cars.length < 24 && Math.random() < carSpawnRate * dt) {
+  if (people.length < MAX_ACTIVE_PEOPLE && cars.length < 24 &&
+      !cars.some((car) => car.state === "curb_dropoff" && STREET_START_X - car.x < 2.45) &&
+      Math.random() < carSpawnRate * dt) {
     const parking = rooms.filter((r) => r.type === "carpark" && r.connected);
     for (const room of parking) {
       const occupiedBay = cars.some(
@@ -3176,7 +3597,7 @@ export function stepSimulation(
 
   const remaining = people.filter((p) => !remove.has(p.id)),
     remainingCars = cars.filter(
-      (c) => !(c.state === "leaving" && c.progress >= 1),
+      (c) => !((c.state === "leaving" || c.state === "curb_dropoff") && c.progress >= 1),
     );
 
   // If an active VIP Inspector vanished or left the tower before reaching their destination, mark failed
@@ -3275,6 +3696,8 @@ export function stepSimulation(
         room.leaseProgress = Math.min(100, room.leaseProgress + dt * Math.max(5, (appeal - 30) * 0.28));
         if (room.leaseProgress >= 100) {
           room.vacant = false;
+          room.leasedDay = day;
+          room.thrivingDays = 0;
           room.leaseProgress = undefined;
           room.lowSatSeconds = 0;
           room.satisfaction = Math.max(room.satisfaction, 72);
@@ -3296,7 +3719,7 @@ export function stepSimulation(
       if (room.vacant) {
         room.lowSatSeconds = target >= 50 ? (room.lowSatSeconds ?? 0) + dt : 0;
         if (room.lowSatSeconds >= 15) {
-          room.vacant = false; room.lowSatSeconds = 0; room.satisfaction = Math.max(room.satisfaction, 58);
+          room.vacant = false; room.leasedDay = day; room.thrivingDays = 0; room.lowSatSeconds = 0; room.satisfaction = Math.max(room.satisfaction, 58);
           notifications = [createNotification("info", "New tenant moved into a vacant space!", "空置單位已重新迎來新租戶！"), ...notifications].slice(0, 12);
         }
       } else if (!room.onFire && room.satisfaction < 35) {

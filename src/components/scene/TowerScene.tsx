@@ -14,6 +14,7 @@ import {
 } from "@/game/constants";
 import type { CameraPreset, PlotBounds, Season, WeatherType } from "@/game/types";
 import { getMainEntranceLobby } from "@/game/simulation";
+import { stopDiegeticSoundscape, updateDiegeticSoundscape } from "@/game/audio";
 import { useGameStore } from "@/store/useGameStore";
 import { getSkyPalette } from "./CartoonMaterials";
 import { EnvironmentBackdrop, getSunOrbPosition } from "./EnvironmentBackdrop";
@@ -152,6 +153,7 @@ function SceneAtmosphere() {
 
   const bgColorRef = useRef(new THREE.Color("#82d4ff"));
   const fogRef = useRef<THREE.Fog | null>(null);
+  const soundscapeAccumRef = useRef(0);
 
   useEffect(() => {
     const fog = new THREE.Fog("#c7e3f6", 360, 780);
@@ -160,6 +162,7 @@ function SceneAtmosphere() {
     fogRef.current = fog;
     return () => {
       scene.fog = null;
+      stopDiegeticSoundscape();
     };
   }, [scene]);
 
@@ -281,6 +284,41 @@ function SceneAtmosphere() {
       const focusY = state.cutawayEnabled ? floorToWorldY(state.activeFloor) + 3.2 : 8.5;
       indoorNightLightRef.current.position.set(0, focusY, 4.5);
       indoorNightLightRef.current.intensity = sky.nightGlow * 58;
+    }
+
+    // Throttled 4 Hz camera-responsive diegetic soundscape update
+    soundscapeAccumRef.current += Math.min(delta, 0.1);
+    if (soundscapeAccumRef.current >= 0.25) {
+      soundscapeAccumRef.current = 0;
+      const focusFloor = state.cutawayEnabled ? state.activeFloor : 0;
+      const footfallMap = state.metrics.floorFootfall ?? {};
+      const mallFootfall = footfallMap[focusFloor] ?? footfallMap[0] ?? 0;
+      let hasActiveStage = false;
+      let hasCafe = false;
+      let nearMetro = false;
+      for (let i = 0; i < state.rooms.length; i++) {
+        const r = state.rooms[i];
+        if (!r.connected) continue;
+        if (r.type === "stage" && Math.abs(r.floor - focusFloor) <= 1) hasActiveStage = true;
+        if ((r.type === "foodcourt" || r.type === "hotel_restaurant") && Math.abs(r.floor - focusFloor) <= 1) hasCafe = true;
+        if (r.type === "metro" && focusFloor <= 0) nearMetro = true;
+      }
+      updateDiegeticSoundscape(
+        {
+          camDist: camera.position.length(),
+          focusFloor,
+          cutawayEnabled: state.cutawayEnabled,
+          weather: state.metrics.weather ?? "sunny",
+          hour: (state.timeMinutes % 1440) / 60,
+          mallFootfall,
+          hasActiveStage,
+          nearMetro,
+          hasCafe,
+        },
+        state.ambientEnabled && state.speed > 0,
+        state.muted,
+        state.masterVolume,
+      );
     }
   });
 

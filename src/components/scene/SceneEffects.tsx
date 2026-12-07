@@ -1405,6 +1405,8 @@ export function SceneEffects() {
     <group>
       <SantaSleighFlyby />
       <StarUpSparkles />
+      <AmbientMicroParticles3D />
+      <VipHelicopterFlyby />
       {activeEffects.map((item) => {
         if (cutawayEnabled && item.event.floor > activeFloor + 0.5) return null;
         const { kind, id } = item.event;
@@ -1425,3 +1427,211 @@ export function SceneEffects() {
     </group>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Ambient Micro-Particles (1 InstancedMesh draw call, distance-gated):
+// Morning café steam, summer/spring evening garden fireflies, pool mist, winter rooftop AC steam!
+// ---------------------------------------------------------------------------
+const MICRO_PARTICLE_CAP = 96;
+const MICRO_PUFF_GEOM = new THREE.SphereGeometry(0.08, 6, 5);
+const _mpDummy = new THREE.Object3D();
+const _mpColor = new THREE.Color();
+
+const AmbientMicroParticles3D = React.memo(function AmbientMicroParticles3D() {
+  const meshRef = useRef<THREE.InstancedMesh | null>(null);
+  const mat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#ffffff",
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      }),
+    [],
+  );
+  useEffect(() => () => mat.dispose(), [mat]);
+
+  useFrame(({ clock, camera }) => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    const state = useGameStore.getState();
+    // Distance gate: hide tiny particles when zoomed far out to Full Tower skyline
+    if (camera.position.length() > 110) {
+      mesh.count = 0;
+      return;
+    }
+    const t = clock.getElapsedTime();
+    const hour = (state.timeMinutes % 1440) / 60;
+    const season = state.metrics.season;
+    const cutaway = state.cutawayEnabled;
+    const activeFloor = state.activeFloor;
+    const rooms = state.rooms;
+
+    const showCafeSteam = hour >= 6 && hour <= 11.5;
+    const showFireflies = (season === "summer" || season === "spring") && hour >= 19.5 && hour <= 23.5;
+    const showPoolMist = hour >= 8 && hour <= 21;
+    const showWinterSteam = season === "winter" && !cutaway;
+
+    let count = 0;
+    let maxFloor = 0;
+    let roofCol = 4;
+    let roofRow = 4;
+
+    for (let i = 0; i < rooms.length && count < MICRO_PARTICLE_CAP - 8; i++) {
+      const r = rooms[i];
+      if (r.floor > maxFloor) {
+        maxFloor = r.floor;
+        roofCol = r.col;
+        roofRow = r.row;
+      }
+      if (!r.connected) continue;
+      if (cutaway && r.floor > activeFloor) continue;
+
+      const cx = colToWorldX(r.col + (r.width - 1) / 2);
+      const cz = rowToWorldZ(r.row + (r.depth - 1) / 2);
+      const fy = floorToWorldY(r.floor);
+
+      if (showCafeSteam && (r.type === "foodcourt" || r.type === "hotel_restaurant")) {
+        for (let k = 0; k < 3 && count < MICRO_PARTICLE_CAP; k++) {
+          const cycle = (t * 0.45 + i * 0.37 + k * 0.33) % 1;
+          const x = cx + Math.sin(t * 1.4 + k * 2 + i) * 0.45;
+          const y = fy + 1.05 + cycle * 1.35;
+          const z = cz + Math.cos(t * 1.1 + k * 1.7 + i) * 0.35;
+          const s = Math.sin(cycle * Math.PI) * 1.35;
+          _mpDummy.position.set(x, y, z);
+          _mpDummy.scale.set(s, s * 1.2, s);
+          _mpDummy.updateMatrix();
+          mesh.setMatrixAt(count, _mpDummy.matrix);
+          _mpColor.set("#f8fafc");
+          mesh.setColorAt(count, _mpColor);
+          count++;
+        }
+      } else if (showFireflies && (r.type === "garden" || r.type === "atrium")) {
+        for (let k = 0; k < 3 && count < MICRO_PARTICLE_CAP; k++) {
+          const ph = t * 1.3 + i * 1.9 + k * 2.1;
+          const blink = 0.25 + Math.max(0, Math.sin(ph * 2.3)) * 0.95;
+          _mpDummy.position.set(
+            cx + Math.sin(ph) * 0.9,
+            fy + 0.7 + Math.sin(ph * 1.5) * 0.55,
+            cz + Math.cos(ph * 0.85) * 0.9,
+          );
+          _mpDummy.scale.setScalar(0.75 * blink);
+          _mpDummy.updateMatrix();
+          mesh.setMatrixAt(count, _mpDummy.matrix);
+          _mpColor.set("#fde047");
+          mesh.setColorAt(count, _mpColor);
+          count++;
+        }
+      } else if (showPoolMist && r.type === "pool") {
+        for (let k = 0; k < 3 && count < MICRO_PARTICLE_CAP; k++) {
+          const cycle = (t * 0.35 + k * 0.33 + i * 0.21) % 1;
+          _mpDummy.position.set(
+            cx + Math.sin(t + k * 2.4) * 1.1,
+            fy + 0.45 + cycle * 0.8,
+            cz + Math.cos(t * 0.8 + k * 1.9) * 0.8,
+          );
+          const s = Math.sin(cycle * Math.PI) * 1.1;
+          _mpDummy.scale.setScalar(s);
+          _mpDummy.updateMatrix();
+          mesh.setMatrixAt(count, _mpDummy.matrix);
+          _mpColor.set("#bae6fd");
+          mesh.setColorAt(count, _mpColor);
+          count++;
+        }
+      }
+    }
+
+    // Winter rooftop HVAC vapor plume
+    if (showWinterSteam && maxFloor >= 1) {
+      const rx = colToWorldX(roofCol);
+      const rz = rowToWorldZ(roofRow);
+      const ry = floorToWorldY(maxFloor + 1) + 0.3;
+      for (let k = 0; k < 6 && count < MICRO_PARTICLE_CAP; k++) {
+        const cycle = (t * 0.32 + k / 6) % 1;
+        const s = Math.sin(cycle * Math.PI) * 2.2;
+        _mpDummy.position.set(rx + cycle * 1.6, ry + cycle * 2.8, rz + Math.sin(t + k) * 0.35);
+        _mpDummy.scale.setScalar(s);
+        _mpDummy.updateMatrix();
+        mesh.setMatrixAt(count, _mpDummy.matrix);
+        _mpColor.set("#e2e8f0");
+        mesh.setColorAt(count, _mpColor);
+        count++;
+      }
+    }
+
+    mesh.count = count;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  });
+
+  return (
+    <instancedMesh
+      ref={meshRef}
+      args={[MICRO_PUFF_GEOM, mat, MICRO_PARTICLE_CAP]}
+      frustumCulled={false}
+      raycast={() => null}
+    />
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Animated VIP Helicopter Flyby (flies in to land on Helipad when VIP Inspection is active!)
+// ---------------------------------------------------------------------------
+const VIP_HELI_GOLD = new THREE.MeshStandardMaterial({
+  color: "#f59e0b",
+  emissive: "#d97706",
+  emissiveIntensity: 0.35,
+  metalness: 0.45,
+  roughness: 0.28,
+});
+
+const VipHelicopterFlyby = React.memo(function VipHelicopterFlyby() {
+  const groupRef = useRef<THREE.Group | null>(null);
+  const rotorRef = useRef<THREE.Mesh | null>(null);
+  const progressRef = useRef(0);
+
+  useFrame((_, rawDelta) => {
+    const grp = groupRef.current;
+    if (!grp) return;
+    const state = useGameStore.getState();
+    const pad = state.rooms.find((r) => r.type === "helipad" && r.connected);
+    const active = Boolean(state.vipInspection.active && pad);
+    const dt = Math.min(rawDelta, 0.05);
+
+    if (active) {
+      progressRef.current = Math.min(1, progressRef.current + dt * 0.28);
+    } else {
+      progressRef.current = Math.max(0, progressRef.current - dt * 0.35);
+    }
+
+    if (progressRef.current <= 0.005 || !pad) {
+      grp.visible = false;
+      return;
+    }
+    grp.visible = true;
+
+    const padX = colToWorldX(pad.col + (pad.width - 1) / 2);
+    const padZ = rowToWorldZ(pad.row + (pad.depth - 1) / 2);
+    const padY = floorToWorldY(pad.floor) + 0.55;
+    const ease = 1 - Math.pow(1 - progressRef.current, 3);
+
+    grp.position.set(
+      padX + (1 - ease) * 38,
+      padY + (1 - ease) * 18,
+      padZ - (1 - ease) * 26,
+    );
+    grp.rotation.set((1 - ease) * 0.14, Math.atan2(-38, 26) * (1 - ease), 0);
+
+    if (rotorRef.current) {
+      rotorRef.current.rotation.y += dt * (progressRef.current > 0.98 ? 6 : 26);
+    }
+  });
+
+  return (
+    <group ref={groupRef} visible={false}>
+      <mesh geometry={HELI_POD} material={VIP_HELI_GOLD} scale={[1.6, 1.5, 1.5]} castShadow />
+      <mesh geometry={HELI_TAIL} position={[-0.95, 0.08, 0]} material={VIP_HELI_GOLD} scale={[1.5, 1.4, 1.4]} />
+      <mesh ref={rotorRef} geometry={ROTOR_BLADE} position={[0, 0.38, 0]} material={HELI_ROTOR_MAT} scale={[1.6, 1.4, 1.4]} />
+    </group>
+  );
+});

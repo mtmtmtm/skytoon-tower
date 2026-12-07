@@ -16,3 +16,4 @@ coverage/
 Thumbs.db
 
 *.tsbuildinfo
+.skytoon-cloud-saves/

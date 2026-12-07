@@ -10,6 +10,8 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Cloud,
+  Coffee,
   Coins,
   Crown,
   FastForward,
@@ -20,6 +22,7 @@ import {
   Infinity as InfinityIcon,
   Languages,
   Layers,
+  LogIn,
   Meh,
   Menu,
   Pause,
@@ -54,6 +57,7 @@ import {
 } from "@/game/i18n";
 import { EXAMPLE_TOWERS, type ExampleTowerMeta } from "@/game/presets";
 import type { RushPhase, Season, WeatherType } from "@/game/types";
+import { useAuthStore } from "@/store/useAuthStore";
 import { useGameStore } from "@/store/useGameStore";
 
 const PROVIDER_BADGE_STYLES: Record<ExampleTowerMeta["provider"], string> = {
@@ -134,6 +138,10 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
   const showDashboard = useGameStore((s) => s.showDashboard);
 
   const setSpeed = useGameStore((s) => s.setSpeed);
+  const authUser = useAuthStore((s) => s.user);
+  const authConfigured = useAuthStore((s) => s.authConfigured);
+  const setShowCoffeeModal = useAuthStore((s) => s.setShowCoffeeModal);
+  const setPreferredSaveTab = useAuthStore((s) => s.setPreferredSaveTab);
   const toggleCutaway = useGameStore((s) => s.toggleCutaway);
   const setCutawayEnabled = useGameStore((s) => s.setCutawayEnabled);
   const setActiveFloor = useGameStore((s) => s.setActiveFloor);
@@ -482,6 +490,7 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
               <button
                 type="button"
                 onClick={() => {
+                  setPreferredSaveTab("slots");
                   setShowSaveModal(true);
                   setMobileMenuOpen(false);
                 }}
@@ -518,6 +527,45 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
               >
                 <HelpCircle className="w-3.5 h-3.5" />
                 <span>{t(language, "help")}</span>
+              </button>
+            </div>
+
+            {/* Mobile Google Cloud Sync & Buy Me a Coffee Row */}
+            <div className="grid grid-cols-2 gap-1.5">
+              {authUser || !authConfigured ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreferredSaveTab("cloud");
+                    setShowSaveModal(true);
+                    setMobileMenuOpen(false);
+                  }}
+                  className="toon-btn rounded-xl py-1.5 px-2.5 text-[11px] font-extrabold bg-sky-100 text-sky-950 flex items-center justify-center gap-1.5 min-w-0"
+                >
+                  <Cloud className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                  <span className="truncate">
+                    {authUser ? authUser.name.split(" ")[0] : t(language, "cloudTabTitle")}
+                  </span>
+                </button>
+              ) : (
+                <a
+                  href="/api/auth/google"
+                  className="toon-btn rounded-xl py-1.5 px-2.5 text-[11px] font-extrabold bg-white text-slate-900 flex items-center justify-center gap-1.5"
+                >
+                  <LogIn className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                  <span className="truncate">{t(language, "signInBtn")}</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCoffeeModal(true);
+                  setMobileMenuOpen(false);
+                }}
+                className="toon-btn rounded-xl py-1.5 px-2.5 text-[11px] font-extrabold bg-[#ffdd00] text-slate-950 flex items-center justify-center gap-1.5"
+              >
+                <Coffee className="w-3.5 h-3.5 text-amber-950 shrink-0" />
+                <span className="truncate">{t(language, "coffeeBtn")}</span>
               </button>
             </div>
 
@@ -1224,12 +1272,77 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
         {/* Multi-Slot Saves & Share Code Button */}
         <button
           type="button"
-          onClick={() => setShowSaveModal(true)}
+          onClick={() => {
+            setPreferredSaveTab("slots");
+            setShowSaveModal(true);
+          }}
           title={t(language, "saveModalTitle")}
           className="toon-btn rounded-xl px-2 py-1 text-xs font-extrabold bg-emerald-100 text-slate-900 hover:bg-emerald-200 flex items-center gap-1"
         >
           <Save className="w-3.5 h-3.5 text-emerald-700" />
           <span className="hidden lg:inline">{t(language, "savesBtn")}</span>
+        </button>
+
+        {/* Google Account / Cloud Sync Button */}
+        {authUser ? (
+          <button
+            type="button"
+            onClick={() => {
+              setPreferredSaveTab("cloud");
+              setShowSaveModal(true);
+            }}
+            title={`${authUser.name} (${authUser.email}) — ${t(language, "cloudTabTitle")}`}
+            className="toon-btn rounded-xl pl-1 pr-2 py-0.5 text-xs font-extrabold bg-sky-100 hover:bg-sky-200 text-slate-900 flex items-center gap-1.5 max-w-[130px]"
+          >
+            {authUser.picture ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={authUser.picture}
+                alt={authUser.name}
+                referrerPolicy="no-referrer"
+                className="w-5 h-5 rounded-full border border-white object-cover shrink-0"
+              />
+            ) : (
+              <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">
+                {authUser.name.slice(0, 1).toUpperCase()}
+              </span>
+            )}
+            <span className="hidden xl:inline truncate">{authUser.name.split(" ")[0]}</span>
+            <Cloud className="w-3 h-3 text-emerald-600 shrink-0" />
+          </button>
+        ) : authConfigured ? (
+          <a
+            href="/api/auth/google"
+            title={t(language, "signInWithGoogle")}
+            className="toon-btn rounded-xl px-2 py-1 text-xs font-extrabold bg-white hover:bg-sky-50 text-slate-900 flex items-center gap-1 whitespace-nowrap"
+          >
+            <LogIn className="w-3.5 h-3.5 text-sky-600" />
+            <span className="hidden xl:inline">{t(language, "signInBtn")}</span>
+          </a>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setPreferredSaveTab("cloud");
+              setShowSaveModal(true);
+            }}
+            title={t(language, "cloudTabTitle")}
+            className="toon-btn rounded-xl px-2 py-1 text-xs font-extrabold bg-white hover:bg-sky-50 text-slate-800 flex items-center gap-1 whitespace-nowrap"
+          >
+            <Cloud className="w-3.5 h-3.5 text-sky-600" />
+            <span className="hidden xl:inline">{t(language, "signInBtn")}</span>
+          </button>
+        )}
+
+        {/* Buy Me a Coffee Support Button */}
+        <button
+          type="button"
+          onClick={() => setShowCoffeeModal(true)}
+          title={t(language, "coffeeModalTitle")}
+          className="toon-btn rounded-xl px-2 py-1 text-xs font-extrabold bg-[#ffdd00] hover:bg-[#facc15] text-slate-950 flex items-center gap-1 whitespace-nowrap"
+        >
+          <Coffee className="w-3.5 h-3.5 text-amber-950" />
+          <span className="hidden 2xl:inline">{t(language, "coffeeBtn")}</span>
         </button>
 
         {/* Social Media Postcard Share Button */}

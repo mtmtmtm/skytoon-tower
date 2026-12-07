@@ -19,7 +19,9 @@ import { InspectorPanel } from "@/components/ui/InspectorPanel";
 import { PaRadioTicker } from "@/components/ui/PaRadioTicker";
 import { QuarterlyReportModal } from "@/components/ui/QuarterlyReportModal";
 import { SaveLoadModal } from "@/components/ui/SaveLoadModal";
+import { BuyMeACoffeeModal } from "@/components/ui/BuyMeACoffeeModal";
 import { ShareTowerModal } from "@/components/ui/ShareTowerModal";
+import { useAuthStore } from "@/store/useAuthStore";
 import { StrategyHubModal } from "@/components/ui/StrategyHubModal";
 import { ToastFeed } from "@/components/ui/ToastFeed";
 import { TopBar } from "@/components/ui/TopBar";
@@ -218,6 +220,25 @@ export function GameRoot() {
   useEffect(() => {
     document.documentElement.lang = language === "zh" ? "zh-Hant" : "en";
   }, [language]);
+
+  // Hydrate Google account session & handle OAuth callback query params
+  useEffect(() => {
+    void useAuthStore.getState().fetchSession();
+    try {
+      const url = new URL(window.location.href);
+      const authStatus = url.searchParams.get("auth");
+      if (authStatus) {
+        url.searchParams.delete("auth");
+        window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+        if (authStatus === "success" || authStatus === "unconfigured") {
+          useAuthStore.getState().setPreferredSaveTab("cloud");
+          useGameStore.getState().setShowSaveModal(true);
+        }
+      }
+    } catch {
+      // ignore URL parsing errors in non-browser environments
+    }
+  }, []);
 
   // Unlock Web Audio on first user interaction
   useEffect(() => {
@@ -439,6 +460,11 @@ export function GameRoot() {
         return;
       }
 
+      if (useAuthStore.getState().showCoffeeModal) {
+        if (e.key === "Escape") useAuthStore.getState().setShowCoffeeModal(false);
+        return;
+      }
+
       if (store.showHelp) {
         if (e.key === "Escape") store.setShowHelp(false);
         return;
@@ -564,6 +590,7 @@ export function GameRoot() {
       <BuildDock />
       <HelpModal />
       <SaveLoadModal />
+      <BuyMeACoffeeModal />
       <ShareTowerModal open={showShareModal} onClose={() => setShowShareModal(false)} />
       <StrategyHubModal
         open={strategyHubTab !== null}

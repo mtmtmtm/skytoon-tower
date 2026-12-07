@@ -579,6 +579,42 @@ const DICT = {
     inspectionIntervalLabel: "Inspection Cycle",
     brokenDownAlert: "Broken Down — Service paused until repaired!",
     repairNowBtn: "Repair Now",
+
+    // Google Account & Cross-Platform Cloud Saves
+    signInBtn: "Sign in",
+    signInWithGoogle: "Continue with Google",
+    signOutBtn: "Sign out",
+    cloudTabTitle: "Cloud Sync",
+    cloudSavesHeadline: "Cross-Platform Cloud Saves",
+    cloudSavesDesc:
+      "Sign in with your Google account to save your towers in the cloud and load them seamlessly across desktop, laptop, tablet, and phone.",
+    cloudSaveBtn: "Save to Cloud",
+    cloudLoadBtn: "Load from Cloud",
+    cloudSavedToast: "Tower synced to cloud!",
+    cloudLoadedToast: "Loaded tower from cloud!",
+    cloudDeletedToast: "Cloud save deleted.",
+    cloudUnconfiguredTitle: "Google Sign-In Setup Needed",
+    cloudUnconfiguredHint:
+      "Add GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, AUTH_SECRET (and KV_REST_API_URL / KV_REST_API_TOKEN for Vercel KV) in Vercel Environment Variables to activate live Google Cloud Sync.",
+    cloudSignedInAs: "Signed in as",
+    cloudEmptySlot: "Empty cloud slot",
+    cloudSyncing: "Syncing…",
+
+    // Buy Me a Coffee Support
+    coffeeBtn: "Coffee",
+    coffeeModalTitle: "Buy Me a Coffee",
+    coffeeModalSubtitle: "Support SkyToon Tower’s ongoing development",
+    coffeeModalBody:
+      "SkyToon Tower is built with love as a free browser-based 3D skyscraper simulator. Every coffee helps fund cloud save hosting, new iconic landmarks, and smoother 3D animations!",
+    coffeeTier1Title: "1 Espresso",
+    coffeeTier1Desc: "Keeps the elevators running fast",
+    coffeeTier2Title: "3 Lattes",
+    coffeeTier2Desc: "Fuels a new landmark & animations",
+    coffeeTier3Title: "Tower Architect",
+    coffeeTier3Desc: "Covers cloud hosting & big updates",
+    coffeeOpenBtn: "Support on Buy Me a Coffee",
+    coffeeThankYou: "Thank you so much for supporting indie building games!",
+    coffeeFooterPrompt: "Enjoying SkyToon Tower?",
   },
   zh: {
     // Brand & TopBar
@@ -1158,6 +1194,42 @@ const DICT = {
     inspectionIntervalLabel: "定檢頻率",
     brokenDownAlert: "設備故障停機 — 維修後方可恢復運作！",
     repairNowBtn: "立即維修",
+
+    // Google Account & Cross-Platform Cloud Saves
+    signInBtn: "登入",
+    signInWithGoogle: "使用 Google 帳號登入",
+    signOutBtn: "登出",
+    cloudTabTitle: "雲端同步",
+    cloudSavesHeadline: "跨平台雲端存檔",
+    cloudSavesDesc:
+      "登入 Google 帳號即可將您建造的大樓同步至雲端，在桌機、筆電、平板與手機間無縫載入進度。",
+    cloudSaveBtn: "儲存至雲端",
+    cloudLoadBtn: "從雲端載入",
+    cloudSavedToast: "大樓已同步至雲端！",
+    cloudLoadedToast: "已從雲端載入大樓！",
+    cloudDeletedToast: "已刪除雲端存檔。",
+    cloudUnconfiguredTitle: "需要設定 Google 登入金鑰",
+    cloudUnconfiguredHint:
+      "請在 Vercel 環境變數加入 GOOGLE_CLIENT_ID、GOOGLE_CLIENT_SECRET、AUTH_SECRET（及 KV_REST_API_URL / KV_REST_API_TOKEN）以啟用即時 Google 雲端同步。",
+    cloudSignedInAs: "已登入帳號",
+    cloudEmptySlot: "空白雲端格位",
+    cloudSyncing: "同步中…",
+
+    // Buy Me a Coffee Support
+    coffeeBtn: "贊助",
+    coffeeModalTitle: "請我喝杯咖啡",
+    coffeeModalSubtitle: "支持天空卡通大樓的持續開發與維護",
+    coffeeModalBody:
+      "天空卡通大樓是一款免費的 3D 瀏覽器摩天大樓模擬遊戲。您的每一杯咖啡都能支持雲端存檔主機、全新世界地標與更細緻的 3D 動畫開發！",
+    coffeeTier1Title: "1 杯濃縮咖啡",
+    coffeeTier1Desc: "讓電梯群組全速運轉",
+    coffeeTier2Title: "3 杯拿鐵",
+    coffeeTier2Desc: "加速推出新地標與動態細節",
+    coffeeTier3Title: "摩天建築贊助人",
+    coffeeTier3Desc: "支持雲端伺服器與大型更新",
+    coffeeOpenBtn: "前往 Buy Me a Coffee 贊助",
+    coffeeThankYou: "非常感謝您支持獨立模擬遊戲開發！",
+    coffeeFooterPrompt: "喜歡天空卡通大樓嗎？",
   },
 } as const;
 

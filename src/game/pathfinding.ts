@@ -139,12 +139,22 @@ export function assignLiftBanks(lifts: LiftShaft[]): LiftShaft[] {
   }));
 }
 
+export const QUEUE_SLOTS_PER_TILE = 8;
+
+export interface QueueSlot extends Cell {
+  /** Facing angle (radians, atan2(dx, dz)) pointing along the queue toward the front/lift door. */
+  yaw: number;
+  /** Smooth un-staggered centerline coordinate for drawing the continuous queue ribbon. */
+  centerCol: number;
+  centerRow: number;
+}
+
 interface BaseWalkableCache {
   sig: string;
   cells: Map<string, Cell>;
   baseEdges: Map<string, Edge[]>;
   skyLobbyFloors: Set<number>;
-  queueSlots: Map<string, Cell[]>;
+  queueSlots: Map<string, QueueSlot[]>;
 }
 
 const roomsSigWeakCache = new WeakMap<RoomInstance[], string>();
@@ -1062,52 +1072,232 @@ export function getNextQueueStep(
   return { col: toCol, row: toRow };
 }
 
-/** Breadth-first corridor slots keep every waiter out of walls and lift wells (cached per topology). */
+const QUEUE_DIRS: ReadonlyArray<readonly [number, number]> = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+
+/**
+ * Single-line high-density queue layout (any corridor/lobby shape: straight, L-turn, U-turn, S-snake).
+ * - Builds ONE continuous ordered chain of walkable tiles from the lift door outward (no radial blobbing!)
+ * - Packs QUEUE_SLOTS_PER_TILE (8) neatly staggered people inside every single tile along a smooth curve
+ * - Provides exact forward `yaw` (facing the next person ahead / lift door) and smooth centerline coordinates
+ *   so 3D visuals can draw the queue ribbon, direction chevrons, FRONT marker, and END marker unmistakably.
+ */
 export function getQueuePositions(
   shaft: LiftShaft,
   floor: number,
   rooms: RoomInstance[],
   count: number,
-): Cell[] {
+): QueueSlot[] {
+  if (count <= 0) return [];
   const base = getBaseWalkableCache(rooms);
   const cacheKey = `${shaft.id}:${floor}:${shaft.col}:${shaft.row}:${shaft.doorFacing}`;
   let slots = base.queueSlots.get(cacheKey);
   if (slots && slots.length >= count) {
     return slots.slice(0, count);
   }
+
   const cells = base.cells;
   const start = getLiftDoorCell(shaft, floor);
-  const pending = [start];
-  const seen = new Set([cellKey(floor, start.col, start.row)]);
-  slots = [];
-  const targetLen = Math.max(count, 24);
-  for (let i = 0; i < pending.length && slots.length < targetLen; i++) {
-    const c = pending[i];
-    if (!cells.has(cellKey(floor, c.col, c.row))) continue;
-    for (const offset of [0, -0.25, 0.25])
-      slots.push({
-        ...c,
-        ...(shaft.doorFacing === "n" || shaft.doorFacing === "s"
-          ? { col: c.col + offset }
-          : { row: c.row + offset }),
-      });
-    const d = dirToDelta(shaft.doorFacing);
-    for (const [dc, dr] of [
-      [d.dCol, d.dRow],
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ]) {
-      const nc = c.col + dc,
-        nr = c.row + dr,
-        key = cellKey(floor, nc, nr);
-      if (!seen.has(key) && cells.has(key)) {
-        seen.add(key);
-        pending.push({ floor, col: nc, row: nr });
+  if (!cells.has(cellKey(floor, start.col, start.row))) {
+    base.queueSlots.set(cacheKey, []);
+    return [];
+  }
+
+  const targetLen = Math.max(count, 48);
+  const neededTiles = Math.ceil(targetLen / QUEUE_SLOTS_PER_TILE);
+  const initD = dirToDelta(shaft.doorFacing);
+
+  // Step 1: Trace ONE continuous single-line tile chain (prefers straight runs, clean 90° turns, wall-hugging U/S snakes)
+  const chain: Cell[] = [start];
+  const visited = new Set<string>([cellKey(floor, start.col, start.row)]);
+  let curDc = initD.dCol;
+  let curDr = initD.dRow;
+
+  const countUnvisitedNeighbors = (col: number, row: number): number => {
+    let n = 0;
+    for (const [dc, dr] of QUEUE_DIRS) {
+      const k = cellKey(floor, col + dc, row + dr);
+      if (!visited.has(k) && cells.has(k)) n++;
+    }
+    return n;
+  };
+
+  while (chain.length < neededTiles) {
+    const cur = chain[chain.length - 1];
+    let bestNext: { col: number; row: number; dc: number; dr: number; score: number } | null = null;
+
+    for (const [dc, dr] of QUEUE_DIRS) {
+      const nc = cur.col + dc;
+      const nr = cur.row + dr;
+      const k = cellKey(floor, nc, nr);
+      if (visited.has(k) || !cells.has(k)) continue;
+
+      let score = 0;
+      if (dc === curDc && dr === curDr) {
+        score += 12; // Strongly prefer continuing straight along the corridor/lobby
+      } else if (dc === -curDr && dr === curDc) {
+        score += 5.2; // Clean 90° right-hand turn (creates tidy U/S ribbons in open lobbies)
+      } else if (dc === curDr && dr === -curDc) {
+        score += 4.6; // Clean 90° left-hand turn
+      } else {
+        score += 1;
+      }
+      // Mild Warnsdorff bias hugs walls/edges cleanly instead of stranding dead-end pockets
+      score -= countUnvisitedNeighbors(nc, nr) * 0.35;
+
+      if (!bestNext || score > bestNext.score) {
+        bestNext = { col: nc, row: nr, dc, dr, score };
       }
     }
+
+    if (bestNext) {
+      visited.add(cellKey(floor, bestNext.col, bestNext.row));
+      chain.push({ floor, col: bestNext.col, row: bestNext.row });
+      curDc = bestNext.dc;
+      curDr = bestNext.dr;
+      continue;
+    }
+
+    // Dead end reached before neededTiles: backtrack to the nearest tile with an unvisited branch
+    let extended = false;
+    for (let back = chain.length - 2; back >= 0; back--) {
+      const anchor = chain[back];
+      for (const [dc, dr] of QUEUE_DIRS) {
+        const nc = anchor.col + dc;
+        const nr = anchor.row + dr;
+        const k = cellKey(floor, nc, nr);
+        if (!visited.has(k) && cells.has(k)) {
+          visited.add(k);
+          chain.push({ floor, col: nc, row: nr });
+          curDc = dc;
+          curDr = dr;
+          extended = true;
+          break;
+        }
+      }
+      if (extended) break;
+    }
+    if (!extended) break;
   }
+
+  // Step 2: Sample QUEUE_SLOTS_PER_TILE (8) densely packed single-line slots inside each tile along a smooth curve
+  slots = [];
+  const clampInTile = (val: number, center: number) =>
+    Math.max(center - 0.44, Math.min(center + 0.44, val));
+  const doorFaceYaw = Math.atan2(-initD.dCol, -initD.dRow);
+
+  for (let tIdx = 0; tIdx < chain.length; tIdx++) {
+    const c = chain[tIdx];
+
+    // Determine incoming direction (from previous tile / lift door into this tile)
+    let inDc = initD.dCol;
+    let inDr = initD.dRow;
+    if (tIdx > 0) {
+      const prev = chain[tIdx - 1];
+      const ddc = c.col - prev.col;
+      const ddr = c.row - prev.row;
+      if (Math.abs(ddc) + Math.abs(ddr) === 1) {
+        inDc = ddc;
+        inDr = ddr;
+      } else {
+        // Branched from an earlier anchor tile: find any orthogonally adjacent earlier tile
+        for (let b = tIdx - 1; b >= 0; b--) {
+          const cand = chain[b];
+          const ad = c.col - cand.col;
+          const ar = c.row - cand.row;
+          if (Math.abs(ad) + Math.abs(ar) === 1) {
+            inDc = ad;
+            inDr = ar;
+            break;
+          }
+        }
+      }
+    }
+
+    // Determine outgoing direction (from this tile toward next tile in the single line)
+    let outDc = inDc;
+    let outDr = inDr;
+    if (tIdx + 1 < chain.length) {
+      const next = chain[tIdx + 1];
+      const ddc = next.col - c.col;
+      const ddr = next.row - c.row;
+      if (Math.abs(ddc) + Math.abs(ddr) === 1) {
+        outDc = ddc;
+        outDr = ddr;
+      }
+    }
+
+    const isCorner = inDc !== outDc || inDr !== outDr;
+    const p0Col = c.col - inDc * 0.43;
+    const p0Row = c.row - inDr * 0.43;
+    const p1Col = c.col;
+    const p1Row = c.row;
+    const p2Col = c.col + outDc * 0.43;
+    const p2Row = c.row + outDr * 0.43;
+    const staggerMag = isCorner ? 0.1 : 0.115;
+
+    for (let k = 0; k < QUEUE_SLOTS_PER_TILE; k++) {
+      const u = (k + 0.5) / QUEUE_SLOTS_PER_TILE;
+      const inv = 1 - u;
+      // Smooth quadratic Bezier spine through the tile (straight line when inDir == outDir, crisp arc on L-turns!)
+      const centerCol = inv * inv * p0Col + 2 * inv * u * p1Col + u * u * p2Col;
+      const centerRow = inv * inv * p0Row + 2 * inv * u * p1Row + u * u * p2Row;
+
+      // Tangent pointing toward the TAIL (increasing u); negate to face FRONT!
+      let tanCol = 2 * inv * (p1Col - p0Col) + 2 * u * (p2Col - p1Col);
+      let tanRow = 2 * inv * (p1Row - p0Row) + 2 * u * (p2Row - p1Row);
+      const tanLen = Math.hypot(tanCol, tanRow) || 1;
+      tanCol /= tanLen;
+      tanRow /= tanLen;
+
+      // Alternating slight lateral shoulder stagger packs 8 people per tile cleanly with ~0.65m spacing!
+      const perpCol = -tanRow;
+      const perpRow = tanCol;
+      const side = (k % 2 === 0 ? -1 : 1) * staggerMag;
+
+      const slotCol = clampInTile(centerCol + perpCol * side, c.col);
+      const slotRow = clampInTile(centerRow + perpRow * side, c.row);
+      const yaw =
+        tIdx === 0 && k === 0
+          ? doorFaceYaw
+          : Math.atan2(-tanCol, -tanRow);
+
+      slots.push({
+        floor,
+        col: slotCol,
+        row: slotRow,
+        yaw,
+        centerCol: clampInTile(centerCol, c.col),
+        centerRow: clampInTile(centerRow, c.row),
+      });
+    }
+  }
+
+  // Fallback dense overflow if every reachable corridor tile on the floor is already full (> 8 pax/tile!)
+  if (slots.length < count && chain.length > 0) {
+    const baseCount = slots.length;
+    for (let extra = baseCount; extra < count; extra++) {
+      const tile = chain[extra % chain.length];
+      const ringIdx = Math.floor(extra / chain.length);
+      const angle = extra * 2.3999632; // Golden angle spiral inside the tile
+      const rad = Math.min(0.42, 0.16 + ((ringIdx % 4) + 1) * 0.065);
+      const col = clampInTile(tile.col + Math.cos(angle) * rad, tile.col);
+      const row = clampInTile(tile.row + Math.sin(angle) * rad, tile.row);
+      slots.push({
+        floor,
+        col,
+        row,
+        yaw: doorFaceYaw,
+        centerCol: tile.col,
+        centerRow: tile.row,
+      });
+    }
+  }
+
   base.queueSlots.set(cacheKey, slots);
   return slots.slice(0, count);
 }

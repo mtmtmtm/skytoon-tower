@@ -2283,6 +2283,7 @@ export function stepSimulation(
         p.queueIndex = i;
         const pos = positions[i];
         if (!pos) continue;
+        p.queueYaw = pos.yaw;
         if (Math.hypot(pos.col - p.col, pos.row - p.row) < 0.01) continue;
         const next = getNextQueueStep(
           floor,

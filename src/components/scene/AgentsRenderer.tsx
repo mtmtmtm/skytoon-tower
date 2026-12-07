@@ -996,8 +996,15 @@ export function AgentsRenderer() {
         }
 
         if (p.state === "waiting_lift" && p.waitingShaftId) {
-          const shaftDir = cache.shaftFacing.get(p.waitingShaftId) ?? "s";
-          vis.rotY = lerpAngle(vis.rotY, dirToRotationY(oppositeDir(shaftDir)), rotLerp);
+          if (jumpDist > 0.14) {
+            // While walking into their queue spot, face the direction of movement naturally
+            vis.rotY = lerpAngle(vis.rotY, Math.atan2(dx, dz), rotLerp);
+          } else {
+            // Once lined up in the single queue, face along the queue curve toward the person ahead / lift door!
+            const targetYaw =
+              p.queueYaw ?? dirToRotationY(oppositeDir(cache.shaftFacing.get(p.waitingShaftId) ?? "s"));
+            vis.rotY = lerpAngle(vis.rotY, targetYaw, rotLerp);
+          }
         } else if (jumpDist > 0.015) {
           vis.rotY = lerpAngle(vis.rotY, Math.atan2(dx, dz), rotLerp);
         }
@@ -1006,6 +1013,7 @@ export function AgentsRenderer() {
           p.state === "walking" ||
           p.state === "leaving" ||
           p.state === "using_stairs" ||
+          (p.state === "waiting_lift" && jumpDist > 0.06) ||
           (p.state === "riding_lift" && jumpDist > 0.02);
 
         let bobY = 0;

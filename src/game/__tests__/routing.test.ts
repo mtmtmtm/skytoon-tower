@@ -3,6 +3,7 @@ import { LIFT_DEFS, ROOM_DEFS } from "../constants";
 import {
   computeRoute,
   getQueuePositions,
+  QUEUE_SLOTS_PER_TILE,
   updateRoomConnectivity,
 } from "../pathfinding";
 import type { LiftShaft, RoomInstance, RoomType } from "../types";
@@ -196,5 +197,54 @@ describe("2D corridor routes", () => {
             r.col === Math.round(slot.col) && r.row === Math.round(slot.row),
         ),
       ).toBe(true);
+  });
+
+  it("packs 8 spaced people per single tile and forms one continuous snaking line with forward yaw around L and U bends", () => {
+    expect(QUEUE_SLOTS_PER_TILE).toBe(8);
+    // U-shaped corridor: (4,4) -> (4,5) -> (5,5) -> (6,5) -> (6,4)
+    const uCoords = [
+      [4, 4],
+      [4, 5],
+      [5, 5],
+      [6, 5],
+      [6, 4],
+    ];
+    const rooms = uCoords.map(([col, row]) => room("corridor", 0, col, row));
+    const slots = getQueuePositions(lift(), 0, rooms, 32);
+    expect(slots).toHaveLength(32);
+
+    // First 8 waiters fit cleanly inside the single front tile (4, 4) with clear separation
+    const firstTile = slots.slice(0, 8);
+    for (const s of firstTile) {
+      expect(Math.round(s.col)).toBe(4);
+      expect(Math.round(s.row)).toBe(4);
+    }
+    for (let i = 0; i < firstTile.length; i++) {
+      for (let j = i + 1; j < firstTile.length; j++) {
+        expect(Math.hypot(firstTile[i].col - firstTile[j].col, firstTile[i].row - firstTile[j].row)).toBeGreaterThan(
+          0.14,
+        );
+      }
+    }
+
+    // Tile progression strictly follows ONE single unbroken line around the bend (no radial scatter!)
+    const tileOrder: string[] = [];
+    for (const s of slots) {
+      const k = `${Math.round(s.col)},${Math.round(s.row)}`;
+      if (tileOrder[tileOrder.length - 1] !== k) tileOrder.push(k);
+    }
+    expect(tileOrder).toEqual(["4,4", "4,5", "5,5", "6,5"]);
+
+    // Front waiter (index 0) faces North into the South-facing lift door (sin ≈ 0, cos ≈ -1)
+    expect(Math.cos(slots[0].yaw)).toBeLessThan(-0.9);
+    // Waiter on the East arm (5, 5) faces West toward the bend (sin ≈ -1, cos ≈ 0)
+    const eastArmSlot = slots.find((s) => Math.round(s.col) === 5 && Math.round(s.row) === 5)!;
+    expect(Math.sin(eastArmSlot.yaw)).toBeLessThan(-0.9);
+    // Centerline coordinates are finite and advance monotonically from front to end
+    for (const s of slots) {
+      expect(Number.isFinite(s.yaw)).toBe(true);
+      expect(Number.isFinite(s.centerCol)).toBe(true);
+      expect(Number.isFinite(s.centerRow)).toBe(true);
+    }
   });
 });

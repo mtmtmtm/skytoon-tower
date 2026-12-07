@@ -301,6 +301,7 @@ export interface PersonAgent {
   waitingShaftId: string | null;
   queueIndex: number; // 0 = front of line, 1 = 2nd in line, -1 = not queuing
   queueTimestamp: number; // FIFO join order
+  queueYaw?: number; // Facing angle along the snaking single-line queue toward the front
   rejectedByFullTimer: number; // >0 shows "FULL!" frustration reaction
   isVipInspector?: boolean;
   walkSpeed?: number; // Individual base walking speed multiplier (~0.76..1.32)

@@ -12,7 +12,8 @@ import {
   isExpressStopFloor,
   rowToWorldZ,
 } from "@/game/constants";
-import type { LiftShaft } from "@/game/types";
+import type { LiftShaft, RoomInstance } from "@/game/types";
+import { getQueuePositions } from "@/game/pathfinding";
 import { useGameStore } from "@/store/useGameStore";
 import { BreakdownAlert3D } from "./RctOperationalFx3D";
 import {
@@ -33,6 +34,52 @@ const CABLE_GEOM = new THREE.CylinderGeometry(0.022, 0.022, 1, 6);
 const SHEAVE_GEOM = new THREE.CylinderGeometry(0.26, 0.26, 0.09, 16);
 const STANCHION_GEOM = new THREE.CylinderGeometry(0.026, 0.032, 0.2, 8);
 const STANCHION_CAP_GEOM = new THREE.SphereGeometry(0.038, 8, 6);
+const QUEUE_POST_GEOM = new THREE.CylinderGeometry(0.032, 0.042, 0.78, 8);
+const QUEUE_RING_GEOM = new THREE.RingGeometry(0.16, 0.26, 20);
+const QUEUE_CHEVRON_GEOM = new THREE.ConeGeometry(0.14, 0.26, 3);
+
+const QUEUE_RIBBON_CALM = new THREE.MeshStandardMaterial({
+  color: "#10b981",
+  emissive: "#059669",
+  emissiveIntensity: 0.45,
+  transparent: true,
+  opacity: 0.55,
+  depthWrite: false,
+});
+const QUEUE_RIBBON_BUSY = new THREE.MeshStandardMaterial({
+  color: "#f59e0b",
+  emissive: "#d97706",
+  emissiveIntensity: 0.5,
+  transparent: true,
+  opacity: 0.62,
+  depthWrite: false,
+});
+const QUEUE_RIBBON_FULL = new THREE.MeshStandardMaterial({
+  color: "#ef4444",
+  emissive: "#dc2626",
+  emissiveIntensity: 0.58,
+  transparent: true,
+  opacity: 0.68,
+  depthWrite: false,
+});
+const QUEUE_CHEVRON_MAT = new THREE.MeshStandardMaterial({
+  color: "#ffffff",
+  emissive: "#fef08a",
+  emissiveIntensity: 0.7,
+  transparent: true,
+  opacity: 0.9,
+  depthWrite: false,
+});
+const QUEUE_HEAD_MAT = new THREE.MeshStandardMaterial({
+  color: "#34d399",
+  emissive: "#10b981",
+  emissiveIntensity: 0.9,
+});
+const QUEUE_TAIL_MAT = new THREE.MeshStandardMaterial({
+  color: "#fb7185",
+  emissive: "#e11d48",
+  emissiveIntensity: 0.85,
+});
 
 const SERVICE_AMBER = "#f59e0b";
 const SERVICE_STEEL = "#475569";
@@ -811,6 +858,228 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
   );
 });
 
+interface QueueLineVisual {
+  key: string;
+  floor: number;
+  count: number;
+  capacity: number;
+  segments: Array<{ x: number; z: number; len: number; yaw: number }>;
+  chevrons: Array<{ x: number; z: number; yaw: number }>;
+  head: { x: number; z: number; yaw: number };
+  tail: { x: number; z: number; yaw: number };
+  showLabels: boolean;
+}
+
+const ActiveQueueLines3D = React.memo(function ActiveQueueLines3D({
+  lifts,
+  rooms,
+  waitingMap,
+  activeFloor,
+  cutawayEnabled,
+  language,
+}: {
+  lifts: LiftShaft[];
+  rooms: RoomInstance[];
+  waitingMap: Record<string, Record<number, number>>;
+  activeFloor: number;
+  cutawayEnabled: boolean;
+  language: "en" | "zh";
+}) {
+  const postDarkMat = useMemo(() => getToonMaterial(ANODIZED), []);
+
+  const queues = useMemo<QueueLineVisual[]>(() => {
+    const out: QueueLineVisual[] = [];
+    for (const shaft of lifts) {
+      const byFloor = waitingMap[shaft.id];
+      if (!byFloor) continue;
+      for (const [fStr, count] of Object.entries(byFloor)) {
+        if (count <= 0) continue;
+        const floor = Number(fStr);
+        if (cutawayEnabled && floor > activeFloor) continue;
+        const slots = getQueuePositions(shaft, floor, rooms, count);
+        if (slots.length === 0) continue;
+
+        const segments: QueueLineVisual["segments"] = [];
+        const chevrons: QueueLineVisual["chevrons"] = [];
+        for (let i = 0; i < slots.length - 1; i++) {
+          const a = slots[i];
+          const b = slots[i + 1];
+          const ax = colToWorldX(a.centerCol);
+          const az = rowToWorldZ(a.centerRow);
+          const bx = colToWorldX(b.centerCol);
+          const bz = rowToWorldZ(b.centerRow);
+          const dx = bx - ax;
+          const dz = bz - az;
+          const len = Math.hypot(dx, dz);
+          if (len > 0.02 && len < TILE_SIZE * 1.45) {
+            segments.push({
+              x: (ax + bx) * 0.5,
+              z: (az + bz) * 0.5,
+              len: len + 0.14,
+              yaw: Math.atan2(dx, dz),
+            });
+          }
+        }
+        // Place clean forward-pointing chevrons along the single line (~every 2 people)
+        const stride = slots.length > 16 ? 3 : 2;
+        for (let i = 0; i < slots.length; i += stride) {
+          const s = slots[i];
+          chevrons.push({
+            x: colToWorldX(s.centerCol),
+            z: rowToWorldZ(s.centerRow),
+            yaw: s.yaw,
+          });
+        }
+
+        const first = slots[0];
+        const last = slots[slots.length - 1];
+        const headX = colToWorldX(first.centerCol);
+        const headZ = rowToWorldZ(first.centerRow);
+        // Place END stanchion cleanly just behind the last person along the queue tail direction
+        const tailX = colToWorldX(last.centerCol) - Math.sin(last.yaw) * 0.42;
+        const tailZ = rowToWorldZ(last.centerRow) - Math.cos(last.yaw) * 0.42;
+
+        out.push({
+          key: `${shaft.id}:${floor}`,
+          floor,
+          count,
+          capacity: shaft.car.capacity,
+          segments,
+          chevrons,
+          head: { x: headX, z: headZ, yaw: first.yaw },
+          tail: { x: tailX, z: tailZ, yaw: last.yaw },
+          showLabels: !cutawayEnabled || floor === activeFloor,
+        });
+      }
+    }
+    return out;
+  }, [lifts, rooms, waitingMap, activeFloor, cutawayEnabled]);
+
+  if (queues.length === 0) return null;
+
+  const frontText = language === "zh" ? "隊頭 ▶" : "FRONT ▶";
+  const frontBadgeTex = getBadgeTexture(frontText, "#059669", "#ffffff", "#a7f3d0");
+
+  return (
+    <group>
+      {queues.map((q) => {
+        const fy = floorToWorldY(q.floor);
+        const ribbonMat =
+          q.count >= q.capacity
+            ? QUEUE_RIBBON_FULL
+            : q.count >= 4
+              ? QUEUE_RIBBON_BUSY
+              : QUEUE_RIBBON_CALM;
+        const endText =
+          language === "zh"
+            ? `隊尾 · ${q.count}`
+            : `END · ${q.count}`;
+        const endBadgeTex = getBadgeTexture(
+          endText,
+          q.count >= q.capacity ? "#dc2626" : "#e11d48",
+          "#ffffff",
+          "#fecdd3",
+        );
+        // Offset FRONT stanchion neatly to the right-side edge of the boarding lane
+        const sideX = Math.cos(q.head.yaw) * 0.46;
+        const sideZ = -Math.sin(q.head.yaw) * 0.46;
+
+        return (
+          <group key={q.key} position={[0, fy, 0]}>
+            {/* Continuous floor ribbon tracing the exact single-line shape (straight / L / U / S) */}
+            {q.segments.map((seg, idx) => (
+              <mesh
+                key={`seg-${idx}`}
+                geometry={UNIT_BOX}
+                position={[seg.x, 0.145, seg.z]}
+                rotation={[0, seg.yaw, 0]}
+                scale={[0.74, 0.018, seg.len]}
+                material={ribbonMat}
+                raycast={() => null}
+              />
+            ))}
+
+            {/* Direction chevrons pointing strictly toward FRONT */}
+            {q.chevrons.map((ch, idx) => (
+              <group key={`ch-${idx}`} position={[ch.x, 0.165, ch.z]} rotation={[0, ch.yaw, 0]}>
+                <mesh
+                  geometry={QUEUE_CHEVRON_GEOM}
+                  rotation={[Math.PI / 2, 0, 0]}
+                  scale={[1, 1, 0.16]}
+                  material={QUEUE_CHEVRON_MAT}
+                  raycast={() => null}
+                />
+              </group>
+            ))}
+
+            {/* FRONT marker (Head of queue right beside the lift doors) */}
+            <group position={[q.head.x, 0, q.head.z]}>
+              <mesh
+                geometry={UNIT_BOX}
+                position={[0, 0.15, 0]}
+                rotation={[0, q.head.yaw, 0]}
+                scale={[0.88, 0.026, 0.48]}
+                material={QUEUE_HEAD_MAT}
+                raycast={() => null}
+              />
+              {/* Front-line threshold bar directly ahead of person #1 */}
+              <mesh
+                geometry={UNIT_BOX}
+                position={[Math.sin(q.head.yaw) * 0.28, 0.175, Math.cos(q.head.yaw) * 0.28]}
+                rotation={[0, q.head.yaw, 0]}
+                scale={[0.96, 0.036, 0.08]}
+                material={QUEUE_CHEVRON_MAT}
+                raycast={() => null}
+              />
+              <group position={[sideX, 0.51, sideZ]}>
+                <mesh geometry={QUEUE_POST_GEOM} material={postDarkMat} raycast={() => null} />
+                <mesh
+                  geometry={STANCHION_CAP_GEOM}
+                  position={[0, 0.41, 0]}
+                  scale={[1.45, 1.45, 1.45]}
+                  material={QUEUE_HEAD_MAT}
+                  raycast={() => null}
+                />
+              </group>
+              {q.showLabels && frontBadgeTex && (
+                <sprite position={[sideX, 1.42, sideZ]} scale={[1.18, 0.52, 1]}>
+                  <spriteMaterial map={frontBadgeTex} transparent depthTest={false} />
+                </sprite>
+              )}
+            </group>
+
+            {/* END marker (Tail stanchion + glowing floor ring behind the last waiter in line) */}
+            <group position={[q.tail.x, 0, q.tail.z]}>
+              <mesh
+                geometry={QUEUE_RING_GEOM}
+                position={[0, 0.158, 0]}
+                rotation={[-Math.PI / 2, 0, 0]}
+                material={QUEUE_TAIL_MAT}
+                raycast={() => null}
+              />
+              <group position={[0, 0.51, 0]}>
+                <mesh geometry={QUEUE_POST_GEOM} material={postDarkMat} raycast={() => null} />
+                <mesh
+                  geometry={STANCHION_CAP_GEOM}
+                  position={[0, 0.41, 0]}
+                  scale={[1.55, 1.55, 1.55]}
+                  material={QUEUE_TAIL_MAT}
+                  raycast={() => null}
+                />
+              </group>
+              {q.showLabels && endBadgeTex && (
+                <sprite position={[0, 1.62, 0]} scale={[1.22, 0.54, 1]}>
+                  <spriteMaterial map={endBadgeTex} transparent depthTest={false} />
+                </sprite>
+              )}
+            </group>
+          </group>
+        );
+      })}
+    </group>
+  );
+});
+
 export function LiftModels() {
   const lifts = useGameStore((s) => s.lifts);
   const rooms = useGameStore((s) => s.rooms);
@@ -818,6 +1087,7 @@ export function LiftModels() {
   const selected = useGameStore((s) => s.selected);
   const activeFloor = useGameStore((s) => s.activeFloor);
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
+  const language = useGameStore((s) => s.language);
   const setSelected = useGameStore((s) => s.setSelected);
   const demolishAt = useGameStore((s) => s.demolishAt);
 
@@ -869,6 +1139,14 @@ export function LiftModels() {
           onDemolish={handleDemolishLift}
         />
       ))}
+      <ActiveQueueLines3D
+        lifts={lifts}
+        rooms={rooms}
+        waitingMap={waitingMap}
+        activeFloor={activeFloor}
+        cutawayEnabled={cutawayEnabled}
+        language={language}
+      />
     </group>
   );
 }

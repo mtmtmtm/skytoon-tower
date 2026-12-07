@@ -30,6 +30,7 @@ export type RoomType =
   | "commercial"
   | "residential"
   | "stairs"
+  | "escalator"
   | "toilet"
   | "housekeeping"
   | "security"
@@ -70,7 +71,11 @@ export type SynergyTag =
   | "hotel_amenity"
   | "garden_zen"
   | "family_fun"
+  | "escalator_flow"
   | "no_hotel_counter"
+  | "no_hotel_facility"
+  | "no_dining"
+  | "low_footfall"
   | "noise_penalty"
   | "no_corridor";
 
@@ -142,6 +147,8 @@ export interface RoomDef {
   labelZh: string;
   descEn: string;
   descZh: string;
+  tradeoffEn?: string;
+  tradeoffZh?: string;
 }
 
 export type TechId = "maglev_drives" | "smart_dispatch" | "acoustic_dampening" | "luxury_hospitality" | "expedition_radar" | "architectural_prestige";
@@ -257,6 +264,7 @@ export interface LiftShaft {
   zoneMode?: LiftZoneMode;
   autoSchedule?: boolean;
   bankId?: string;
+  upgradeLevel?: 1 | 2 | 3; // 1 = Base, 2 = Turbo Drive, 3 = Hyper Double-Deck
   utilizationPct?: number;
   speedFloorsPerSec: number;
   tripsToday: number;
@@ -275,6 +283,7 @@ export interface RouteStep {
   shaftId?: string;
   stairCol?: number;
   stairRow?: number;
+  isEscalator?: boolean;
 }
 
 export interface PersonAgent {
@@ -419,8 +428,23 @@ export interface FloorClipboard {
   items: FloorBlueprintItem[];
 }
 
+export interface SectorStars {
+  hotel: number; // 0..5 (0 = no hotel sector built yet, 1..5 = active rating)
+  office: number; // 0..5
+  mall: number; // 0..5
+  overall: number; // 1..5 combined tower star rating from balanced sectors
+  hotelScore: number; // 0..100 detailed sector score
+  officeScore: number; // 0..100
+  mallScore: number; // 0..100
+  hotelCount: number;
+  officeCount: number;
+  mallCount: number;
+}
+
 export interface GameMetrics {
   floorLitter?: Record<number, number>;
+  sectorStars?: SectorStars;
+  powerUtilityCost?: number;
   year: number;
   quarter: 1 | 2 | 3 | 4;
   season: Season;
@@ -528,6 +552,7 @@ export interface GameStoreState {
   earnedAwards: TowerAwardId[];
   repairRoom: (roomId: string) => boolean;
   repairLift: (shaftId: string) => boolean;
+  upgradeLift: (shaftId: string) => boolean;
   setLiftInspection: (shaftId: string, interval: InspectionInterval) => void;
   researchPoints: number;
   unlockedTechs: TechId[];

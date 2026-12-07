@@ -639,6 +639,13 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
                 }`}
               />
             ))}
+            {metrics.sectorStars && (
+              <span className="hidden xl:inline-flex items-center gap-1 ml-1 pl-1.5 border-l border-amber-800/20 text-[10px] font-black tabular-nums text-slate-800">
+                <span title={t(language, "sectorHotel")}>🏨{metrics.sectorStars.hotel || "-"}</span>
+                <span title={t(language, "sectorOffice")}>🏢{metrics.sectorStars.office || "-"}</span>
+                <span title={t(language, "sectorMall")}>🛍️{metrics.sectorStars.mall || "-"}</span>
+              </span>
+            )}
             <ChevronDown className="w-3 h-3 ml-0.5 text-slate-700" />
           </button>
 
@@ -647,7 +654,7 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
             <div className="absolute left-0 top-full mt-2 w-72 max-w-[calc(100vw-2rem)] glass-panel animate-studio-in rounded-2xl p-3 z-50 text-xs text-slate-800">
               <div className="flex items-center justify-between mb-1.5">
                 <span className="font-extrabold text-slate-900">
-                  {t(language, "starRating")} · {stars}★
+                  {t(language, "sectorOverall")} · {stars}★
                 </span>
                 {nextStarReq && (
                   <span className="px-1.5 py-0.5 rounded-lg bg-amber-300 border border-slate-800 font-bold text-[11px]">
@@ -655,6 +662,61 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
                   </span>
                 )}
               </div>
+
+              {/* Separate Hotel / Office / Mall Sector Star Breakdown */}
+              {metrics.sectorStars && (
+                <div className="mb-2 p-2 rounded-xl bg-slate-900/5 border border-slate-900/8 space-y-1.5">
+                  <div className="grid grid-cols-3 gap-1.5 text-center">
+                    {[
+                      {
+                        icon: "🏨",
+                        label: t(language, "sectorHotel"),
+                        star: metrics.sectorStars.hotel,
+                        score: metrics.sectorStars.hotelScore,
+                        tone: "text-purple-700 bg-purple-100/80 border-purple-400/35",
+                      },
+                      {
+                        icon: "🏢",
+                        label: t(language, "sectorOffice"),
+                        star: metrics.sectorStars.office,
+                        score: metrics.sectorStars.officeScore,
+                        tone: "text-sky-700 bg-sky-100/80 border-sky-400/35",
+                      },
+                      {
+                        icon: "🛍️",
+                        label: t(language, "sectorMall"),
+                        star: metrics.sectorStars.mall,
+                        score: metrics.sectorStars.mallScore,
+                        tone: "text-pink-700 bg-pink-100/80 border-pink-400/35",
+                      },
+                    ].map((sec) => (
+                      <div
+                        key={sec.label}
+                        className={`rounded-lg px-1.5 py-1 border ${sec.tone}`}
+                      >
+                        <div className="text-[10px] font-bold leading-none">
+                          {sec.icon} {sec.label}
+                        </div>
+                        <div className="text-xs font-black tabular-nums mt-0.5">
+                          {sec.star > 0 ? `${sec.star}★` : "—"}
+                        </div>
+                        <div className="h-1 mt-1 rounded-full bg-slate-900/10 overflow-hidden">
+                          <div
+                            className="h-full bg-current opacity-80"
+                            style={{ width: `${sec.score}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-600 px-0.5">
+                    <span>{t(language, "sectorStarsHint")}</span>
+                    <span className="tabular-nums font-black text-amber-700 shrink-0 ml-1">
+                      {metrics.sectorStars.overall}★
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {!nextStarReq ? (
                 <div className="space-y-1.5">

@@ -311,8 +311,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     depth: 2,
     walkable: false,
     cost: 6500,
-    dailyUpkeep: 380,
-    baseRentOrFee: 1950,
+    dailyUpkeep: 520,
+    baseRentOrFee: 1850,
     capacity: 12,
     powerDrawKw: 5,
     minFloor: 1,
@@ -331,7 +331,7 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     depth: 2,
     walkable: false,
     cost: 7200,
-    dailyUpkeep: 260,
+    dailyUpkeep: 280,
     baseRentOrFee: 620,
     capacity: 6,
     powerDrawKw: 3,
@@ -360,10 +360,34 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     minStars: 1,
     color: "#cbd5e1",
     accentColor: "#6366f1",
-    labelEn: "Escalator / Stairs",
-    labelZh: "手扶梯 / 樓梯",
-    descEn: "Zero-wait 1×1 link to floor above (-1 kW). Keeps the tile above open & connects to a walkable corridor/lobby on both floors!",
-    descZh: "連接上下樓層免等電梯（耗電1 kW），上方樓層同格保留為樓梯口，且上下皆須連通走廊或大廳！",
+    labelEn: "Stairs (1×1)",
+    labelZh: "樓梯 (1×1)",
+    descEn: "Compact 1×1 switchback stairwell (-1 kW). Zero wait between adjacent floors, low upkeep, slower climb.",
+    descZh: "精巧 1×1 折返樓梯間（耗電1 kW）。免等電梯、低維護費，但步行速度較慢。",
+    tradeoffEn: "+Low cost & 1×1 footprint · −Slower climb, no mall flow bonus",
+    tradeoffZh: "+低成本 1×1 佔地 · −上下較慢、無商場人流加成",
+  },
+  escalator: {
+    type: "escalator",
+    width: 2,
+    depth: 1,
+    walkable: false,
+    cost: 3400,
+    dailyUpkeep: 165,
+    baseRentOrFee: 0,
+    capacity: 28,
+    powerDrawKw: 8,
+    minFloor: 0,
+    maxFloor: 14,
+    minStars: 1,
+    color: "#7dd3fc",
+    accentColor: "#0284c7",
+    labelEn: "Mall Escalator (2×1)",
+    labelZh: "商場手扶梯 (2×1)",
+    descEn: "Twin Up/Down motorized 2×1 mall escalator (-8 kW). Fast smooth glide between floors, boosts Mall/Food footfall & +8% Mall Flow!",
+    descZh: "雙向電動 2×1 商場手扶梯（耗電8 kW）。快速平穩穿梭上下樓層，帶動商場與美食街人流 +8% 商場動線加成！",
+    tradeoffEn: "+1.9× faster flow & +8% Mall boost · −High power (-8 kW), upkeep & mild hum near quiet rooms",
+    tradeoffZh: "+1.9倍高速疏運與 +8% 商場加成 · −高耗電(-8 kW)、高維護費且鄰近安靜房間會產生噪音",
   },
   toilet: {
     type: "toilet",
@@ -451,10 +475,10 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     depth: 1,
     walkable: false,
     cost: 4200,
-    dailyUpkeep: 190,
-    baseRentOrFee: 1150,
+    dailyUpkeep: 340,
+    baseRentOrFee: 980,
     capacity: 1,
-    powerDrawKw: 2,
+    powerDrawKw: 3,
     minFloor: 2,
     maxFloor: MAX_FLOOR_CAP,
     minStars: 2,
@@ -462,8 +486,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     accentColor: "#a855f7",
     labelEn: "Single Hotel Room (2×1 · 1p)",
     labelZh: "單人飯店套房 (2×1 · 1人)",
-    descEn: "2★ Unlock (-2 kW). Cozy single-bed room for 1 guest. Requires a Hotel Counter for check-in & Housekeeping after checkout!",
-    descZh: "2★ 解鎖（耗電2 kW）。舒適單人床客房（1人），需設飯店櫃檯辦理入住，退房後須房務清潔。",
+    descEn: "2★ Unlock (-3 kW). Cozy single-bed room for 1 guest. Requires a Hotel Counter for check-in & Housekeeping after checkout!",
+    descZh: "2★ 解鎖（耗電3 kW）。舒適單人床客房（1人），需設飯店櫃檯辦理入住，退房後須房務清潔。",
   },
   hotel: {
     type: "hotel",
@@ -471,8 +495,8 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     depth: 2,
     walkable: false,
     cost: 6200,
-    dailyUpkeep: 290,
-    baseRentOrFee: 1950,
+    dailyUpkeep: 540,
+    baseRentOrFee: 1580,
     capacity: 4,
     powerDrawKw: 4,
     minFloor: 2,
@@ -876,6 +900,153 @@ export const LIFT_DEFS: Record<LiftType, LiftDef> = {
     labelZh: "勤務專用電梯井",
     descEn: "2★ Unlock (-5 kW). Staff-only elevator exclusively for Housekeepers & Security Firefighters!",
     descZh: "2★ 解鎖（耗電5 kW）。員工專用電梯，僅供房務員與消防保全迅速穿梭各樓層，不受乘客排隊阻擋！",
+  },
+};
+
+export interface LiftUpgradeTier {
+  level: 1 | 2 | 3;
+  nameEn: string;
+  nameZh: string;
+  cost: number;
+  speedMult: number;
+  capacityBonus: number;
+  extraUpkeep: number;
+  extraPowerKw: number;
+}
+
+export const LIFT_UPGRADE_TIERS: Record<1 | 2 | 3, LiftUpgradeTier> = {
+  1: {
+    level: 1,
+    nameEn: "Mk I Standard Drive",
+    nameZh: "Lv.1 標準驅動",
+    cost: 0,
+    speedMult: 1.0,
+    capacityBonus: 0,
+    extraUpkeep: 0,
+    extraPowerKw: 0,
+  },
+  2: {
+    level: 2,
+    nameEn: "Mk II Turbo Drive",
+    nameZh: "Lv.2 高速渦輪驅動",
+    cost: 4800,
+    speedMult: 1.4,
+    capacityBonus: 4,
+    extraUpkeep: 140,
+    extraPowerKw: 5,
+  },
+  3: {
+    level: 3,
+    nameEn: "Mk III Hyper Double-Deck",
+    nameZh: "Lv.3 磁浮雙層超高速",
+    cost: 9800,
+    speedMult: 1.85,
+    capacityBonus: 8,
+    extraUpkeep: 310,
+    extraPowerKw: 11,
+  },
+};
+
+export function getLiftUpgradedStats(type: LiftType, level: 1 | 2 | 3 = 1) {
+  const base = LIFT_DEFS[type];
+  const tier = LIFT_UPGRADE_TIERS[level] ?? LIFT_UPGRADE_TIERS[1];
+  return {
+    capacity: base.carCapacity + tier.capacityBonus,
+    speedFloorsPerSec: Math.round(base.speedFloorsPerSec * tier.speedMult * 10) / 10,
+    dailyUpkeep: base.dailyUpkeep + tier.extraUpkeep,
+    powerDrawKw: base.powerDrawKw + tier.extraPowerKw,
+    tier,
+  };
+}
+
+/** Daily power & HVAC utility bill per kW drawn across rooms and upgraded lifts (keeps economy challenging!). */
+export const POWER_UTILITY_COST_PER_KW = 10;
+
+/** Clear Benefit-vs-Expense trade-offs for every room type (shown in BuildDock & Inspector). */
+export const ROOM_TRADEOFFS: Partial<Record<RoomType, { en: string; zh: string }>> = {
+  commercial: {
+    en: "+Steady office rent & Office ★ · −Heavy rush-hour lift load, power (-4 kW) & demands dining nearby",
+    zh: "+穩定商辦租金與商辦星級 · −尖峰電梯重壓、耗電(-4 kW)且需鄰近餐飲",
+  },
+  mall: {
+    en: "+Daytime sales & Mall ★ · −Emits noise (-14% near hotels/condos), litter & needs steady footfall",
+    zh: "+日間業績與商場星級 · −製造噪音(-14% 干擾飯店/住宅)、垃圾且高度依賴人潮",
+  },
+  foodcourt: {
+    en: "+Boosts nearby Offices (+10%) & Mall ★ · −High grease/noise (-14% near quiet rooms), litter & fire risk",
+    zh: "+加成商辦(+10%)與商場星級 · −油煙噪音(-14% 干擾安靜區)、高垃圾量與火災風險",
+  },
+  hotel: {
+    en: "+Premium nightly ADR & Hotel ★ · −Demands Reception, Housekeeping, Facilities & strict quiet zoning",
+    zh: "+高額房費與飯店星級 · −需櫃檯、房務、飯店設施與嚴格安靜分區（髒亂零收入）",
+  },
+  hotel_single: {
+    en: "+Compact nightly income & Hotel ★ · −Demands Reception, Housekeeping & quiet floors away from malls",
+    zh: "+精巧房費與飯店星級 · −需櫃檯、房務與遠離商場的安靜樓層",
+  },
+  residential: {
+    en: "+Instant $12k sale cash · −Strict quiet/security demands, permanent lift load & low net margin",
+    zh: "+立即出售獲利 $12k · −極度怕吵怕髒、永久佔用電梯運力且長期利潤偏低",
+  },
+  escalator: {
+    en: "+1.9× faster mall flow & +8% Mall boost · −High power (-8 kW), upkeep & mechanical hum near quiet rooms",
+    zh: "+1.9倍高速疏運與 +8% 商場加成 · −高耗電(-8 kW)、維護費且鄰近安靜房會扣分",
+  },
+  stairs: {
+    en: "+Cheap 1×1 vertical link (-1 kW) · −Slower climb, no mall flow synergy",
+    zh: "+平價 1×1 垂直連通(-1 kW) · −步行較慢、無商場動線加成",
+  },
+  stage: {
+    en: "+Massive Mall footfall magnet (+45) & Mall ★ · −Loud noise (-14% near hotels/condos), litter & high upkeep",
+    zh: "+超強商場聚客磁鐵(+45人流)與商場星級 · −高音量噪音、垃圾與高額演藝維護費",
+  },
+  cinema: {
+    en: "+Draws evening crowds & Mall ★ · −Double-height space, high power (-7 kW) & noise penalty to quiet rooms",
+    zh: "+吸引晚間人潮與商場星級 · −佔用雙層空間、高耗電(-7 kW)與噪音干擾",
+  },
+  arcade: {
+    en: "+Youth crowds & Mall ★ · −Noisy (-12% near quiet rooms), high power (-5 kW) & litter",
+    zh: "+吸引年輕客群與商場星級 · −吵雜干擾、耗電(-5 kW)與垃圾量",
+  },
+  garden: {
+    en: "+8% Garden Zen calm & offsets stress · −Zero direct revenue, costs space & daily upkeep",
+    zh: "+8% 綠意減壓與舒緩焦躁 · −無直接收入，消耗樓面空間與維護費",
+  },
+  atrium: {
+    en: "+8% Mall prestige & open sky view · −Sacrifices rentable floor tiles",
+    zh: "+8% 商場挑空景觀加成 · −犧牲該格可出租營業面積",
+  },
+  toilet: {
+    en: "+8% comfort & -20% queue stress · −No revenue, costs upkeep & plumbing power",
+    zh: "+8% 舒適度與 -20% 排隊焦躁 · −無營收，消耗維護費與空間",
+  },
+  security: {
+    en: "+6% calm, deploys Guards & fights fires · −High payroll upkeep ($260/day) & power",
+    zh: "+6% 安心加成、派駐保全與滅火 · −高額人事維護費($260/日)與耗電",
+  },
+  housekeeping: {
+    en: "+Keeps Hotels clean & earning · −Zero revenue, high daily payroll ($180/day)",
+    zh: "+維持飯店清潔與房費收入 · −無營收，高額房務維護費($180/日)",
+  },
+  medical: {
+    en: "+8% care synergy & heals illness/stress · −Zero direct rent, high upkeep ($290/day)",
+    zh: "+8% 醫療安心與舒緩不適 · −無直接租金，高額維護費($290/日)",
+  },
+  hotel_counter: {
+    en: "+Unlocks all Hotel check-ins & Hotel ★ · −Zero direct rent, costs lobby space & upkeep",
+    zh: "+解鎖所有飯店入住與飯店星級 · −無直接租金，佔用大廳與維護費",
+  },
+  gym: {
+    en: "+8% Hotel Facility synergy & boosts Hotel ★ · −High upkeep & power (-4 kW)",
+    zh: "+8% 飯店設施加成與飯店星級 · −高維護費與耗電(-4 kW)",
+  },
+  pool: {
+    en: "+8% Luxury Hotel synergy & boosts Hotel ★ · −Very high upkeep & heating power (-6 kW)",
+    zh: "+8% 奢華飯店加成與飯店星級 · −極高維護費與加熱耗電(-6 kW)",
+  },
+  hotel_restaurant: {
+    en: "+Fine dining revenue & Hotel ★ · −High upkeep, power (-5 kW) & needs steady traffic",
+    zh: "+高檔餐飲收入與飯店星級 · −高維護費、耗電(-5 kW)且需足夠客源",
   },
 };
 

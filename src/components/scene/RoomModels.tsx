@@ -110,8 +110,8 @@ const EVAL_RED = "#ef4444";
 const EVAL_VACANT = "#475569";
 
 function getEvaluationColor(room: RoomInstance): string | null {
-  // Walkable infrastructure (corridors / lobbies) is not "evaluated" in classic SimTower
-  if (ROOM_DEFS[room.type].walkable || room.type === "stairs") return null;
+  // Walkable infrastructure (corridors / lobbies / stairs / escalators) is not "evaluated" in classic SimTower
+  if (ROOM_DEFS[room.type].walkable || room.type === "stairs" || room.type === "escalator") return null;
   if (room.vacant) return EVAL_VACANT;
   if (room.satisfaction >= 75) return EVAL_BLUE;
   if (room.satisfaction >= 45) return EVAL_YELLOW;
@@ -410,6 +410,148 @@ function InstancedBoxes({ boxes, material, receiveShadow = false }: { boxes: Box
   );
 }
 
+
+const ESCALATOR_STEP_COUNT = 11;
+const _escDummy = new THREE.Object3D();
+
+/**
+ * Animated 3D Twin-Lane Shopping Mall Escalator (2×1, spans floor -> floor + 1).
+ * Features continuously gliding metallic UP & DOWN steps in one instanced mesh,
+ * clear glass balustrades, black rubber handrails, glowing cyan/gold skirt LEDs,
+ * and yellow safety comb plates at both landings!
+ */
+const MallEscalator3D = React.memo(function MallEscalator3D({
+  rotY,
+  nightGlow,
+}: {
+  rotY: number;
+  nightGlow: number;
+}) {
+  const stepsRef = useRef<THREE.InstancedMesh | null>(null);
+  const totalSteps = ESCALATOR_STEP_COUNT * 2;
+  const runLen = TILE_SIZE * 1.54; // 4.62m inclined span
+  const riseH = FLOOR_HEIGHT; // 3.2m floor-to-floor rise
+  const slopeLen = Math.hypot(runLen, riseH);
+  const slopeAngle = Math.atan2(riseH, runLen);
+
+  const steelMat = useMemo(() => getToonMaterial("#94a3b8"), []);
+  const darkRailMat = useMemo(() => getToonMaterial("#0f172a"), []);
+  const trussMat = useMemo(() => getToonMaterial("#475569"), []);
+  const stepMat = useMemo(() => getToonMaterial("#cbd5e1"), []);
+  const safetyYellowMat = useMemo(() => getToonMaterial("#facc15"), []);
+  const ledMat = useMemo(
+    () => getGlowMat("#e0f2fe", "#38bdf8", 0.95 + nightGlow * 0.9),
+    [nightGlow],
+  );
+
+  useFrame(({ clock }) => {
+    const mesh = stepsRef.current;
+    if (!mesh) return;
+    const speed = useGameStore.getState().speed;
+    const phase = speed > 0 ? (clock.getElapsedTime() * 0.55) % 1 : 0;
+    let idx = 0;
+    for (let lane = 0; lane < 2; lane++) {
+      const z = lane === 0 ? -0.56 : 0.56;
+      const dir = lane === 0 ? 1 : -1; // Lane 0 = UP (+X), Lane 1 = DOWN (-X)
+      for (let i = 0; i < ESCALATOR_STEP_COUNT; i++) {
+        const raw = (i / ESCALATOR_STEP_COUNT + dir * phase + 2) % 1;
+        const x = -runLen * 0.5 + raw * runLen;
+        const y = 0.14 + raw * (riseH - 0.08);
+        _escDummy.position.set(x, y, z);
+        _escDummy.rotation.set(0, 0, 0);
+        _escDummy.scale.set(0.42, 0.12, 0.92);
+        _escDummy.updateMatrix();
+        mesh.setMatrixAt(idx++, _escDummy.matrix);
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+
+  return (
+    <group rotation={[0, rotY, 0]}>
+      {/* Lower & Upper brushed-steel landing comb plates + yellow safety edge stripes */}
+      <mesh position={[-TILE_SIZE * 0.84, 0.08, 0]} receiveShadow material={steelMat}>
+        <boxGeometry args={[TILE_SIZE * 0.34, 0.12, TILE_SIZE * 0.88]} />
+      </mesh>
+      <mesh position={[-TILE_SIZE * 0.69, 0.145, 0]} material={safetyYellowMat}>
+        <boxGeometry args={[0.12, 0.02, TILE_SIZE * 0.84]} />
+      </mesh>
+      <mesh position={[TILE_SIZE * 0.84, riseH + 0.06, 0]} receiveShadow material={steelMat}>
+        <boxGeometry args={[TILE_SIZE * 0.34, 0.12, TILE_SIZE * 0.88]} />
+      </mesh>
+      <mesh position={[TILE_SIZE * 0.69, riseH + 0.125, 0]} material={safetyYellowMat}>
+        <boxGeometry args={[0.12, 0.02, TILE_SIZE * 0.84]} />
+      </mesh>
+
+      {/* Structural steel under-truss beams (twin tracks) */}
+      {[-0.56, 0.56].map((lz, i) => (
+        <mesh
+          key={`truss-${i}`}
+          position={[0, riseH * 0.5 - 0.12, lz]}
+          rotation={[0, 0, slopeAngle]}
+          castShadow
+          material={trussMat}
+        >
+          <boxGeometry args={[slopeLen + 0.25, 0.32, 0.96]} />
+        </mesh>
+      ))}
+
+      {/* Continuously gliding metallic steps (22 steps in 1 InstancedMesh draw call!) */}
+      <instancedMesh
+        ref={stepsRef}
+        args={[UNIT_BOX_GEOM, stepMat, totalSteps]}
+        castShadow
+        receiveShadow
+        raycast={() => null}
+      />
+
+      {/* 3 sleek transparent glass balustrades, black moving handrails & glowing cyan skirt LEDs */}
+      {[-1.12, 0, 1.12].map((bz, idx) => (
+        <group key={`bal-${idx}`} position={[0, 0, bz]}>
+          {/* Inclined clear glass balustrade */}
+          <mesh
+            position={[0, riseH * 0.5 + 0.52, 0]}
+            rotation={[0, 0, slopeAngle]}
+            material={BALUSTRADE_GLASS_MAT}
+          >
+            <boxGeometry args={[slopeLen + 0.1, 0.82, 0.05]} />
+          </mesh>
+          {/* Black moving rubber handrail */}
+          <mesh
+            position={[0, riseH * 0.5 + 0.94, 0]}
+            rotation={[0, 0, slopeAngle]}
+            material={darkRailMat}
+          >
+            <boxGeometry args={[slopeLen + 0.24, 0.09, 0.1]} />
+          </mesh>
+          {/* Glowing mall LED accent strip along the skirt */}
+          <mesh
+            position={[0, riseH * 0.5 + 0.14, 0]}
+            rotation={[0, 0, slopeAngle]}
+            material={ledMat}
+          >
+            <boxGeometry args={[slopeLen + 0.05, 0.05, 0.08]} />
+          </mesh>
+          {/* Lower & Upper curved handrail newel caps */}
+          <mesh position={[-TILE_SIZE * 0.85, 0.55, 0]} material={darkRailMat}>
+            <boxGeometry args={[0.36, 0.88, 0.1]} />
+          </mesh>
+          <mesh position={[TILE_SIZE * 0.85, riseH + 0.52, 0]} material={darkRailMat}>
+            <boxGeometry args={[0.36, 0.88, 0.1]} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Subtle directional floor arrows (emerald UP on left lane, sky DOWN on right lane) */}
+      <mesh position={[-TILE_SIZE * 0.84, 0.15, -0.56]} material={getGlowMat("#a7f3d0", "#10b981", 1.1)}>
+        <boxGeometry args={[0.36, 0.02, 0.24]} />
+      </mesh>
+      <mesh position={[TILE_SIZE * 0.84, riseH + 0.13, 0.56]} material={getGlowMat("#bae6fd", "#0284c7", 1.1)}>
+        <boxGeometry args={[0.36, 0.02, 0.24]} />
+      </mesh>
+    </group>
+  );
+});
 
 /**
  * Tiny procedural primitive: a unit geometry scaled into place with a cached toon material
@@ -1847,8 +1989,8 @@ const RoomMesh = React.memo(function RoomMesh({
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
     >
-      {/* Floor slab (skip on stairs & mall atrium voids so you see straight down to the floors below!) */}
-      {room.type !== "stairs" && room.type !== "atrium" && (
+      {/* Floor slab (skip on stairs, escalators & mall atrium voids so you see straight down to the floors below!) */}
+      {room.type !== "stairs" && room.type !== "escalator" && room.type !== "atrium" && (
         <mesh
           position={[0, 0.06, 0]}
           receiveShadow
@@ -2278,6 +2420,19 @@ const RoomMesh = React.memo(function RoomMesh({
         </group>
       )}
 
+      {/* Mall Escalator 2x1 — twin animated UP/DOWN motorized moving steps with glass balustrades! */}
+      {room.type === "escalator" && (() => {
+        const escRotY =
+          room.width >= room.depth
+            ? room.facing === "w"
+              ? Math.PI
+              : 0
+            : room.facing === "n"
+              ? Math.PI / 2
+              : -Math.PI / 2;
+        return <MallEscalator3D rotY={escRotY} nightGlow={nightGlow} />;
+      })()}
+
       {/* Escalator / Stairs 1x1 — open see-through stairwell oriented toward adjacent corridor/lobby! */}
       {room.type === "stairs" && (
         <group rotation={[0, doorRotY, 0]}>
@@ -2588,7 +2743,7 @@ const RoomMesh = React.memo(function RoomMesh({
       )}
 
       {/* Enclosed 2D Room Shell (doorway on room.doorSide) + Procedural Cartoon Furniture (oriented toward room.facing!) */}
-      {!isFlat && room.type !== "stairs" && !isHelipad && (() => {
+      {!isFlat && room.type !== "stairs" && room.type !== "escalator" && !isHelipad && (() => {
         // Map world-space building-boundary mask (N/E/S/W) into local shellRotY space (+Z = effectiveDoorSide):
         const allowWindows = room.floor >= 0 && room.type !== "cinema";
         const backBit =
@@ -4728,7 +4883,7 @@ const RoomMesh = React.memo(function RoomMesh({
             />
           </mesh>
           {/* Glowing interior ceiling light fixture / sconce on enclosed rooms */}
-          {!isFlat && room.type !== "stairs" && (
+          {!isFlat && room.type !== "stairs" && room.type !== "escalator" && (
             <mesh
               geometry={UNIT_BOX_GEOM}
               position={[0, backWallH - 0.08, 0]}
@@ -5332,8 +5487,12 @@ function TowerStructureSlabs({
           }
         }
       }
-      if (r.type === "stairs" && r.floor + 1 >= 0) {
-        addToSet(occByFloor, r.floor + 1, `${r.col},${r.row}`);
+      if ((r.type === "stairs" || r.type === "escalator") && r.floor + 1 >= 0) {
+        for (let dc = 0; dc < r.width; dc++) {
+          for (let dr = 0; dr < r.depth; dr++) {
+            addToSet(occByFloor, r.floor + 1, `${r.col + dc},${r.row + dr}`);
+          }
+        }
       }
       if (r.type === "door" && r.floor === 0) {
         doorEdges.add(`0:${r.col}:${r.row}:${r.facing}`);
@@ -5664,7 +5823,7 @@ function FloorSlab({
   for (const room of rooms) {
     if (room.floor !== floor - 1) continue;
     if (room.type === "stairs") holes.push(`${room.col},${room.row},1,1`);
-    else if (room.type === "car_ramp" || (room.heightFloors ?? 1) >= 2)
+    else if (room.type === "escalator" || room.type === "car_ramp" || (room.heightFloors ?? 1) >= 2)
       holes.push(`${room.col},${room.row},${room.width},${room.depth}`);
   }
   const holesKey = holes.sort().join(";");
@@ -5682,7 +5841,13 @@ function FloorSlab({
     for (const room of rooms) {
       if (room.floor === floor && (room.type === "stairs" || room.type === "atrium")) {
         voidSet.add(`${room.col},${room.row}`);
-      } else if (room.floor === floor - 1 && (room.type === "stairs" || room.type === "car_ramp" || (room.heightFloors ?? 1) >= 2)) {
+      } else if (
+        room.floor === floor - 1 &&
+        (room.type === "stairs" ||
+          room.type === "escalator" ||
+          room.type === "car_ramp" ||
+          (room.heightFloors ?? 1) >= 2)
+      ) {
         for (let dc = 0; dc < room.width; dc++) {
           for (let dr = 0; dr < room.depth; dr++) {
             voidSet.add(`${room.col + dc},${room.row + dr}`);

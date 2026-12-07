@@ -166,7 +166,7 @@ function computeWalkTopologySig(rooms: RoomInstance[]): string {
   let sig = `${rooms.length}|`;
   for (let i = 0; i < rooms.length; i++) {
     const r = rooms[i];
-    if (ROOM_DEFS[r.type].walkable || r.type === "stairs" || r.type === "car_ramp") {
+    if (ROOM_DEFS[r.type].walkable || r.type === "stairs" || r.type === "escalator" || r.type === "car_ramp") {
       sig += `${r.type[0]}${r.floor},${r.col},${r.row},${r.width}x${r.depth},${r.facing};`;
     }
   }
@@ -224,6 +224,7 @@ function getBaseWalkableCache(rooms: RoomInstance[]): BaseWalkableCache {
     cost: number,
     stairCol?: number,
     stairRow?: number,
+    isEscalator?: boolean,
   ) => {
     const from = cellKey(a.floor, a.col, a.row);
     const to = cellKey(b.floor, b.col, b.row);
@@ -240,6 +241,7 @@ function getBaseWalkableCache(rooms: RoomInstance[]): BaseWalkableCache {
         ...(stairCol !== undefined && stairRow !== undefined
           ? { stairCol, stairRow }
           : {}),
+        ...(isEscalator ? { isEscalator: true } : {}),
       },
     });
   };
@@ -262,6 +264,14 @@ function getBaseWalkableCache(rooms: RoomInstance[]): BaseWalkableCache {
       if (lowerLanding && upperLanding) {
         addBase(lowerLanding, upperLanding, 2.05, r.col, r.row);
         addBase(upperLanding, lowerLanding, 2.05, r.col, r.row);
+      }
+    } else if (r.type === "escalator") {
+      const landings = getEscalatorLandings(r, cells);
+      if (landings) {
+        const midCol = r.col + (r.width - 1) / 2;
+        const midRow = r.row + (r.depth - 1) / 2;
+        addBase(landings.low, landings.high, 1.15, midCol, midRow, true);
+        addBase(landings.high, landings.low, 1.15, midCol, midRow, true);
       }
     } else if (r.type === "car_ramp") {
       const e = getCarRampEndpoints(r);
@@ -298,6 +308,37 @@ export function getCarRampEndpoints(ramp: RoomInstance): CarRampEndpoints {
   }
   if (ramp.facing === "n") return { lowCell: {floor,col,row:row+1}, lowApproach: {floor,col,row:row+2}, highCell: {floor:floor+1,col,row}, highExit: {floor:floor+1,col,row:row-1}, climbDir:"n" };
   return { lowCell: {floor,col,row}, lowApproach: {floor,col,row:row-1}, highCell: {floor:floor+1,col,row:row+1}, highExit: {floor:floor+1,col,row:row+2}, climbDir:"s" };
+}
+
+/**
+ * Finds the walkable lower (`floor`) and upper (`floor + 1`) corridor/lobby landings for a 2×1 Mall Escalator.
+ * Prefers straight opposite-end approaches (like a real shopping mall escalator), and gracefully falls back
+ * to adjacent side corridors touching the low/high cells so any mall layout connects effortlessly!
+ */
+export function getEscalatorLandings(
+  esc: RoomInstance,
+  walkableCells?: Map<string, Cell>,
+  rooms?: RoomInstance[],
+): { low: Cell; high: Cell } | null {
+  const cells = walkableCells ?? (rooms ? getBaseWalkableCache(rooms).cells : null);
+  if (!cells) return null;
+  const ep = getCarRampEndpoints(esc);
+  const findNearestWalkable = (preferred: Cell, anchor: Cell): Cell | null => {
+    if (cells.has(cellKey(preferred.floor, preferred.col, preferred.row))) return preferred;
+    for (const [dc, dr] of [
+      [0, 1],
+      [0, -1],
+      [1, 0],
+      [-1, 0],
+    ]) {
+      const cand: Cell = { floor: anchor.floor, col: anchor.col + dc, row: anchor.row + dr };
+      if (cells.has(cellKey(cand.floor, cand.col, cand.row))) return cand;
+    }
+    return null;
+  };
+  const low = findNearestWalkable(ep.lowApproach, ep.lowCell);
+  const high = findNearestWalkable(ep.highExit, ep.highCell);
+  return low && high ? { low, high } : null;
 }
 const keyOf = (c: Cell) => cellKey(c.floor,c.col,c.row);
 function roadGraph(rooms: RoomInstance[]) {
@@ -472,21 +513,34 @@ export function computeSpatialSynergies(
   const connectedFamilyVenues = rooms.filter(
     (r) => r.connected && (r.type === "kid_center" || r.type === "sport_center"),
   );
+  const connectedEscalators = rooms.filter(
+    (r) => r.connected && r.type === "escalator",
+  );
+  const connectedHotelRoomsCount = rooms.filter(
+    (r) => r.connected && isHotelRoomType(r.type),
+  ).length;
   const noisyRooms = rooms.filter(
     (r) =>
       r.type === "mall" ||
       r.type === "foodcourt" ||
-      r.type === "cinema",
+      r.type === "cinema" ||
+      r.type === "stage" ||
+      r.type === "arcade" ||
+      r.type === "escalator",
   );
 
-  // Track every occupied tile per floor (including double-height voids/stairs from f-1)
+  // Track every occupied tile per floor (including double-height voids/stairs/escalators from f-1)
   // so ANY room sitting on the actual boundary of the building on its floor gets Window View!
   const floorOccupied = new Set<string>();
   for (const room of rooms) {
     for (let c = room.col; c < room.col + room.width; c++) {
       for (let row = room.row; row < room.row + room.depth; row++) {
         floorOccupied.add(cellKey(room.floor, c, row));
-        if ((room.heightFloors ?? ROOM_DEFS[room.type].heightFloors ?? 1) >= 2 || room.type === "stairs") {
+        if (
+          (room.heightFloors ?? ROOM_DEFS[room.type].heightFloors ?? 1) >= 2 ||
+          room.type === "stairs" ||
+          room.type === "escalator"
+        ) {
           floorOccupied.add(cellKey(room.floor + 1, c, row));
         }
       }
@@ -504,7 +558,8 @@ export function computeSpatialSynergies(
       r.type === "medical" ||
       r.type === "metro" ||
       r.type === "cathedral" ||
-      r.type === "atrium"
+      r.type === "atrium" ||
+      r.type === "escalator"
     ) {
       return { ...r, synergyBonus: 0, synergyTags: [] };
     }
@@ -558,13 +613,33 @@ export function computeSpatialSynergies(
       if (hasNearbyAmenity) {
         bonus += 10;
         tags.push("amenity_boost");
+      } else {
+        // Trade-off: Offices without nearby dining/retail lose productivity & rent appeal!
+        bonus -= 8;
+        tags.push("no_dining");
+      }
+    }
+
+    if (
+      r.type === "mall" ||
+      r.type === "foodcourt" ||
+      r.type === "stage" ||
+      r.type === "cinema" ||
+      r.type === "arcade"
+    ) {
+      const hasMallEscalator = connectedEscalators.some(
+        (esc) => r.floor === esc.floor || r.floor === esc.floor + 1,
+      );
+      if (hasMallEscalator) {
+        bonus += 8;
+        tags.push("escalator_flow");
       }
     }
 
     if (r.type === "residential" || isHotelRoomType(r.type)) {
       const hasAdjacentNoise = noisyRooms.some((n) => roomsAreAdjacent2D(r, n));
       if (hasAdjacentNoise) {
-        bonus -= 12;
+        bonus -= 14;
         tags.push("noise_penalty");
       }
     }
@@ -580,6 +655,10 @@ export function computeSpatialSynergies(
       if (hasNearbyFacility) {
         bonus += 8;
         tags.push("hotel_amenity");
+      } else if (connectedHotelRoomsCount >= 3) {
+        // Trade-off: Scaling up hotels without Gym/Pool/Restaurant/Conference hurts hotel ADR!
+        bonus -= 10;
+        tags.push("no_hotel_facility");
       }
     }
 
@@ -818,6 +897,16 @@ export function updateRoomConnectivity(
           cells.has(cellKey(upperDoor.floor, upperDoor.col, upperDoor.row)) &&
           seen.has(cellKey(lowerDoor.floor, lowerDoor.col, lowerDoor.row)) &&
           seen.has(cellKey(upperDoor.floor, upperDoor.col, upperDoor.row)),
+      };
+    }
+    if (r.type === "escalator") {
+      const landings = getEscalatorLandings(r, cells);
+      return {
+        ...r,
+        connected:
+          !!landings &&
+          seen.has(cellKey(landings.low.floor, landings.low.col, landings.low.row)) &&
+          seen.has(cellKey(landings.high.floor, landings.high.col, landings.high.row)),
       };
     }
     if (r.type === "atrium") {

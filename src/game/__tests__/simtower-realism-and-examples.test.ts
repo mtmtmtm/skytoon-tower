@@ -825,4 +825,87 @@ describe("SimTower realism & iconic example towers", () => {
       if (c) expect(c.state).toBe("parked");
     }
   });
+
+  it("supports 2x1 Mall Escalator routing/synergy, Lift Upgrades (speed+capacity), trade-off losses, and separate Hotel/Office/Mall sector stars", () => {
+    useGameStore.getState().startFreshTower();
+    useGameStore.setState({ funds: 300000, stars: 3, speed: 0 });
+
+    // 1) Mall Escalator (2x1): place on 0F at (7, 5) touching 0F lobby & 1F corridor -> connects & grants +8% escalator_flow to mall!
+    expect(ROOM_DEFS.escalator.width).toBe(2);
+    expect(ROOM_DEFS.escalator.depth).toBe(1);
+    useGameStore.getState().setTool("escalator");
+    expect(useGameStore.getState().placeAt(0, 7, 5)).toBe(true);
+    const esc = useGameStore.getState().rooms.find((r) => r.type === "escalator")!;
+    expect(esc).toBeDefined();
+    expect(esc.connected).toBe(true);
+    // Upper 2x1 clearance above escalator on 1F is blocked for regular rooms
+    expect(useGameStore.getState().canPlaceAt("mall", 1, 7, 5).ok).toBe(false);
+    // Mall on 0F receives escalator_flow synergy!
+    const mall = useGameStore.getState().rooms.find((r) => r.type === "mall" && r.connected)!;
+    expect(mall.synergyTags ?? []).toContain("escalator_flow");
+
+    // 2) Lift Upgrade (Lv 1 -> Lv 2 -> Lv 3): boosts speed & capacity at the expense of upkeep & power, and survives save/load!
+    const liftBefore = useGameStore.getState().lifts[0];
+    const baseSpeed = liftBefore.speedFloorsPerSec;
+    const baseCap = liftBefore.car.capacity;
+    const baseExpense = useGameStore.getState().metrics.dailyExpenses;
+    expect(useGameStore.getState().upgradeLift(liftBefore.id)).toBe(true);
+    const liftLv2 = useGameStore.getState().lifts.find((l) => l.id === liftBefore.id)!;
+    expect(liftLv2.upgradeLevel).toBe(2);
+    expect(liftLv2.speedFloorsPerSec).toBeGreaterThan(baseSpeed);
+    expect(liftLv2.car.capacity).toBe(baseCap + 4);
+    expect(useGameStore.getState().metrics.dailyExpenses).toBeGreaterThan(baseExpense);
+
+    expect(useGameStore.getState().upgradeLift(liftBefore.id)).toBe(true);
+    const liftLv3 = useGameStore.getState().lifts.find((l) => l.id === liftBefore.id)!;
+    expect(liftLv3.upgradeLevel).toBe(3);
+    expect(liftLv3.car.capacity).toBe(baseCap + 8);
+    expect(useGameStore.getState().upgradeLift(liftBefore.id)).toBe(false); // capped at Lv 3!
+
+    // Round-trip save/load preserves Lv 3 lift speed & capacity
+    const saved = useGameStore.getState().exportTowerJson();
+    useGameStore.getState().startFreshTower();
+    expect(useGameStore.getState().importTowerJson(saved)).toBe(true);
+    const restoredLift = useGameStore.getState().lifts.find((l) => l.id === liftBefore.id)!;
+    expect(restoredLift.upgradeLevel).toBe(3);
+    expect(restoredLift.car.capacity).toBe(baseCap + 8);
+
+    // 3) Challenging trade-off economy: unhappy / noisy / unbalanced tower loses money (negative netCashflow!)
+    const demo = createDemoTowerState();
+    const brokenRooms = demo.rooms.map((r) =>
+      r.type === "commercial" || r.type === "residential" || r.type === "hotel" || r.type === "hotel_single"
+        ? { ...r, satisfaction: 35, synergyBonus: -20 }
+        : r,
+    );
+    useGameStore.setState({ ...demo, rooms: brokenRooms, speed: 1 });
+    useGameStore.getState().tick(0.01);
+    const poorMetrics = useGameStore.getState().metrics;
+    expect(poorMetrics.powerUtilityCost ?? 0).toBeGreaterThan(0);
+    expect(poorMetrics.netCashflow).toBeLessThan(0);
+
+    // 4) Separate Hotel / Office / Mall sector stars -> Overall Tower Star
+    const landmarks = createTaipei101TowerState();
+    const ss = landmarks.metrics.sectorStars!;
+    expect(ss).toBeDefined();
+    expect(ss.office).toBeGreaterThanOrEqual(1);
+    expect(ss.mall).toBeGreaterThanOrEqual(1);
+    expect(ss.hotel).toBeGreaterThanOrEqual(1);
+    expect(ss.overall).toBeGreaterThanOrEqual(1);
+    expect(ss.overall).toBeLessThanOrEqual(5);
+
+    // Single-sector spam (offices only, no mall, no hotel) cannot earn 4★–5★ overall!
+    const officeOnlyRooms = landmarks.rooms.filter(
+      (r) =>
+        ROOM_DEFS[r.type].walkable ||
+        r.type === "commercial" ||
+        r.type === "stairs",
+    );
+    useGameStore.setState({ ...landmarks, rooms: officeOnlyRooms, speed: 1 });
+    useGameStore.getState().tick(0.01);
+    const lopsided = useGameStore.getState().metrics.sectorStars!;
+    expect(lopsided.office).toBeGreaterThanOrEqual(2);
+    expect(lopsided.mall).toBe(0);
+    expect(lopsided.hotel).toBe(0);
+    expect(lopsided.overall).toBeLessThanOrEqual(2);
+  });
 });

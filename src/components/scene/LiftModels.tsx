@@ -806,6 +806,29 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
           material={ceilingMat}
         />
 
+        {/* Upgraded Lift Drive visual trim: Lv 2 Turbo speed rails & Lv 3 Hyper-Deck glowing crown */}
+        {(shaft.upgradeLevel ?? 1) >= 2 && (
+          <>
+            {[-1, 1].map((side) => (
+              <mesh
+                key={`upg-${side}`}
+                geometry={UNIT_BOX}
+                position={[side * (carW / 2 + 0.02), carH * 0.52, carD * 0.22]}
+                scale={[0.04, carH * 0.72, 0.08]}
+                material={(shaft.upgradeLevel ?? 1) >= 3 ? CEILING_COOL : CEILING_AMBER}
+              />
+            ))}
+            {(shaft.upgradeLevel ?? 1) >= 3 && (
+              <mesh
+                geometry={UNIT_BOX}
+                position={[0, carH + 0.05, 0]}
+                scale={[carW + 0.08, 0.06, carD + 0.08]}
+                material={CEILING_COOL}
+              />
+            )}
+          </>
+        )}
+
         <group ref={leftDoorRef} position={[-carW * 0.23, carH / 2, carD / 2 - 0.02]}>
           <mesh geometry={UNIT_BOX} scale={[carW * 0.44, carH - 0.26, 0.04]} material={DOOR_GLASS} />
           <mesh geometry={UNIT_BOX} position={[-carW * 0.2, 0, 0]} scale={[0.028, carH - 0.22, 0.06]} material={trimMat} />
@@ -876,17 +899,13 @@ const ActiveQueueLines3D = React.memo(function ActiveQueueLines3D({
   waitingMap,
   activeFloor,
   cutawayEnabled,
-  language,
 }: {
   lifts: LiftShaft[];
   rooms: RoomInstance[];
   waitingMap: Record<string, Record<number, number>>;
   activeFloor: number;
   cutawayEnabled: boolean;
-  language: "en" | "zh";
 }) {
-  const postDarkMat = useMemo(() => getToonMaterial(ANODIZED), []);
-
   const queues = useMemo<QueueLineVisual[]>(() => {
     const out: QueueLineVisual[] = [];
     for (const shaft of lifts) {
@@ -957,9 +976,6 @@ const ActiveQueueLines3D = React.memo(function ActiveQueueLines3D({
 
   if (queues.length === 0) return null;
 
-  const frontText = language === "zh" ? "隊頭 ▶" : "FRONT ▶";
-  const frontBadgeTex = getBadgeTexture(frontText, "#059669", "#ffffff", "#a7f3d0");
-
   return (
     <group>
       {queues.map((q) => {
@@ -970,23 +986,10 @@ const ActiveQueueLines3D = React.memo(function ActiveQueueLines3D({
             : q.count >= 4
               ? QUEUE_RIBBON_BUSY
               : QUEUE_RIBBON_CALM;
-        const endText =
-          language === "zh"
-            ? `隊尾 · ${q.count}`
-            : `END · ${q.count}`;
-        const endBadgeTex = getBadgeTexture(
-          endText,
-          q.count >= q.capacity ? "#dc2626" : "#e11d48",
-          "#ffffff",
-          "#fecdd3",
-        );
-        // Offset FRONT stanchion neatly to the right-side edge of the boarding lane
-        const sideX = Math.cos(q.head.yaw) * 0.46;
-        const sideZ = -Math.sin(q.head.yaw) * 0.46;
 
         return (
           <group key={q.key} position={[0, fy, 0]}>
-            {/* Continuous floor ribbon tracing the exact single-line shape (straight / L / U / S) */}
+            {/* Clean floor ribbon tracing the exact single-line shape (straight / L / U / S) */}
             {q.segments.map((seg, idx) => (
               <mesh
                 key={`seg-${idx}`}
@@ -999,7 +1002,7 @@ const ActiveQueueLines3D = React.memo(function ActiveQueueLines3D({
               />
             ))}
 
-            {/* Direction chevrons pointing strictly toward FRONT */}
+            {/* Subtle direction chevrons along the floor lane pointing toward the lift doors */}
             {q.chevrons.map((ch, idx) => (
               <group key={`ch-${idx}`} position={[ch.x, 0.165, ch.z]} rotation={[0, ch.yaw, 0]}>
                 <mesh
@@ -1012,67 +1015,15 @@ const ActiveQueueLines3D = React.memo(function ActiveQueueLines3D({
               </group>
             ))}
 
-            {/* FRONT marker (Head of queue right beside the lift doors) */}
-            <group position={[q.head.x, 0, q.head.z]}>
-              <mesh
-                geometry={UNIT_BOX}
-                position={[0, 0.15, 0]}
-                rotation={[0, q.head.yaw, 0]}
-                scale={[0.88, 0.026, 0.48]}
-                material={QUEUE_HEAD_MAT}
-                raycast={() => null}
-              />
-              {/* Front-line threshold bar directly ahead of person #1 */}
-              <mesh
-                geometry={UNIT_BOX}
-                position={[Math.sin(q.head.yaw) * 0.28, 0.175, Math.cos(q.head.yaw) * 0.28]}
-                rotation={[0, q.head.yaw, 0]}
-                scale={[0.96, 0.036, 0.08]}
-                material={QUEUE_CHEVRON_MAT}
-                raycast={() => null}
-              />
-              <group position={[sideX, 0.51, sideZ]}>
-                <mesh geometry={QUEUE_POST_GEOM} material={postDarkMat} raycast={() => null} />
-                <mesh
-                  geometry={STANCHION_CAP_GEOM}
-                  position={[0, 0.41, 0]}
-                  scale={[1.45, 1.45, 1.45]}
-                  material={QUEUE_HEAD_MAT}
-                  raycast={() => null}
-                />
-              </group>
-              {q.showLabels && frontBadgeTex && (
-                <sprite position={[sideX, 1.42, sideZ]} scale={[1.18, 0.52, 1]}>
-                  <spriteMaterial map={frontBadgeTex} transparent depthTest={false} />
-                </sprite>
-              )}
-            </group>
-
-            {/* END marker (Tail stanchion + glowing floor ring behind the last waiter in line) */}
-            <group position={[q.tail.x, 0, q.tail.z]}>
-              <mesh
-                geometry={QUEUE_RING_GEOM}
-                position={[0, 0.158, 0]}
-                rotation={[-Math.PI / 2, 0, 0]}
-                material={QUEUE_TAIL_MAT}
-                raycast={() => null}
-              />
-              <group position={[0, 0.51, 0]}>
-                <mesh geometry={QUEUE_POST_GEOM} material={postDarkMat} raycast={() => null} />
-                <mesh
-                  geometry={STANCHION_CAP_GEOM}
-                  position={[0, 0.41, 0]}
-                  scale={[1.55, 1.55, 1.55]}
-                  material={QUEUE_TAIL_MAT}
-                  raycast={() => null}
-                />
-              </group>
-              {q.showLabels && endBadgeTex && (
-                <sprite position={[0, 1.62, 0]} scale={[1.22, 0.54, 1]}>
-                  <spriteMaterial map={endBadgeTex} transparent depthTest={false} />
-                </sprite>
-              )}
-            </group>
+            {/* Subtle boarding threshold pad at the lift door (no floating text tags) */}
+            <mesh
+              geometry={UNIT_BOX}
+              position={[q.head.x, 0.15, q.head.z]}
+              rotation={[0, q.head.yaw, 0]}
+              scale={[0.88, 0.022, 0.44]}
+              material={QUEUE_HEAD_MAT}
+              raycast={() => null}
+            />
           </group>
         );
       })}
@@ -1087,7 +1038,6 @@ export function LiftModels() {
   const selected = useGameStore((s) => s.selected);
   const activeFloor = useGameStore((s) => s.activeFloor);
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
-  const language = useGameStore((s) => s.language);
   const setSelected = useGameStore((s) => s.setSelected);
   const demolishAt = useGameStore((s) => s.demolishAt);
 
@@ -1145,7 +1095,6 @@ export function LiftModels() {
         waitingMap={waitingMap}
         activeFloor={activeFloor}
         cutawayEnabled={cutawayEnabled}
-        language={language}
       />
     </group>
   );

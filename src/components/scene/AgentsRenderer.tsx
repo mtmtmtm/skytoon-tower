@@ -1009,10 +1009,12 @@ export function AgentsRenderer() {
           vis.rotY = lerpAngle(vis.rotY, Math.atan2(dx, dz), rotLerp);
         }
 
+        const isRidingEscalator =
+          p.state === "using_stairs" && Boolean(p.route[0]?.isEscalator);
         const isWalkingStride =
           p.state === "walking" ||
           p.state === "leaving" ||
-          p.state === "using_stairs" ||
+          (p.state === "using_stairs" && !isRidingEscalator) ||
           (p.state === "waiting_lift" && jumpDist > 0.06) ||
           (p.state === "riding_lift" && jumpDist > 0.02);
 

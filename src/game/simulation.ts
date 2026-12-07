@@ -22,6 +22,8 @@ import {
   isHotelRoomType,
   isWeekendDay,
   LIFT_DEFS,
+  getLiftUpgradedStats,
+  POWER_UTILITY_COST_PER_KW,
   MAX_ACTIVE_PEOPLE,
   ROOM_DEFS,
   rowToWorldZ,
@@ -63,6 +65,7 @@ import type {
   PlotBounds,
   RoomInstance,
   RoomType,
+  SectorStars,
   SoundEvent,
   TelemetrySample,
   VipInspectionState,
@@ -116,8 +119,152 @@ export type SimulationStepResult = Omit<
 >;
 
 function liftDailyExpense(lift: LiftShaft): number {
-  return LIFT_DEFS[lift.type].dailyUpkeep
+  return getLiftUpgradedStats(lift.type, lift.upgradeLevel ?? 1).dailyUpkeep
     + (INSPECTION_INTERVALS.find(({ id }) => id === lift.inspectionInterval)?.costPerDay ?? 0);
+}
+
+function computePowerDemandKw(rooms: RoomInstance[], lifts: LiftShaft[]): number {
+  let kw = 0;
+  for (let i = 0; i < rooms.length; i++) {
+    kw += ROOM_DEFS[rooms[i].type].powerDrawKw ?? 0;
+  }
+  for (let i = 0; i < lifts.length; i++) {
+    kw += getLiftUpgradedStats(lifts[i].type, lifts[i].upgradeLevel ?? 1).powerDrawKw;
+  }
+  return kw;
+}
+
+/**
+ * Challenging performance-scaled revenue yield:
+ * - Happy, well-synergized rooms earn full income.
+ * - Unhappy (<75%), noisy, dirty, or un-balanced rooms suffer steep rent withholding while still paying 100% upkeep!
+ */
+function tenantYieldMultiplier(room: RoomInstance): number {
+  const sat = Math.max(0, Math.min(100, room.satisfaction)) / 100;
+  let mult = sat >= 0.75 ? sat : Math.pow(sat, 1.85);
+  if (isHotelRoomType(room.type) && room.cleanliness === "dirty") {
+    mult *= 0.35;
+  }
+  const synergy = Math.max(0.25, 1 + (room.synergyBonus ?? 0) / 100);
+  return mult * synergy;
+}
+
+function scoreToStar(score: number): number {
+  if (score >= 87) return 5;
+  if (score >= 72) return 4;
+  if (score >= 52) return 3;
+  if (score >= 32) return 2;
+  return 1;
+}
+
+const MALL_SECTOR_TYPES: ReadonlySet<RoomType> = new Set([
+  "mall",
+  "foodcourt",
+  "stage",
+  "cinema",
+  "arcade",
+  "kid_center",
+  "sport_center",
+  "ski",
+  "museum",
+]);
+
+/**
+ * Evaluates Hotel, Office, and Mall star ratings independently (0..5★ each)
+ * and combines them into a balanced Overall Tower Star (1..5★).
+ */
+export function computeSectorStars(
+  rooms: RoomInstance[],
+  avgLiftWaitSec: number,
+  floorFootfall: Record<number, number>,
+  floorLitter?: Record<number, number>,
+): SectorStars {
+  // 1. Office Sector ★
+  const offices = rooms.filter((r) => r.type === "commercial" && r.connected && !r.vacant);
+  let officeScore = 0;
+  let office = 0;
+  if (offices.length > 0) {
+    const scalePts = Math.min(45, offices.length * 9);
+    const avgSat = offices.reduce((s, r) => s + r.satisfaction, 0) / offices.length;
+    const avgSyn = offices.reduce((s, r) => s + (r.synergyBonus ?? 0), 0) / offices.length;
+    const satPts = Math.max(0, Math.min(35, (avgSat / 100) * 35));
+    const synPts = Math.max(0, Math.min(10, ((avgSyn + 10) / 30) * 10));
+    const waitPts = Math.max(0, Math.min(10, 10 * (1 - Math.max(0, avgLiftWaitSec - 6) / 22)));
+    officeScore = Math.round(Math.max(0, Math.min(100, scalePts + satPts + synPts + waitPts)));
+    office = scoreToStar(officeScore);
+  }
+
+  // 2. Mall Sector ★
+  const mallRooms = rooms.filter((r) => MALL_SECTOR_TYPES.has(r.type) && r.connected && !r.vacant);
+  let mallScore = 0;
+  let mall = 0;
+  if (mallRooms.length > 0) {
+    const distinctTypes = new Set(mallRooms.map((r) => r.type)).size;
+    const scalePts = Math.min(25, mallRooms.length * 5) + Math.min(15, distinctTypes * 5);
+    const avgFoot =
+      mallRooms.reduce((s, r) => s + (floorFootfall[r.floor] ?? 0), 0) / mallRooms.length;
+    const footPts = Math.min(18, (avgFoot / 80) * 18);
+    const hasEscalator = rooms.some((r) => r.type === "escalator" && r.connected);
+    const hasAtrium = rooms.some((r) => r.type === "atrium");
+    const flowPts = (hasEscalator ? 6 : 0) + (hasAtrium ? 6 : 0);
+    const avgSat = mallRooms.reduce((s, r) => s + r.satisfaction, 0) / mallRooms.length;
+    const satPts = Math.max(0, Math.min(22, (avgSat / 100) * 22));
+    const avgLitter = floorLitter
+      ? mallRooms.reduce((s, r) => s + (floorLitter[r.floor] ?? 0), 0) / mallRooms.length
+      : 0;
+    const cleanPts = Math.max(0, Math.min(8, 8 * (1 - avgLitter / 80)));
+    mallScore = Math.round(Math.max(0, Math.min(100, scalePts + footPts + flowPts + satPts + cleanPts)));
+    mall = scoreToStar(mallScore);
+  }
+
+  // 3. Hotel Sector ★
+  const hotels = rooms.filter((r) => isHotelRoomType(r.type) && r.connected);
+  let hotelScore = 0;
+  let hotel = 0;
+  if (hotels.length > 0) {
+    const hasCounter = rooms.some((r) => r.type === "hotel_counter" && r.connected);
+    const hasHousekeeping = rooms.some((r) => r.type === "housekeeping" && r.connected);
+    const facilityTypes = new Set(
+      rooms.filter((r) => isHotelFacilityType(r.type) && r.connected).map((r) => r.type),
+    ).size;
+    const scalePts = Math.min(30, hotels.length * 6);
+    const infraPts =
+      (hasCounter ? 14 : 0) + (hasHousekeeping ? 8 : 0) + Math.min(8, facilityTypes * 4);
+    const avgSat = hotels.reduce((s, r) => s + r.satisfaction, 0) / hotels.length;
+    const satPts = Math.max(0, Math.min(22, (avgSat / 100) * 22));
+    const cleanRatio =
+      hotels.filter((r) => (r.cleanliness ?? "clean") === "clean").length / hotels.length;
+    const quietRatio =
+      hotels.filter((r) => !(r.synergyTags ?? []).includes("noise_penalty")).length / hotels.length;
+    const cleanPts = cleanRatio * 12;
+    const quietPts = quietRatio * 6;
+    hotelScore = Math.round(
+      Math.max(0, Math.min(100, scalePts + infraPts + satPts + cleanPts + quietPts)),
+    );
+    hotel = hasCounter ? scoreToStar(hotelScore) : 1;
+  }
+
+  // 4. Overall Tower ★ synthesized from the 3 independent sectors (prevents single-sector cheesing!)
+  // At 1★ (before Hotels unlock at 2★), balanced Office + Mall can earn up to 2★; 3★–5★ require all 3 sectors!
+  const threeSectorAvg = Math.round((hotel + office + mall) / 3);
+  const earlyTwoSectorCap =
+    hotel === 0 && office > 0 && mall > 0
+      ? Math.min(2, Math.round((office + mall) / 2))
+      : 1;
+  const overall = Math.max(1, Math.min(5, Math.max(threeSectorAvg, earlyTwoSectorCap)));
+
+  return {
+    hotel,
+    office,
+    mall,
+    overall,
+    hotelScore,
+    officeScore,
+    mallScore,
+    hotelCount: hotels.length,
+    officeCount: offices.length,
+    mallCount: mallRooms.length,
+  };
 }
 
 export const STREET_IN_Z = TOWER_DEPTH / 2 + 4.2,
@@ -341,6 +488,10 @@ export function computeFloorFootfall(
     if (r.type === "stairs") {
       stairsTouchingByFloor.set(r.floor, (stairsTouchingByFloor.get(r.floor) ?? 0) + 1);
       stairsTouchingByFloor.set(r.floor + 1, (stairsTouchingByFloor.get(r.floor + 1) ?? 0) + 1);
+    } else if (r.type === "escalator") {
+      stairsTouchingByFloor.set(r.floor, (stairsTouchingByFloor.get(r.floor) ?? 0) + 2.5);
+      stairsTouchingByFloor.set(r.floor + 1, (stairsTouchingByFloor.get(r.floor + 1) ?? 0) + 2.5);
+      floors.add(r.floor + 1);
     } else if (!r.vacant && !ROOM_DEFS[r.type].walkable && r.type !== "atrium") {
       activeRoomsByFloor.set(r.floor, (activeRoomsByFloor.get(r.floor) ?? 0) + 1);
     }
@@ -603,7 +754,10 @@ export function computeMetrics(
 
   const shoppers = people.length - workers - residents;
 
-  const powerSupplyKw = 0, powerDemandKw = 0, powerSatisfaction = 100;
+  const powerDemandKw = computePowerDemandKw(rooms, lifts);
+  const powerSupplyKw = powerDemandKw;
+  const powerSatisfaction = 100;
+  const powerUtilityCost = Math.round(powerDemandKw * POWER_UTILITY_COST_PER_KW);
   const powerMultiplier = 1;
 
   const tenants = rooms.filter(
@@ -620,7 +774,9 @@ export function computeMetrics(
       r.type !== "medical" &&
       r.type !== "metro" &&
       r.type !== "cathedral" &&
-      r.type !== "stairs",
+      r.type !== "stairs" &&
+      r.type !== "escalator" &&
+      r.type !== "atrium",
   );
   const avgSynergyBonus = synergyTenants.length
     ? Math.round(
@@ -651,13 +807,14 @@ export function computeMetrics(
           hasConnectedHotelCounter &&
           r.cleanliness !== "infested"))
     ) {
-      const synergyMult = 1 + (r.synergyBonus ?? 0) / 100;
       return (
         s +
         Math.round(
-          ((ROOM_DEFS[r.type].baseRentOrFee * r.satisfaction) / 100) *
-            synergyMult * roomRevenueMultiplier(r, unlockedTechs) *
-            powerMultiplier * RENT_TIER_META[r.rentTier ?? "normal"].rentMult,
+          ROOM_DEFS[r.type].baseRentOrFee *
+            tenantYieldMultiplier(r) *
+            roomRevenueMultiplier(r, unlockedTechs) *
+            powerMultiplier *
+            RENT_TIER_META[r.rentTier ?? "normal"].rentMult,
         )
       );
     }
@@ -672,7 +829,8 @@ export function computeMetrics(
 
   const dailyExpenses =
     rooms.reduce((s, r) => s + ROOM_DEFS[r.type].dailyUpkeep, 0) +
-    lifts.reduce((s, l) => s + liftDailyExpense(l), 0);
+    lifts.reduce((s, l) => s + liftDailyExpense(l), 0) +
+    powerUtilityCost;
 
   const servedToday = prev?.servedToday ?? 0;
   const elapsedHours = Math.max(1, (timeMinutes % 1440) / 60);
@@ -714,10 +872,13 @@ export function computeMetrics(
   ).length;
 
   const floorFootfall = computeFloorFootfall(rooms, lifts, people);
+  const sectorStars = computeSectorStars(rooms, avgLiftWaitSec, floorFootfall, prev?.floorLitter);
   const { year, quarter } = getYearAndQuarter(day);
   const season = getSeasonForQuarter(quarter);
   return {
     year, quarter, season, weather: getWeatherForDay(day, season),
+    sectorStars,
+    powerUtilityCost,
     vacantRoomCount: rooms.filter((r) => Boolean(r.vacant)).length,
     santaActive: season === "winter" && timeMinutes >= 21 * 60 && timeMinutes < 24 * 60,
     population: people.length,
@@ -921,6 +1082,9 @@ export function stepSimulation(
     const hasCounterForRent = rooms.some(
       (r) => r.type === "hotel_counter" && r.connected,
     );
+    const midnightPowerBill = Math.round(
+      computePowerDemandKw(rooms, lifts) * POWER_UTILITY_COST_PER_KW,
+    );
     funds +=
       rooms.reduce((sum, r) => {
         const rent =
@@ -931,14 +1095,18 @@ export function stepSimulation(
               hasCounterForRent &&
               r.cleanliness !== "infested"))
             ? Math.round(
-                ((ROOM_DEFS[r.type].baseRentOrFee * r.satisfaction) / 100) *
-                  (1 + (r.synergyBonus ?? 0) / 100) *
-                  rentPowerMult * RENT_TIER_META[r.rentTier ?? "normal"].rentMult *
-                  roomRevenueMultiplier(r, techs) * campaignRevenue(r.type),
+                ROOM_DEFS[r.type].baseRentOrFee *
+                  tenantYieldMultiplier(r) *
+                  rentPowerMult *
+                  RENT_TIER_META[r.rentTier ?? "normal"].rentMult *
+                  roomRevenueMultiplier(r, techs) *
+                  campaignRevenue(r.type),
               )
             : 0;
         return sum + rent - ROOM_DEFS[r.type].dailyUpkeep;
-      }, 0) - lifts.reduce((sum, l) => sum + liftDailyExpense(l), 0);
+      }, 0) -
+      lifts.reduce((sum, l) => sum + liftDailyExpense(l), 0) -
+      midnightPowerBill;
 
     for (const r of rooms) r.dailyRevenue = 0;
     for (const l of lifts) {
@@ -1886,7 +2054,9 @@ export function stepSimulation(
       }
     } else if (step.kind === "stairs") {
       p.state = "using_stairs";
-      const stairPace = 0.86 + 0.26 * ((p.walkSpeed ?? getPersonalWalkSpeed(p.role, p.id)) - 0.76);
+      const stairPace = step.isEscalator
+        ? 1.88 // Smooth motorized Mall Escalator glide (much faster than stairs!)
+        : 0.86 + 0.26 * ((p.walkSpeed ?? getPersonalWalkSpeed(p.role, p.id)) - 0.76);
       p.floor = moveToward(p.floor, step.toFloor, dt * 1.1 * stairPace);
       const span = Math.abs(step.toFloor - step.fromFloor) || 1;
       const t = Math.max(
@@ -3244,11 +3414,12 @@ export function stepSimulation(
     return { ...c, progress: Math.min(c.target, Math.round(progress)) };
   });
 
-  // Star progression check (automatic Star-Up remains active when requirements are met)
+  // Star progression check (requires balanced Hotel / Office / Mall sector stars to raise Overall Star!)
   const next = STAR_REQUIREMENTS.find((r) => r.star === stars + 1);
   if (
     next &&
     !(vipInspection.active && vipInspection.targetStar === next.star) &&
+    (metrics.sectorStars?.overall ?? 1) >= next.star &&
     metrics.population >= next.minPopulation &&
     metrics.avgSatisfaction >= next.minSatisfaction &&
     metrics.avgLiftWaitSec <= next.maxAvgWait &&

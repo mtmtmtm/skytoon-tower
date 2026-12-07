@@ -53,6 +53,9 @@ import {
   isHotelRoomType,
   LIFT_DEFS,
   LIFT_POLICY_INFO,
+  LIFT_UPGRADE_TIERS,
+  getLiftUpgradedStats,
+  ROOM_TRADEOFFS,
   LIFT_ZONE_INFO,
   MAINTENANCE_REPAIR_COST,
   MIN_FLOOR,
@@ -314,8 +317,16 @@ function getSynergyTagLabel(lang: Language, tag: SynergyTag): string {
       return t(lang, "tagGardenZen");
     case "family_fun":
       return t(lang, "tagFamilyFun");
+    case "escalator_flow":
+      return lang === "zh" ? "手扶梯動線 +8%" : "Escalator Flow +8%";
     case "no_hotel_counter":
       return t(lang, "tagNoHotelCounter");
+    case "no_hotel_facility":
+      return lang === "zh" ? "缺飯店設施 -10%" : "Needs Hotel Facility -10%";
+    case "no_dining":
+      return lang === "zh" ? "缺鄰近餐飲 -8%" : "Needs Nearby Dining -8%";
+    case "low_footfall":
+      return lang === "zh" ? "人潮不足 -12%" : "Low Footfall -12%";
     case "noise_penalty":
       return t(lang, "tagNoisePenalty");
     case "no_corridor":
@@ -463,6 +474,7 @@ function InspectorPanelBody({ onOpenStrategyHub }: InspectorPanelProps) {
   const assignExhibit = useGameStore((s) => s.assignExhibit);
   const repairRoom = useGameStore((s) => s.repairRoom);
   const repairLift = useGameStore((s) => s.repairLift);
+  const upgradeLift = useGameStore((s) => s.upgradeLift);
   const setLiftInspection = useGameStore((s) => s.setLiftInspection);
 
   if (!selected) return null;
@@ -2020,6 +2032,71 @@ function InspectorPanelBody({ onOpenStrategyHub }: InspectorPanelProps) {
             </div>
           </div>
         </div>
+
+        {/* Lift Drive Upgrade Card (Speed & Capacity Tiers with Power/Upkeep Trade-off) */}
+        {(() => {
+          const curLevel = (lift.upgradeLevel ?? 1) as 1 | 2 | 3;
+          const curStats = getLiftUpgradedStats(lift.type, curLevel);
+          const nextLevel = curLevel < 3 ? ((curLevel + 1) as 2 | 3) : null;
+          const nextStats = nextLevel ? getLiftUpgradedStats(lift.type, nextLevel) : null;
+          const nextTier = nextLevel ? LIFT_UPGRADE_TIERS[nextLevel] : null;
+          const canAfford = !nextTier || sandboxMode || funds >= nextTier.cost;
+          return (
+            <div className="bg-gradient-to-br from-sky-50/90 to-indigo-50/70 border border-sky-500/25 rounded-2xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-extrabold text-[11px] text-slate-900 flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                  <span>{t(language, "liftUpgradeTitle")}</span>
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-sky-600 text-white tabular-nums">
+                  Lv.{curLevel} / 3
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-700">
+                <span>{language === "zh" ? curStats.tier.nameZh : curStats.tier.nameEn}</span>
+                <span className="tabular-nums text-sky-800">
+                  {lift.speedFloorsPerSec.toFixed(1)} fl/s · {car.capacity} pax
+                </span>
+              </div>
+              {nextStats && nextTier ? (
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-semibold text-slate-600 flex items-center justify-between gap-1">
+                    <span className="text-emerald-700 font-bold">
+                      → {nextStats.speedFloorsPerSec.toFixed(1)} fl/s · {car.capacity + (nextStats.capacity - curStats.capacity)} pax
+                    </span>
+                    <span className="text-rose-700 font-bold tabular-nums">
+                      +{formatMoney(nextStats.dailyUpkeep - curStats.dailyUpkeep)}/d · +{nextStats.powerDrawKw - curStats.powerDrawKw}kW
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!canAfford}
+                    onClick={() => upgradeLift(lift.id)}
+                    className={`toon-btn w-full rounded-xl py-1.5 px-2.5 text-[11px] font-extrabold flex items-center justify-between gap-2 transition-all ${
+                      canAfford
+                        ? "bg-gradient-to-r from-sky-600 to-indigo-600 hover:brightness-105 text-white shadow-sm cursor-pointer"
+                        : "bg-slate-200/80 text-slate-500 cursor-not-allowed opacity-75"
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {t(language, "liftUpgradeBtn")} → Lv.{nextLevel}
+                      </span>
+                    </span>
+                    <span className="tabular-nums text-[10px] font-black px-1.5 py-0.5 rounded-lg bg-slate-950/20">
+                      {sandboxMode ? t(language, "free") : formatMoney(nextTier.cost)}
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <div className="text-[10.5px] font-extrabold text-emerald-700 bg-emerald-100/70 border border-emerald-400/30 rounded-xl px-2.5 py-1.5 text-center">
+                  ✨ {t(language, "liftMaxTier")}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* RCT Reliability & Inspection Card */}
         {(() => {

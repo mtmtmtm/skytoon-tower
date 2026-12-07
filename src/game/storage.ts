@@ -378,10 +378,12 @@ export function parseAndMigrateTowerJson(
       Math.min(l.maxFloor, Math.round(c.currentFloor)),
     );
 
+    const liftLevel = l.upgradeLevel === 2 || l.upgradeLevel === 3 ? l.upgradeLevel : 1;
     migratedLifts.push({
       ...(l.reliability !== undefined && Number.isFinite(l.reliability) && l.reliability >= 0 && l.reliability <= 100 ? { reliability: l.reliability } : {}),
       ...(typeof l.brokenDown === "boolean" ? { brokenDown: l.brokenDown } : {}),
       ...(INSPECTION_INTERVALS.some(({ id }) => id === l.inspectionInterval) ? { inspectionInterval: l.inspectionInterval } : {}),
+      ...(liftLevel > 1 ? { upgradeLevel: liftLevel } : {}),
       id: l.id,
       type: l.type,
       col: l.col,

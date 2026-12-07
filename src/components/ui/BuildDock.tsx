@@ -63,6 +63,7 @@ import {
   INITIAL_PLOT_BOUNDS,
   LAND_EXPANSION_COST,
   LIFT_DEFS,
+  ROOM_TRADEOFFS,
   MIN_FLOOR,
   PLOT_LIMITS,
   ROOM_DEFS,
@@ -408,6 +409,15 @@ const TOOL_ITEMS: ToolItem[] = [
     cost: ROOM_DEFS.stairs.cost,
   },
   {
+    tool: "escalator",
+    group: "transit",
+    labelKey: "toolEscalator",
+    swatch: ROOM_DEFS.escalator.color,
+    icon: <ArrowUpDown className="w-4 h-4 text-sky-950" />,
+    cost: ROOM_DEFS.escalator.cost,
+    minStars: ROOM_DEFS.escalator.minStars,
+  },
+  {
     tool: "lift_standard",
     group: "transit",
     labelKey: "toolLiftStd",
@@ -669,9 +679,15 @@ export function BuildDock() {
         ? `${t(language, "floorOnly")} ${formatFloorLabel(def.minFloor)}`
         : `${t(language, "floorRange")} ${formatFloorLabel(def.minFloor)}–${formatFloorLabel(def.maxFloor)}`;
     const extraHint = !def.walkable ? ` · ${t(language, "corridorConnectHint")}` : "";
+    const tradeoff = ROOM_TRADEOFFS[item.tool];
+    const tradeoffText = tradeoff
+      ? ` · ${language === "zh" ? tradeoff.zh : tradeoff.en}`
+      : def.tradeoffEn
+        ? ` · ${language === "zh" ? def.tradeoffZh : def.tradeoffEn}`
+        : "";
     return {
       title: language === "zh" ? def.labelZh : def.labelEn,
-      desc: `${language === "zh" ? def.descZh : def.descEn}${extraHint}`,
+      desc: `${language === "zh" ? def.descZh : def.descEn}${extraHint}${tradeoffText}`,
       meta: `${t(language, "footprintLabel")} ${footprint} · ${range}`,
       lockNote,
     };

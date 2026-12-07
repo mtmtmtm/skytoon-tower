@@ -14,6 +14,8 @@ import {
   isFootfallLeasedRoom,
   LAND_EXPANSION_COST,
   LIFT_DEFS,
+  LIFT_UPGRADE_TIERS,
+  getLiftUpgradedStats,
   MAINTENANCE_REPAIR_COST,
   MIN_FLOOR,
   PLOT_EXPAND_STEP,
@@ -143,6 +145,7 @@ function isUpperOpeningFromBelow(
     (r) =>
       r.floor === floor - 1 &&
       ((r.type === "stairs" && placingType !== "stairs") ||
+        (r.type === "escalator" && placingType !== "escalator") ||
         r.type === "car_ramp" ||
         (r.heightFloors ?? ROOM_DEFS[r.type].heightFloors ?? 1) >= 2) &&
       overlaps(rect, r),
@@ -198,14 +201,18 @@ function reconcile(
   rawLifts: LiftShaft[],
 ) {
   const lifts = assignLiftBanks(
-    rawLifts.map((l) => ({
-      ...l,
-      car: {
-        ...l.car,
-        capacity: LIFT_DEFS[l.type].carCapacity + (state.unlockedTechs.includes("smart_dispatch") ? 2 : 0),
-        passengerIds: [...l.car.passengerIds],
-      },
-    })),
+    rawLifts.map((l) => {
+      const upgraded = getLiftUpgradedStats(l.type, l.upgradeLevel ?? 1);
+      return {
+        ...l,
+        speedFloorsPerSec: upgraded.speedFloorsPerSec,
+        car: {
+          ...l.car,
+          capacity: upgraded.capacity + (state.unlockedTechs.includes("smart_dispatch") ? 2 : 0),
+          passengerIds: [...l.car.passengerIds],
+        },
+      };
+    }),
   );
   const rooms = updateRoomConnectivity(rawRooms, lifts, state.plotBounds ?? INITIAL_PLOT_BOUNDS),
     walkable = getWalkableCells(rooms),
@@ -366,24 +373,28 @@ function buildSavePayload(
 function hydrateTowerState(data: SerializedTowerState) {
   const plotBounds = data.plotBounds ?? { ...INITIAL_PLOT_BOUNDS };
   const lifts = assignLiftBanks(
-    data.lifts.map((l) => ({
-      ...l,
-      speedFloorsPerSec: LIFT_DEFS[l.type].speedFloorsPerSec,
-      zoneMode: l.zoneMode ?? "all",
-      autoSchedule: l.autoSchedule ?? false,
-      utilizationPct: 0,
-      car: {
-        ...l.car,
-        capacity: LIFT_DEFS[l.type].carCapacity + (data.unlockedTechs?.includes("smart_dispatch") ? 2 : 0),
-        currentFloor: Math.round(l.car.currentFloor),
-        targetFloor: null,
-        direction: 0 as const,
-        doorTimer: 0,
-        passengerIds: [],
-        state: "idle" as const,
-        isFull: false,
-      },
-    })),
+    data.lifts.map((l) => {
+      const upgraded = getLiftUpgradedStats(l.type, l.upgradeLevel ?? 1);
+      return {
+        ...l,
+        upgradeLevel: l.upgradeLevel ?? 1,
+        speedFloorsPerSec: upgraded.speedFloorsPerSec,
+        zoneMode: l.zoneMode ?? "all",
+        autoSchedule: l.autoSchedule ?? false,
+        utilizationPct: 0,
+        car: {
+          ...l.car,
+          capacity: upgraded.capacity + (data.unlockedTechs?.includes("smart_dispatch") ? 2 : 0),
+          currentFloor: Math.round(l.car.currentFloor),
+          targetFloor: null,
+          direction: 0 as const,
+          doorTimer: 0,
+          passengerIds: [],
+          state: "idle" as const,
+          isFull: false,
+        },
+      };
+    }),
   );
   const rooms = updateRoomConnectivity(
     data.rooms.map((r) => ({ ...r, occupants: 0 })),
@@ -472,6 +483,64 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       towerRatingScore: computeTowerRating(s.rooms, lifts, s.people, s.metrics).rating,
       lastSoundEvent: createSoundEvent("clean"),
       visualEffects: appendVisualEffect(s.visualEffects, createVisualEffect("clean", Math.round(lift.car.currentFloor), lift.col, lift.row, "FIXED!")),
+    });
+    return true;
+  },
+  upgradeLift: (shaftId) => {
+    const s = get();
+    const lift = s.lifts.find(({ id }) => id === shaftId);
+    if (!lift) return false;
+    const currentLevel = lift.upgradeLevel ?? 1;
+    if (currentLevel >= 3) return false;
+    const nextLevel = (currentLevel + 1) as 2 | 3;
+    const tier = LIFT_UPGRADE_TIERS[nextLevel];
+    const cost = s.sandboxMode ? 0 : tier.cost;
+    if (!s.sandboxMode && s.funds < cost) return false;
+    const upgraded = getLiftUpgradedStats(lift.type, nextLevel);
+    const smartBonus = s.unlockedTechs.includes("smart_dispatch") ? 2 : 0;
+    applyPermanentExpenseToUndoHistory(cost);
+    const lifts = s.lifts.map((entry) =>
+      entry.id === shaftId
+        ? {
+            ...entry,
+            upgradeLevel: nextLevel,
+            speedFloorsPerSec: upgraded.speedFloorsPerSec,
+            car: {
+              ...entry.car,
+              capacity: upgraded.capacity + smartBonus,
+              isFull: entry.car.passengerIds.length >= upgraded.capacity + smartBonus,
+            },
+          }
+        : entry,
+    );
+    const metrics = computeMetrics(
+      s.rooms,
+      lifts,
+      s.people,
+      s.cars,
+      s.metrics,
+      s.timeMinutes,
+      s.day,
+      s.stars,
+      s.unlockedTechs,
+    );
+    set({
+      lifts,
+      funds: s.funds - cost,
+      metrics,
+      lastSoundEvent: createSoundEvent("star_up"),
+      visualEffects: appendVisualEffect(
+        s.visualEffects,
+        createVisualEffect("build", Math.round(lift.car.currentFloor), lift.col, lift.row, `LV.${nextLevel}`),
+      ),
+      notifications: [
+        createNotification(
+          "success",
+          `Upgraded ${LIFT_DEFS[lift.type].labelEn} to ${tier.nameEn} (${upgraded.speedFloorsPerSec.toFixed(1)} fl/s, ${upgraded.capacity + smartBonus} pax)!`,
+          `${LIFT_DEFS[lift.type].labelZh}已升級至 ${tier.nameZh}（${upgraded.speedFloorsPerSec.toFixed(1)} 層/秒、載重 ${upgraded.capacity + smartBonus} 人）！`,
+        ),
+        ...s.notifications,
+      ].slice(0, 12),
     });
     return true;
   },
@@ -844,47 +913,63 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           );
         }
       }
-      if (tool === "stairs") {
-        // Stairs/Escalators must sit NEXT TO a walkable corridor or lobby (never on/replacing one)
+      if (tool === "stairs" || tool === "escalator") {
+        // Stairs & Mall Escalators must sit NEXT TO a walkable corridor or lobby (never replacing one)
         const walkable = getWalkableCells(s.rooms);
-        const adjacentToWalkable = [
-          [1, 0],
-          [-1, 0],
-          [0, 1],
-          [0, -1],
-        ].some(([dc, dr]) => walkable.has(cellKey(floor, col + dc, row + dr)));
+        let adjacentToWalkable = false;
+        for (let dc = 0; dc < width && !adjacentToWalkable; dc++) {
+          for (let dr = 0; dr < depth && !adjacentToWalkable; dr++) {
+            if (
+              [
+                [1, 0],
+                [-1, 0],
+                [0, 1],
+                [0, -1],
+              ].some(([oc, or]) => walkable.has(cellKey(floor, col + dc + oc, row + dr + or)))
+            ) {
+              adjacentToWalkable = true;
+            }
+          }
+        }
         if (!adjacentToWalkable) {
           return fail(
-            "Stairs / Escalator must be built next to a corridor or lobby.",
-            "手扶梯／樓梯必須建在走廊或大廳旁。",
+            tool === "escalator"
+              ? "Mall Escalator must be built next to a corridor or lobby."
+              : "Stairs must be built next to a corridor or lobby.",
+            tool === "escalator"
+              ? "商場手扶梯必須建在走廊或大廳旁。"
+              : "樓梯必須建在走廊或大廳旁。",
           );
         }
-        // The matching tile on floor + 1 must be empty OR another vertically stacked stair!
+        // Matching tiles on floor + 1 must be empty OR vertically stacked same vertical-link type!
         const maxUnlocked = getMaxUnlockedFloor(s.stars, s.sandboxMode);
         if (floor + 1 > maxUnlocked) {
           return fail(
-            `Cannot open a stairwell above unlocked ${maxUnlocked}F.`,
-            `無法在已解鎖的 ${maxUnlocked}F 以上開設樓梯口。`,
+            `Cannot open a vertical link above unlocked ${maxUnlocked}F.`,
+            `無法在已解鎖的 ${maxUnlocked}F 以上開設通道。`,
           );
         }
         const blockedAbove =
           s.rooms.some(
             (r) =>
               r.floor === floor + 1 &&
-              r.type !== "stairs" &&
-              overlaps({ col, row, width: 1, depth: 1 }, r),
+              r.type !== tool &&
+              overlaps({ col, row, width, depth }, r),
           ) ||
           s.lifts.some(
             (l) =>
               floor + 1 >= l.minFloor &&
               floor + 1 <= l.maxFloor &&
-              l.col === col &&
-              l.row === row,
+              overlaps({ col, row, width, depth }, { ...l, width: 1, depth: 1 }),
           );
         if (blockedAbove) {
           return fail(
-            "The tile on the floor above must be empty (or another stair) for the rising stairwell.",
-            "正上方樓層的同格位必須保持空位或為垂直堆疊的樓梯。",
+            tool === "escalator"
+              ? "The 2×1 space on the floor above must be empty (or another stacked escalator)."
+              : "The tile on the floor above must be empty (or another stair) for the rising stairwell.",
+            tool === "escalator"
+              ? "正上方樓層的 2×1 格位必須保持空位或為垂直堆疊的手扶梯。"
+              : "正上方樓層的同格位必須保持空位或為垂直堆疊的樓梯。",
           );
         }
       }
@@ -924,6 +1009,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           s.rooms.find(
             (r) =>
               (r.type === "stairs" ||
+                r.type === "escalator" ||
                 r.type === "car_ramp" ||
                 (r.heightFloors ?? ROOM_DEFS[r.type].heightFloors ?? 1) >= 2) &&
               r.floor === floor - 1 &&

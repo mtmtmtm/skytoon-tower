@@ -5228,21 +5228,21 @@ function TowerStructureSlabs({
   const glassMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: "#9cc9e6",
+        color: "#60a5fa",
         emissive: "#fbbf24",
         emissiveIntensity: 0,
         transparent: true,
-        opacity: 0.22,
-        roughness: 0.05,
-        metalness: 0.35,
+        opacity: 0.14,
+        roughness: 0.08,
+        metalness: 0.2,
         depthWrite: false,
       }),
     [],
   );
   useEffect(() => {
-    glassMat.color.set(nightGlow > 0.4 ? "#f6d9a2" : "#9cc9e6");
+    glassMat.color.set(nightGlow > 0.4 ? "#f6d9a2" : "#60a5fa");
     glassMat.emissiveIntensity = nightGlow * 0.52;
-    glassMat.opacity = 0.2 + nightGlow * 0.1;
+    glassMat.opacity = 0.13 + nightGlow * 0.11;
   }, [glassMat, nightGlow]);
   useEffect(
     () => () => {

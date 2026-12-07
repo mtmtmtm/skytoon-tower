@@ -154,7 +154,7 @@ function SceneAtmosphere() {
   const fogRef = useRef<THREE.Fog | null>(null);
 
   useEffect(() => {
-    const fog = new THREE.Fog("#c7e3f6", 86, 300);
+    const fog = new THREE.Fog("#c7e3f6", 360, 780);
     scene.fog = fog;
     scene.background = bgColorRef.current;
     fogRef.current = fog;
@@ -210,7 +210,11 @@ function SceneAtmosphere() {
         .lerp(_gradeColor.set(sky.fogColor), 0.5)
         .lerp(g.fog, g.fogAmt * dayWeight)
         .lerp(RAIN_FOG, g.rain * 0.5);
-      fogRef.current.near = 86 - g.rain * 34;
+      // Keep the entire tower 100% haze-free at any zoom (even Full Building View & 2D Front View on 40F skyscrapers!)
+      const camDist = camera.position.length();
+      const nearDist = Math.max(360, camDist + 220 - g.rain * 40);
+      fogRef.current.near = nearDist;
+      fogRef.current.far = nearDist + 420;
     }
 
     // Gradient sky dome follows the camera so it always fills the view (single draw call)
@@ -302,11 +306,11 @@ function SceneAtmosphere() {
         shadow-bias={-0.0006}
         shadow-normalBias={0.04}
         shadow-camera-near={5}
-        shadow-camera-far={150}
-        shadow-camera-left={-38}
-        shadow-camera-right={38}
-        shadow-camera-top={54}
-        shadow-camera-bottom={-22}
+        shadow-camera-far={220}
+        shadow-camera-left={-55}
+        shadow-camera-right={55}
+        shadow-camera-top={95}
+        shadow-camera-bottom={-24}
       />
       <directionalLight
         ref={fillLightRef}
@@ -505,7 +509,7 @@ function CameraRig() {
       enablePan={!(shiftHeld && (activeTool === "corridor" || activeTool === "lobby"))}
       target={CAMERA_PRESETS.iso_right.target}
       minDistance={12}
-      maxDistance={320}
+      maxDistance={480}
       minPolarAngle={0}
       maxPolarAngle={Math.PI / 2}
       onStart={() => {
@@ -979,13 +983,13 @@ export function TowerScene() {
           position: CAMERA_PRESETS.iso_right.pos,
           fov: 35,
           near: 0.5,
-          far: 480,
+          far: 1200,
         }}
         gl={{
           antialias: !isCompactMobile,
           powerPreference: "high-performance",
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.06,
+          toneMappingExposure: 1.0,
         }}
         onPointerMissed={() => {
           if (activeTool === "select") {

@@ -420,14 +420,14 @@ interface CloudSpec {
 }
 
 const CLOUDS: CloudSpec[] = [
-  { x: -34, y: 34, z: -18, scale: 1.35, speed: 0.42 },
-  { x: -12, y: 39, z: -22, scale: 1.6, speed: 0.34 },
-  { x: 14, y: 36, z: -19, scale: 1.25, speed: 0.48 },
-  { x: 34, y: 41, z: -24, scale: 1.5, speed: 0.31 },
-  { x: -24, y: 30, z: 16, scale: 0.95, speed: 0.55 },
-  { x: 24, y: 32, z: 14, scale: 1.05, speed: 0.46 },
-  { x: -48, y: 44, z: -40, scale: 2.1, speed: 0.22 },
-  { x: 46, y: 47, z: -44, scale: 2.3, speed: 0.2 },
+  { x: -115, y: 98, z: -108, scale: 2.1, speed: 0.42 },
+  { x: -55, y: 112, z: -124, scale: 2.4, speed: 0.34 },
+  { x: 18, y: 104, z: -116, scale: 2.0, speed: 0.48 },
+  { x: 82, y: 118, z: -132, scale: 2.3, speed: 0.31 },
+  { x: -86, y: 106, z: -146, scale: 2.6, speed: 0.36 },
+  { x: 54, y: 96, z: -104, scale: 1.9, speed: 0.46 },
+  { x: -132, y: 124, z: -158, scale: 2.9, speed: 0.22 },
+  { x: 128, y: 128, z: -162, scale: 3.1, speed: 0.2 },
 ];
 
 // Puff offsets inside a cloud: flattened base layer + rounded crown
@@ -683,7 +683,7 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
       for (let i = 0; i < CLOUDS.length; i++) {
         const c = CLOUDS[i];
         let x = cloudXRef.current[i] + c.speed * dt;
-        if (x > 62) x = -62;
+        if (x > 165) x = -165;
         cloudXRef.current[i] = x;
         const bob = Math.sin(clock.getElapsedTime() * 0.25 + i) * 0.25;
         for (const puff of CLOUD_PUFFS) {

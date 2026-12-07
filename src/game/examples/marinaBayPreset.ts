@@ -101,8 +101,9 @@ export function createMarinaBayTowerState(): PresetTowerState {
   // ---------------------------------------------------------------------------
   for (let f = LOWEST; f <= TOP; f++) {
     const walk: RoomType = f === 0 || f === 5 ? "lobby" : "corridor";
-    run(walk, f, 2, 0, 13);
-    run(walk, f, 4, 0, 13);
+    const spineEnd = f < 0 ? 9 : 13;
+    run(walk, f, 2, 0, spineEnd);
+    run(walk, f, 4, 0, spineEnd);
     if (f >= 0) {
       run(walk, f, 7, 0, f === TOP ? 9 : 13);
       many(walk, f, block2x2(6, 5));
@@ -113,50 +114,42 @@ export function createMarinaBayTowerState(): PresetTowerState {
   }
 
   // ---------------------------------------------------------------------------
-  // B2 — Bayfront Metro, security, car ramp & lower car park
+  // B2 — Bayfront 4×10×2 Subway Station (B2–B1 East Wing), security, car ramp & lower car park
   // ---------------------------------------------------------------------------
-  add("metro", -2, 0, 0);
-  for (const c of [4, 6, 8, 10, 12]) add("security", -2, c, 0);
+  add("metro", -2, 10, 0);
+  for (const c of [0, 2, 4, 6, 8]) add("security", -2, c, 0);
   add("toilet", -2, 0, 3);
-  many("corridor", -2, [[2, 3], [4, 3], [12, 3], [13, 3]]);
-  add("housekeeping", -2, 10, 3);
+  many("corridor", -2, [[2, 3], [4, 3]]);
   add("security", -2, 0, 5);
   add("security", -2, 2, 5);
-  run("road", -2, 5, 4, 13);
-  run("carpark", -2, 6, 4, 8);
-  add("road", -2, 9, 6); // low approach of the east-facing ramp at (10, 6)
-  add("carpark", -2, 12, 6);
-  add("car_ramp", -2, 10, 6, undefined, 0); // B1 (10..11, 6) stays empty; high exit is B1 (12, 6)
-  many("road", -2, [[13, 6], [13, 7]]);
-  run("carpark", -2, 7, 0, 12);
-  run("road", -2, 8, 0, 13);
-  run("carpark", -2, 9, 0, 13);
+  run("road", -2, 5, 4, 9);
+  add("road", -2, 4, 6);
+  add("road", -2, 5, 6); // low approach of the east-facing ramp at (6, 6)
+  add("car_ramp", -2, 6, 6, undefined, 0); // B1 (6..7, 6) stays empty; high exit is B1 (8, 6)
+  many("road", -2, [[9, 6], [9, 7]]);
+  run("carpark", -2, 7, 0, 8);
+  run("road", -2, 8, 0, 9);
+  run("carpark", -2, 9, 0, 9);
 
   // ---------------------------------------------------------------------------
-  // B1 — Car Park IN/OUT, parking bays & security
+  // B1 — Car Park IN/OUT, parking bays & security (cols 10..13 = Subway Concourse!)
   // ---------------------------------------------------------------------------
-  for (const c of [0, 2, 6, 8, 12]) add("security", -1, c, 0);
-  add("security", -1, 4, 0);
-  add("security", -1, 10, 0);
+  for (const c of [0, 2, 4, 6, 8]) add("security", -1, c, 0);
   add("toilet", -1, 0, 3);
-  many("corridor", -1, [[2, 3], [12, 3], [13, 3]]);
-  add("housekeeping", -1, 10, 3);
-  run("road", -1, 5, 0, 13); // (0, 5) = Car Park IN
+  many("corridor", -1, [[2, 3]]);
+  run("road", -1, 5, 0, 9); // (0, 5) = Car Park IN
   add("road", -1, 0, 6); // (0, 6) = Car Park OUT
   add("carpark", -1, 1, 6);
   add("carpark", -1, 2, 6);
   add("carpark", -1, 3, 6);
-  add("carpark", -1, 0, 7);
-  add("carpark", -1, 1, 7);
-  add("carpark", -1, 2, 7);
-  add("carpark", -1, 3, 7);
-  run("carpark", -1, 6, 4, 9);
-  add("road", -1, 12, 6); // high exit of the east-facing B2 ramp
-  // (10..11, 6) stays open above the B2 car ramp
-  many("road", -1, [[13, 6], [13, 7]]);
-  run("carpark", -1, 7, 4, 12);
-  run("road", -1, 8, 0, 13);
-  run("carpark", -1, 9, 0, 13);
+  add("carpark", -1, 4, 6);
+  add("carpark", -1, 5, 6);
+  add("road", -1, 8, 6); // high exit of the east-facing B2 ramp
+  // (6..7, 6) stays open above the B2 car ramp
+  many("road", -1, [[9, 6], [9, 7]]);
+  run("carpark", -1, 7, 0, 8);
+  run("road", -1, 8, 0, 9);
+  run("carpark", -1, 9, 0, 9);
 
   // ---------------------------------------------------------------------------
   // 0F — Grand Marina Atrium, Luxury Shoppes & indoor garden promenade

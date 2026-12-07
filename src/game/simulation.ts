@@ -45,6 +45,7 @@ import {
   doesLiftServeFloor,
   getLiftDoorCell,
   getLiftServedFloors,
+  getMetroConcourseDoor,
   getNextQueueStep,
   getQueuePositions,
   getSkyLobbyFloors,
@@ -310,7 +311,9 @@ export function computeFloorFootfall(
   const peopleByFloor = new Map<number, number>();
   const activeRoomsByFloor = new Map<number, number>();
   const hasLobbyFloor = new Set<number>();
-  const hasMetroFloor = new Set<number>();
+  const hasMetroPlatformFloor = new Set<number>();
+  const hasMetroConcourseFloor = new Set<number>();
+  let connectedMetroCount = 0;
   const stairsTouchingByFloor = new Map<number, number>();
 
   for (let i = 0; i < people.length; i++) {
@@ -322,7 +325,12 @@ export function computeFloorFootfall(
     floors.add(r.floor);
     if (!r.connected) continue;
     if (r.type === "lobby") hasLobbyFloor.add(r.floor);
-    if (r.type === "metro") hasMetroFloor.add(r.floor);
+    if (r.type === "metro" && !r.brokenDown) {
+      connectedMetroCount++;
+      hasMetroPlatformFloor.add(r.floor);
+      hasMetroConcourseFloor.add(r.floor + 1);
+      floors.add(r.floor + 1);
+    }
     if (r.type === "stairs") {
       stairsTouchingByFloor.set(r.floor, (stairsTouchingByFloor.get(r.floor) ?? 0) + 1);
       stairsTouchingByFloor.set(r.floor + 1, (stairsTouchingByFloor.get(r.floor + 1) ?? 0) + 1);
@@ -343,7 +351,14 @@ export function computeFloorFootfall(
     let score = peopleOnFloor * 14 + activeRooms * 7 + servingLifts * 7 + stairsTouching * 6;
     if (f === 0) score += 36; // Natural ground-floor street foot traffic
     if (hasLobbyFloor.has(f) && f > 0) score += 20; // Sky lobby transfer footfall
-    if (hasMetroFloor.has(f)) score += 28;
+    // 2-level Subway Station brings massive footfall across B2 platform, B1 concourse, and lower retail floors!
+    if (hasMetroPlatformFloor.has(f)) score += 60;
+    if (hasMetroConcourseFloor.has(f)) score += 72;
+    if (connectedMetroCount > 0) {
+      if (f === 0) score += 48;
+      else if (f === 1) score += 28;
+      else if (f === 2) score += 16;
+    }
     footfall[f] = Math.round(Math.min(100, score));
   }
   return footfall;
@@ -1023,18 +1038,33 @@ export function stepSimulation(
       const parking = car?.parkedRoomId
         ? roomMap.get(car.parkedRoomId)
         : undefined;
-      const lobby = pickBuildingEntrance(rooms, p.col, p.row);
-      const exit = parking ?? lobby;
-      if (!exit) return false;
-      const exitDelta =
-        !parking && exit.type === "door"
-          ? dirToDelta(exit.facing)
-          : { dCol: 0, dRow: parking ? 0 : 1 };
-      destination = {
-        floor: exit.floor,
-        col: getRoomCenterCol(exit) + exitDelta.dCol * 0.42,
-        row: getRoomCenterRow(exit) + exitDelta.dRow * 0.42,
-      };
+      const connectedMetro =
+        !parking && Math.random() < 0.35
+          ? rooms.find((r) => r.type === "metro" && r.connected && !r.brokenDown)
+          : undefined;
+      if (connectedMetro) {
+        const concourseDoor = getMetroConcourseDoor(connectedMetro, rooms);
+        destination = concourseDoor
+          ? { floor: concourseDoor.floor, col: concourseDoor.col, row: concourseDoor.row }
+          : {
+              floor: connectedMetro.floor,
+              col: getRoomCenterCol(connectedMetro),
+              row: getRoomCenterRow(connectedMetro),
+            };
+      } else {
+        const lobby = pickBuildingEntrance(rooms, p.col, p.row);
+        const exit = parking ?? lobby;
+        if (!exit) return false;
+        const exitDelta =
+          !parking && exit.type === "door"
+            ? dirToDelta(exit.facing)
+            : { dCol: 0, dRow: parking ? 0 : 1 };
+        destination = {
+          floor: exit.floor,
+          col: getRoomCenterCol(exit) + exitDelta.dCol * 0.42,
+          row: getRoomCenterRow(exit) + exitDelta.dRow * 0.42,
+        };
+      }
     }
     const route = computeRoute(
       p.floor,
@@ -1167,19 +1197,70 @@ export function stepSimulation(
       if (staff) { people.push(staff); personMap.set(staff.id, staff); break; }
     }
   }
+  // 2-Level Subway Station (4×10×2, B2 Train & Platform + B1 Concourse):
+  // Frequent train arrivals flood the tower with massive commuter & shopper footfall!
+  const metroArrivalRate =
+    (timeMinutes >= 420 && timeMinutes < 570) ||
+    (timeMinutes >= 720 && timeMinutes < 810) ||
+    (timeMinutes >= 1020 && timeMinutes < 1230)
+      ? 0.08 // Peak commuter rush trains (~every 12-13s)
+      : timeMinutes >= 570 && timeMinutes < 1320
+        ? 0.048 // Regular daytime service
+        : 0.012; // Occasional late-night train
   for (const metro of rooms.filter((r) => r.type === "metro" && r.connected && !r.brokenDown && r.floor === -2)) {
-    if ((metro.metroTrainTimer ?? 0) > 0 || Math.random() >= 0.015 * dt) continue;
-    metro.metroTrainTimer = 6;
+    if ((metro.metroTrainTimer ?? 0) > 0 || Math.random() >= metroArrivalRate * dt) continue;
+    metro.metroTrainTimer = 7.5;
     const fare = Math.round(ROOM_DEFS.metro.baseRentOrFee * roomRevenueMultiplier(metro, techs));
     funds += fare;
     metro.dailyRevenue += fare;
-    lastSoundEvent = createSoundEvent("metro_arrive"); pushVisualEffect("metro", metro.floor, metro.col, metro.row, "METRO!");
-    const destinations = rooms.filter((r) => r.connected && !r.vacant && ["mall", "foodcourt", "cinema", "museum", "commercial", "hotel_restaurant", "gym", "pool", "conference"].includes(r.type));
-    const count = 4 + Math.floor(Math.random() * 3);
-    for (let i = 0; i < count && destinations.length; i++) {
-      const dest = destinations[Math.floor(Math.random() * destinations.length)];
-      const guest = makePerson("shopper", { floor: metro.floor, col: getRoomCenterCol(metro), row: getRoomCenterRow(metro) }, dest, rooms, lifts, null, queuePressure);
-      if (guest) { people.push(guest); personMap.set(guest.id, guest); }
+    lastSoundEvent = createSoundEvent("metro_arrive");
+    pushVisualEffect("metro", metro.floor + 1, getRoomCenterCol(metro), getRoomCenterRow(metro), "SUBWAY!");
+    const destinations = rooms.filter(
+      (r) =>
+        r.connected &&
+        !r.vacant &&
+        !r.onFire &&
+        !r.brokenDown &&
+        [
+          "mall",
+          "foodcourt",
+          "cinema",
+          "museum",
+          "commercial",
+          "hotel_restaurant",
+          "gym",
+          "pool",
+          "conference",
+          "arcade",
+          "ski",
+          "sport_center",
+          "kid_center",
+          "hotel_counter",
+        ].includes(r.type) &&
+        (destCountByRoom.get(r.id) ?? 0) < r.capacity,
+    );
+    // Passengers exit from the upper B1 Concourse when connected on B1, or fallback to B2 platform!
+    const concourseDoor = getMetroConcourseDoor(metro, rooms);
+    const exitPoint = concourseDoor
+      ? { floor: concourseDoor.floor, col: concourseDoor.col, row: concourseDoor.row }
+      : { floor: metro.floor, col: getRoomCenterCol(metro), row: getRoomCenterRow(metro) };
+    const isMorningPeak = timeMinutes >= 435 && timeMinutes < 570;
+    const baseSurge = isMorningPeak ? 20 : timeMinutes >= 570 && timeMinutes < 1230 ? 18 : 8;
+    const surgeCount = Math.min(
+      MAX_ACTIVE_PEOPLE - people.length,
+      baseSurge + Math.floor(Math.random() * 10),
+    );
+    const officeDests = destinations.filter((r) => r.type === "commercial");
+    for (let i = 0; i < surgeCount && destinations.length > 0; i++) {
+      const pool =
+        isMorningPeak && officeDests.length > 0 && Math.random() < 0.6
+          ? officeDests
+          : destinations;
+      const dest = pool[Math.floor(Math.random() * pool.length)];
+      if ((destCountByRoom.get(dest.id) ?? 0) >= dest.capacity) continue;
+      const role: PersonRole = dest.type === "commercial" ? "worker" : "shopper";
+      const guest = makePerson(role, exitPoint, dest, rooms, lifts, null, queuePressure);
+      if (guest) trackAddedPerson(guest);
     }
   }
   if (stars >= 5 && isWeekendDay(day) && Math.random() < 0.008 * dt) {

@@ -99,60 +99,58 @@ export function createTokyoStationTowerState(): PresetTowerState {
     liftHigh2,
   ]);
 
-  // East-West Concourse / Corridor Spine on row 4 for every floor B2..9F
+  // East-West Concourse / Corridor Spine on row 4 for every floor B2..9F (B2–B1 meets 4×10×2 Subway at col 10)
   for (let f = -2; f <= 9; f++) {
     const spineType: RoomType = f === 0 || f === 5 ? "lobby" : "corridor";
-    for (let c = 0; c <= 13; c++) {
+    const spineEnd = f < 0 ? 9 : 13;
+    for (let c = 0; c <= spineEnd; c++) {
       rooms.push(makeRoom(spineType, f, c, 4));
     }
   }
 
-  // ==================== B2 (-2): Shinkansen/Marunouchi Metro Hub & Lower Parking ====================
+  // ==================== B2 (-2): Shinkansen/Marunouchi 4×10×2 Subway Station (B2–B1) & Lower Parking ====================
   rooms.push(
-    makeRoom("metro", -2, 0, 2), // col 0..3, row 2..3
-    makeRoom("security", -2, 9, 2), // col 9..10, row 2..3
-    makeRoom("security", -2, 11, 2), // col 11..12, row 2..3
+    makeRoom("metro", -2, 10, 0), // col 10..13, row 0..9, B2 Platform + B1 Concourse!
+    makeRoom("security", -2, 0, 2), // col 0..1, row 2..3
+    makeRoom("security", -2, 2, 2), // col 2..3, row 2..3
     makeRoom("security", -2, 0, 5), // col 0..1, row 5..6 (opens north onto row 4)
     makeRoom("corridor", -2, 2, 5),
     makeRoom("corridor", -2, 2, 6),
     makeRoom("corridor", -2, 2, 7),
     makeRoom("security", -2, 0, 7), // col 0..1, row 7..8 (touches col 2 service corridor)
-    makeRoom("car_ramp", -2, 8, 5, 0), // east climb: B2 (7,5) -> B1 (10,5); B1 (8..9,5) stays clear
-    makeRoom("stairs", -2, 13, 5, 2), // col 13, row 5 facing North onto (13,4); leaves B1 (13,5) clear!
+    makeRoom("car_ramp", -2, 6, 5, 0), // east climb: B2 (5,5) -> B1 (8,5); B1 (6..7,5) stays clear
+    makeRoom("stairs", -2, 9, 5, 2), // col 9, row 5 facing North onto (9,4); leaves B1 (9,5) clear!
   );
-  for (const rc of [3, 4, 5, 6, 7, 10, 11, 12]) {
+  for (const rc of [3, 4, 5, 8]) {
     rooms.push(makeRoom("road", -2, rc, 5));
   }
-  for (const rc of [7, 8, 9, 10]) {
+  for (const rc of [5, 6, 7, 8]) {
     rooms.push(makeRoom("road", -2, rc, 6));
   }
-  for (const rc of [3, 4, 5, 6, 11, 12]) {
+  for (const rc of [3, 4]) {
     rooms.push(makeRoom("carpark", -2, rc, 6));
   }
-  for (const rc of [7, 8, 9, 10]) {
+  for (const rc of [5, 6, 7, 8]) {
     rooms.push(makeRoom("carpark", -2, rc, 7));
   }
 
-  // ==================== B1 (-1): Car Park IN (0,5), OUT (0,6), bays & security ====================
+  // ==================== B1 (-1): Car Park IN (0,5), OUT (0,6), bays & security (cols 10..13 = Subway Concourse!) ====================
   rooms.push(
     makeRoom("security", -1, 0, 2), // col 0..1, row 2..3
-    makeRoom("security", -1, 2, 2), // col 2..3, row 2..3
-    makeRoom("security", -1, 9, 2), // col 9..10, row 2..3
-    makeRoom("toilet", -1, 11, 3), // col 11..12, row 3
-    makeRoom("stairs", -1, 12, 5, 2), // col 12, row 5 facing North; leaves 0F (12,5) clear!
+    makeRoom("toilet", -1, 2, 3), // col 2..3, row 3 (opens onto row 4 corridor, clear of lifts at cols 5..8!)
   );
-  // Row 5 reaches the ramp high exit at (10,5). Row 6 bridges the empty cells above the ramp.
-  for (const rc of [0, 1, 2, 3, 4, 5, 6, 7, 10, 11]) {
+  // Row 5 reaches the ramp high exit at (8,5). Row 6 bridges the empty cells above the ramp.
+  for (const rc of [0, 1, 2, 3, 4, 5, 8]) {
     rooms.push(makeRoom("road", -1, rc, 5));
   }
   rooms.push(makeRoom("road", -1, 0, 6));
-  for (const rc of [7, 8, 9, 10]) {
+  for (const rc of [5, 6, 7, 8]) {
     rooms.push(makeRoom("road", -1, rc, 6));
   }
-  for (const rc of [1, 2, 3, 4, 5, 6, 11]) {
+  for (const rc of [1, 2, 3, 4]) {
     rooms.push(makeRoom("carpark", -1, rc, 6));
   }
-  for (const rc of [0, 7, 8, 9, 10]) {
+  for (const rc of [0, 5, 6, 7, 8]) {
     rooms.push(makeRoom("carpark", -1, rc, 7));
   }
 

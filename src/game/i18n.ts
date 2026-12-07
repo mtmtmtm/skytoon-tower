@@ -379,7 +379,7 @@ const DICT = {
     // Classic SimTower Facilities, Calendar, Fires & Housekeeping
     toolHousekeeping: "Housekeeping",
     toolMedical: "Medical",
-    toolMetro: "Metro B2",
+    toolMetro: "Subway B2–B1",
     toolCathedral: "Cathedral",
     toolLiftService: "Service Lift",
     tagMedicalCare: "Medical Care +8%",

@@ -11,7 +11,7 @@ export function createHkIfcTowerState(): PresetTowerState {
     makeLiftShaft("standard", 3, 3, -2, 9),
     makeLiftShaft("express", 5, 3, -2, 9),
     makeLiftShaft("standard", 10, 3, 0, 9),
-    makeLiftShaft("service", 12, 3, -2, 9),
+    makeLiftShaft("service", 12, 3, 0, 9),
   ]);
   const rooms: RoomInstance[] = [];
   const occupied = new Set<string>();
@@ -30,26 +30,28 @@ export function createHkIfcTowerState(): PresetTowerState {
     room.variant = variant;
     rooms.push(room);
   };
-  // Reserve the double-height cinema and ramp before building the walkways.
+  // Reserve the 2-level 4×10×2 Airport Express Subway Station (B2–B1 East wing), cinema, and car ramp first.
+  add("metro", -2, 10, 0);
   add("cinema", 1, 0, 1);
   add("car_ramp", -2, 6, 5);
-  // Each floor has a continuous east-west pedestrian spine in front of the lift doors.
+  // Each floor has a continuous east-west pedestrian spine in front of the lift doors (meeting B2–B1 Subway at col 10).
   for (let f = -2; f <= 9; f++) {
-    for (let c = 0; c < 14; c++) add(f < 0 ? "corridor" : f === 0 || f === 5 ? "lobby" : "corridor", f, c, 4);
+    const maxCol = f < 0 ? 10 : 14;
+    for (let c = 0; c < maxCol; c++) add(f < 0 ? "corridor" : f === 0 || f === 5 ? "lobby" : "corridor", f, c, 4);
   }
   add("corridor", 1, 0, 3);
-  for (let f = -2; f <= 8; f++) { add(f < 0 ? "corridor" : f === 0 || f === 5 ? "lobby" : "corridor", f, 13, 2); add(f < 0 ? "corridor" : f === 0 || f === 5 ? "lobby" : "corridor", f, 13, 3); }
-  for (let c = 0; c < 14; c++) {
+  for (let f = 0; f <= 8; f++) { add(f === 0 || f === 5 ? "lobby" : "corridor", f, 13, 2); add(f === 0 || f === 5 ? "lobby" : "corridor", f, 13, 3); }
+  for (let c = 0; c < 10; c++) {
     if (c !== 6 && c !== 7) add("road", -1, c, 5);
     if (c !== 6 && c !== 7) add("road", -2, c, 5);
   }
-  for (let c = 0; c < 14; c++) {
+  for (let c = 0; c < 10; c++) {
     add("road", -1, c, 6);
     add("road", -2, c, 6);
   }
-  for (const f of [-2, -1]) for (const c of [0, 2, 4, 6, 8, 10, 12]) add("carpark", f, c, 7);
-  add("metro", -2, 0, 1); add("corridor", -2, 0, 3); add("security", -2, 7, 2); add("security", -2, 11, 1);
-  add("security", -1, 0, 2); add("security", -1, 7, 2); add("security", -1, 11, 1);
+  for (const f of [-2, -1]) for (const c of [0, 2, 4, 6, 8]) add("carpark", f, c, 7);
+  add("security", -2, 0, 2); add("security", -2, 7, 2);
+  add("security", -1, 0, 2); add("security", -1, 7, 2);
   add("mall", 0, 0, 2, 0); add("mall", 0, 7, 2, 1); add("hotel_counter", 0, 11, 2);
   add("stairs", 0, 6, 5); add("stairs", 0, 11, 5);
   for (const c of [3,4,5,7,8,9,10]) add("garden", 0, c, 5);

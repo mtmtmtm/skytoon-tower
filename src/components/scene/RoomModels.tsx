@@ -25,7 +25,7 @@ import type {
   RoomInstance,
   RoomType,
 } from "@/game/types";
-import { getLiftDoorCell, getRoomDoor, getStairUpperLanding } from "@/game/pathfinding";
+import { getLiftDoorCell, getMetroConcourseDoor, getRoomDoor, getStairUpperLanding } from "@/game/pathfinding";
 import { getMainEntranceLobby } from "@/game/simulation";
 import { useGameStore } from "@/store/useGameStore";
 import {
@@ -1503,18 +1503,20 @@ const RoomMesh = React.memo(function RoomMesh({
     }
     if (room.type === "metro" && metroTrainRef.current) {
       const timer = room.metroTrainTimer ?? 0;
+      const travelSpan = Math.max(1.55, Math.max(w, d) * 0.24);
       if (timer > 0) {
         metroTrainRef.current.visible = true;
-        // Glide smoothly into platform center when arriving, and accelerate smoothly out during final 1.2s
-        const targetX = timer < 1.2 ? 1.55 : 0;
-        const speed = timer < 1.2 ? 3.2 : 4.2;
+        // Glide smoothly into platform center when arriving, hold docked at PSDs, then accelerate smoothly out during final 1.4s
+        const targetX = timer < 1.4 ? travelSpan : 0;
+        const speed = timer < 1.4 ? 2.6 : 3.6;
         metroTrainXRef.current += (targetX - metroTrainXRef.current) * Math.min(1, dt * speed);
         metroTrainRef.current.position.x = metroTrainXRef.current;
-        const edgeFade = Math.max(0.28, 1 - Math.abs(metroTrainXRef.current) * 0.42);
+        const normOffset = Math.min(1, Math.abs(metroTrainXRef.current) / travelSpan);
+        const edgeFade = Math.max(0.28, 1 - normOffset * 0.62);
         metroTrainRef.current.scale.set(edgeFade, 1, 1);
       } else {
         metroTrainRef.current.visible = false;
-        metroTrainXRef.current = -1.55;
+        metroTrainXRef.current = -travelSpan;
       }
     }
     if (room.type === "cathedral" && cathedralBellRef.current) {
@@ -3791,195 +3793,409 @@ const RoomMesh = React.memo(function RoomMesh({
             </group>
           )}
 
-          {/* METRO STATION (4x2, B2): recessed track trench, steel rails & wooden ties, yellow safety edge, turnstiles, glowing METRO sign & animated 3-car Subway Train! */}
-          {room.type === "metro" && (
-            <group>
-              {/* Recessed dark track gravel trench along back (-Z) */}
-              <mesh position={[0, 0.125, -innerD * 0.26]} material={getToonMaterial("#0f172a")}>
-                <boxGeometry args={[innerW - 0.3, 0.04, innerD * 0.44]} />
-              </mesh>
-              {/* Wooden railway ties across the trench */}
-              {Array.from({ length: 12 }).map((_, idx) => {
-                const tx = ((idx - 5.5) / 11) * (innerW - 0.8);
-                return (
-                  <mesh
-                    key={`tie-${idx}`}
-                    position={[tx, 0.155, -innerD * 0.26]}
-                    material={getToonMaterial("#78350f")}
-                  >
-                    <boxGeometry args={[0.24, 0.04, 1.18]} />
-                  </mesh>
-                );
-              })}
-              {/* Twin gleaming steel rails */}
-              {[-innerD * 0.34, -innerD * 0.18].map((rz, idx) => (
-                <mesh key={`rail-${idx}`} position={[0, 0.19, rz]} material={getToonMaterial("#cbd5e1")}>
-                  <boxGeometry args={[innerW - 0.34, 0.06, 0.08]} />
+          {/* 2-LEVEL SUBWAY STATION (4×10×2, B2–B1):
+              - Lower Floor (B2): Full-length recessed railway track, 5-car animated express train, raised platform, glass platform screen doors (PSDs), benches, and twin escalators climbing to B1!
+              - Upper Floor (B1): Grand Concourse mezzanine with central open atrium overlooking the train below, ticket turnstiles, ticket vending machines, info kiosk & wayfinding signs! */}
+          {room.type === "metro" && (() => {
+            const stationLen = Math.max(innerW, innerD);
+            const stationWid = Math.min(innerW, innerD);
+            const rotateAlongDepth = innerD > innerW;
+            const showUpperConcourse = isDouble && !(cutawayEnabled && isActiveSlice);
+            const isFullScale = stationLen >= TILE_SIZE * 6;
+            const tieCount = isFullScale ? 26 : 12;
+            const carOffsets = isFullScale ? [-7.2, -3.6, 0, 3.6, 7.2] : [-2.35, 0, 2.35];
+            const carLen = isFullScale ? 3.25 : 2.12;
+            const trackZ = -stationWid * 0.25;
+            const platformZ = stationWid * 0.23;
+            const platformW = stationWid * 0.5;
+            const trackW = stationWid * 0.44;
+            const concourseY = FLOOR_HEIGHT;
+            const atriumHalfL = stationLen * 0.24;
+            const sideDeckLen = Math.max(0.8, (stationLen - 0.32 - atriumHalfL * 2) / 2);
+            const sideDeckX = atriumHalfL + sideDeckLen / 2;
+
+            return (
+              <group rotation={[0, rotateAlongDepth ? Math.PI / 2 : 0, 0]}>
+                {/* ==================== LOWER FLOOR (B2): TRAIN & PLATFORM ==================== */}
+                {/* Recessed dark track ballast trench along back (-Z) */}
+                <mesh position={[0, 0.125, trackZ]} material={getToonMaterial("#0f172a")}>
+                  <boxGeometry args={[stationLen - 0.28, 0.04, trackW]} />
                 </mesh>
-              ))}
+                {/* Wooden railway ties */}
+                {Array.from({ length: tieCount }).map((_, idx) => {
+                  const tx = ((idx - (tieCount - 1) / 2) / Math.max(1, tieCount - 1)) * (stationLen - 0.9);
+                  return (
+                    <mesh
+                      key={`tie-${idx}`}
+                      position={[tx, 0.155, trackZ]}
+                      material={getToonMaterial("#78350f")}
+                    >
+                      <boxGeometry args={[0.24, 0.04, Math.min(1.5, trackW * 0.72)]} />
+                    </mesh>
+                  );
+                })}
+                {/* Twin gleaming steel rails */}
+                {[trackZ - trackW * 0.2, trackZ + trackW * 0.2].map((rz, idx) => (
+                  <mesh key={`rail-${idx}`} position={[0, 0.19, rz]} material={getToonMaterial("#cbd5e1")}>
+                    <boxGeometry args={[stationLen - 0.32, 0.06, 0.09]} />
+                  </mesh>
+                ))}
+                {/* Dark Subway Tunnel Portals with yellow hazard headers at BOTH ends */}
+                {[-stationLen / 2 + 0.18, stationLen / 2 - 0.18].map((tx, idx) => (
+                  <group key={`portal-${idx}`} position={[tx, 1.05, trackZ]}>
+                    <mesh material={getToonMaterial("#020617")}>
+                      <boxGeometry args={[0.1, 1.82, Math.min(2.6, trackW * 0.88)]} />
+                    </mesh>
+                    <mesh position={[0, 0.96, 0]} material={getToonMaterial("#facc15")}>
+                      <boxGeometry args={[0.14, 0.14, Math.min(2.75, trackW * 0.94)]} />
+                    </mesh>
+                  </group>
+                ))}
 
-              {/* Dark Tunnel Portals framed on left & right walls over the track */}
-              {[-innerW / 2 + 0.19, innerW / 2 - 0.19].map((tx, idx) => (
-                <group key={`portal-${idx}`} position={[tx, 0.82, -innerD * 0.26]}>
-                  <mesh material={getToonMaterial("#020617")}>
-                    <boxGeometry args={[0.08, 1.32, 1.38]} />
-                  </mesh>
-                  <mesh position={[0, 0.68, 0]} material={getToonMaterial("#facc15")}>
-                    <boxGeometry args={[0.12, 0.1, 1.48]} />
-                  </mesh>
-                </group>
-              ))}
-
-              {/* Raised Boarding Platform along front (+Z) with bold yellow tactile safety stripe */}
-              <mesh
-                position={[0, 0.22, innerD * 0.22]}
-                receiveShadow
-                castShadow
-                material={getToonMaterial("#475569")}
-              >
-                <boxGeometry args={[innerW - 0.3, 0.22, innerD * 0.5]} />
-              </mesh>
-              <mesh position={[0, 0.338, -innerD * 0.01]} material={getToonMaterial("#facc15")}>
-                <boxGeometry args={[innerW - 0.32, 0.025, 0.24]} />
-              </mesh>
-
-              {/* 3 Ticket Turnstile Gates across the concourse */}
-              {[-innerW * 0.26, 0, innerW * 0.26].map((gx, idx) => (
-                <group key={`gate-${idx}`} position={[gx, 0.33, innerD * 0.26]}>
-                  <mesh position={[-0.34, 0.34, 0]} castShadow material={getToonMaterial("#1e3a8a")}>
-                    <boxGeometry args={[0.18, 0.66, 0.58]} />
-                    <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-                  </mesh>
-                  <mesh position={[0.34, 0.34, 0]} castShadow material={getToonMaterial("#1e3a8a")}>
-                    <boxGeometry args={[0.18, 0.66, 0.58]} />
-                    <Edges color={INK_OUTLINE_COLOR} threshold={15} />
-                  </mesh>
-                  {/* Glowing emerald entry arrow indicator */}
-                  <mesh position={[-0.34, 0.69, 0.18]}>
-                    <boxGeometry args={[0.14, 0.06, 0.14]} />
-                    <meshStandardMaterial
-                      color="#34d399"
-                      emissive="#10b981"
-                      emissiveIntensity={0.95 + nightGlow * 0.4}
-                    />
-                  </mesh>
-                  {/* Red acrylic barrier flaps */}
-                  <mesh position={[-0.14, 0.38, 0]} material={getToonMaterial("#ef4444")}>
-                    <boxGeometry args={[0.24, 0.28, 0.06]} />
-                  </mesh>
-                  <mesh position={[0.14, 0.38, 0]} material={getToonMaterial("#ef4444")}>
-                    <boxGeometry args={[0.24, 0.28, 0.06]} />
-                  </mesh>
-                </group>
-              ))}
-
-              {/* Glowing Blue METRO Illuminated Station Sign on back wall */}
-              <group position={[0, backWallH * 0.74, -innerD / 2 + 0.22]}>
-                <mesh castShadow material={getToonMaterial("#1e3a8a")}>
-                  <boxGeometry args={[2.6, 0.74, 0.14]} />
-                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                {/* Raised B2 Boarding Platform with bold yellow tactile safety stripe */}
+                <mesh
+                  position={[0, 0.24, platformZ]}
+                  receiveShadow
+                  castShadow
+                  material={getToonMaterial("#475569")}
+                >
+                  <boxGeometry args={[stationLen - 0.28, 0.26, platformW]} />
                 </mesh>
-                {metroSignTex && (
-                  <mesh position={[0, 0, 0.08]}>
-                    <planeGeometry args={[2.35, 0.62]} />
-                    <meshBasicMaterial map={metroSignTex} transparent />
-                  </mesh>
-                )}
-                {/* Glowing sky-blue station strip light beneath sign */}
-                <mesh position={[0, -0.44, 0.04]}>
-                  <boxGeometry args={[innerW * 0.78, 0.08, 0.08]} />
-                  <meshStandardMaterial
-                    color="#7dd3fc"
-                    emissive="#38bdf8"
-                    emissiveIntensity={0.85 + nightGlow * 0.65}
-                  />
+                <mesh
+                  position={[0, 0.376, platformZ - platformW / 2 + 0.22]}
+                  material={getToonMaterial("#facc15")}
+                >
+                  <boxGeometry args={[stationLen - 0.34, 0.025, 0.26]} />
                 </mesh>
-              </group>
 
-              {/* Animated Colorful 3-Car Cartoon Subway Train gliding into the B2 platform! */}
-              <group ref={metroTrainRef} position={[0, 0.23, -innerD * 0.26]} visible={false}>
-                {[-2.35, 0, 2.35].map((cx, idx) => (
-                  <group key={`car-${idx}`} position={[cx, 0, 0]}>
-                    {/* Streamlined cobalt-blue & silver subway car body */}
-                    <mesh position={[0, 0.52, 0]} castShadow material={getToonMaterial("#2563eb")}>
-                      <boxGeometry args={[2.12, 0.94, 0.96]} />
+                {/* Glass Platform Screen Doors (PSDs) along platform edge */}
+                {carOffsets.map((px, idx) => (
+                  <group key={`psd-${idx}`} position={[px, 0.37, platformZ - platformW / 2 + 0.08]}>
+                    {/* Left & right vertical stainless pillars */}
+                    {[-carLen * 0.44, carLen * 0.44].map((ox, pIdx) => (
+                      <mesh
+                        key={`p-${pIdx}`}
+                        position={[ox, 0.72, 0]}
+                        material={getToonMaterial("#94a3b8")}
+                      >
+                        <boxGeometry args={[0.12, 1.44, 0.1]} />
+                      </mesh>
+                    ))}
+                    {/* Translucent glass safety panels */}
+                    <mesh position={[0, 0.7, 0]}>
+                      <boxGeometry args={[carLen * 0.8, 1.24, 0.04]} />
+                      <meshStandardMaterial
+                        color="#bae6fd"
+                        transparent
+                        opacity={0.34}
+                        roughness={0.15}
+                        metalness={0.3}
+                      />
+                    </mesh>
+                    {/* Glowing overhead blue/emerald PSD header bar */}
+                    <mesh position={[0, 1.44, 0]} material={getToonMaterial("#1e3a8a")}>
+                      <boxGeometry args={[carLen * 0.96, 0.18, 0.14]} />
+                    </mesh>
+                    <mesh position={[0, 1.44, 0.08]}>
+                      <boxGeometry args={[carLen * 0.72, 0.06, 0.02]} />
+                      <meshStandardMaterial
+                        color={(room.metroTrainTimer ?? 0) > 0 ? "#34d399" : "#38bdf8"}
+                        emissive={(room.metroTrainTimer ?? 0) > 0 ? "#10b981" : "#0284c7"}
+                        emissiveIntensity={0.9 + nightGlow * 0.45}
+                      />
+                    </mesh>
+                  </group>
+                ))}
+
+                {/* Waiting benches along the B2 platform */}
+                {(isFullScale ? [-7.2, -3.2, 3.2, 7.2] : [-1.8, 1.8]).map((bx, idx) => (
+                  <group key={`bench-${idx}`} position={[bx, 0.37, platformZ + platformW * 0.24]}>
+                    <mesh position={[0, 0.24, 0]} castShadow material={getToonMaterial("#1e40af")}>
+                      <boxGeometry args={[1.6, 0.08, 0.48]} />
                       <Edges color={INK_OUTLINE_COLOR} threshold={15} />
                     </mesh>
-                    {/* Crisp silver roof crown + AC pod */}
-                    <mesh position={[0, 1.01, 0]} material={getToonMaterial("#e2e8f0")}>
-                      <boxGeometry args={[2.02, 0.1, 0.84]} />
+                    {[-0.62, 0.62].map((lx, lIdx) => (
+                      <mesh key={`leg-${lIdx}`} position={[lx, 0.11, 0]} material={getToonMaterial("#94a3b8")}>
+                        <boxGeometry args={[0.1, 0.22, 0.42]} />
+                      </mesh>
+                    ))}
+                  </group>
+                ))}
+
+                {/* Illuminated METRO Back-Wall Signage along the B2 track wall */}
+                {(isFullScale ? [-5.6, 0, 5.6] : [0]).map((sx, idx) => (
+                  <group key={`sign-${idx}`} position={[sx, 1.72, -stationWid / 2 + 0.2]}>
+                    <mesh castShadow material={getToonMaterial("#1e3a8a")}>
+                      <boxGeometry args={[2.8, 0.72, 0.14]} />
+                      <Edges color={INK_OUTLINE_COLOR} threshold={15} />
                     </mesh>
-                    <mesh position={[0, 1.09, 0]} material={getToonMaterial("#64748b")}>
-                      <boxGeometry args={[0.76, 0.08, 0.52]} />
+                    {metroSignTex && (
+                      <mesh position={[0, 0, 0.08]}>
+                        <planeGeometry args={[2.5, 0.6]} />
+                        <meshBasicMaterial map={metroSignTex} transparent />
+                      </mesh>
+                    )}
+                    <mesh position={[0, -0.42, 0.04]}>
+                      <boxGeometry args={[3.4, 0.07, 0.08]} />
+                      <meshStandardMaterial
+                        color="#7dd3fc"
+                        emissive="#38bdf8"
+                        emissiveIntensity={0.85 + nightGlow * 0.65}
+                      />
                     </mesh>
-                    {/* Golden-yellow racing stripe along front platform face */}
-                    <mesh position={[0, 0.3, 0.49]} material={getToonMaterial("#facc15")}>
-                      <boxGeometry args={[2.14, 0.14, 0.03]} />
+                  </group>
+                ))}
+
+                {/* Twin Bank of Escalators rising from B2 Platform up to B1 Concourse! */}
+                {isDouble && (
+                  <group position={[0, 0.37, platformZ + platformW * 0.06]}>
+                    {[-1.55, 1.55].map((ex, idx) => {
+                      const slopeAngle = idx === 0 ? 0.56 : -0.56;
+                      return (
+                        <group key={`esc-${idx}`} position={[ex, 1.12, 0]} rotation={[0, 0, slopeAngle]}>
+                          {/* Metallic escalator truss */}
+                          <mesh castShadow material={getToonMaterial("#64748b")}>
+                            <boxGeometry args={[3.9, 0.24, 1.05]} />
+                            <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                          </mesh>
+                          {/* Stepped ribbed escalator treads */}
+                          {Array.from({ length: 10 }).map((_, sIdx) => (
+                            <mesh
+                              key={`step-${sIdx}`}
+                              position={[(sIdx - 4.5) * 0.34, 0.14, 0]}
+                              material={getToonMaterial("#334155")}
+                            >
+                              <boxGeometry args={[0.24, 0.06, 0.86]} />
+                            </mesh>
+                          ))}
+                          {/* Sleek glass balustrades + black rubber moving handrails */}
+                          {[-0.5, 0.5].map((hz, hIdx) => (
+                            <group key={`rail-${hIdx}`} position={[0, 0.42, hz]}>
+                              <mesh>
+                                <boxGeometry args={[3.85, 0.56, 0.05]} />
+                                <meshStandardMaterial color="#bae6fd" transparent opacity={0.42} />
+                              </mesh>
+                              <mesh position={[0, 0.3, 0]} material={getToonMaterial("#0f172a")}>
+                                <boxGeometry args={[3.92, 0.07, 0.09]} />
+                              </mesh>
+                            </group>
+                          ))}
+                        </group>
+                      );
+                    })}
+                  </group>
+                )}
+
+                {/* Animated Multi-Car Express Subway Train gliding into the B2 platform! */}
+                <group ref={metroTrainRef} position={[0, 0.23, trackZ]} visible={false}>
+                  {carOffsets.map((cx, idx) => (
+                    <group key={`car-${idx}`} position={[cx, 0, 0]}>
+                      {/* Streamlined cobalt-blue & silver subway car body */}
+                      <mesh position={[0, 0.62, 0]} castShadow material={getToonMaterial("#2563eb")}>
+                        <boxGeometry args={[carLen, 1.12, 1.32]} />
+                        <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                      </mesh>
+                      {/* Crisp silver roof crown + twin AC pods */}
+                      <mesh position={[0, 1.22, 0]} material={getToonMaterial("#e2e8f0")}>
+                        <boxGeometry args={[carLen - 0.12, 0.12, 1.18]} />
+                      </mesh>
+                      {[-carLen * 0.24, carLen * 0.24].map((acx, aIdx) => (
+                        <mesh key={`ac-${aIdx}`} position={[acx, 1.32, 0]} material={getToonMaterial("#64748b")}>
+                          <boxGeometry args={[0.76, 0.09, 0.68]} />
+                        </mesh>
+                      ))}
+                      {/* Golden-yellow express racing stripe along platform side */}
+                      <mesh position={[0, 0.34, 0.67]} material={getToonMaterial("#facc15")}>
+                        <boxGeometry args={[carLen + 0.02, 0.16, 0.03]} />
+                      </mesh>
+                      {/* Glowing warm passenger windows along platform side */}
+                      {[-carLen * 0.32, 0, carLen * 0.32].map((wx, wIdx) => (
+                        <mesh key={`win-${wIdx}`} position={[wx, 0.76, 0.67]}>
+                          <boxGeometry args={[carLen * 0.22, 0.42, 0.03]} />
+                          <meshStandardMaterial
+                            color="#fef9c3"
+                            emissive="#fde047"
+                            emissiveIntensity={0.85 + nightGlow * 0.6}
+                          />
+                        </mesh>
+                      ))}
+                      {/* Dark rubber coupler linking cars */}
+                      {idx < carOffsets.length - 1 && (
+                        <mesh position={[carLen / 2 + 0.18, 0.58, 0]} material={getToonMaterial("#1e293b")}>
+                          <boxGeometry args={[0.36, 0.88, 1.04]} />
+                        </mesh>
+                      )}
+                      {/* Lead car glowing twin headlights (+X) */}
+                      {idx === carOffsets.length - 1 && (
+                        <>
+                          <mesh position={[carLen / 2 + 0.04, 0.4, -0.34]}>
+                            <boxGeometry args={[0.08, 0.18, 0.22]} />
+                            <meshStandardMaterial color="#fef9c3" emissive="#fef08a" emissiveIntensity={1.9} />
+                          </mesh>
+                          <mesh position={[carLen / 2 + 0.04, 0.4, 0.34]}>
+                            <boxGeometry args={[0.08, 0.18, 0.22]} />
+                            <meshStandardMaterial color="#fef9c3" emissive="#fef08a" emissiveIntensity={1.9} />
+                          </mesh>
+                        </>
+                      )}
+                      {/* Tail car glowing twin red taillights (-X) */}
+                      {idx === 0 && (
+                        <>
+                          <mesh position={[-carLen / 2 - 0.04, 0.4, -0.34]}>
+                            <boxGeometry args={[0.08, 0.16, 0.2]} />
+                            <meshStandardMaterial color="#f87171" emissive="#ef4444" emissiveIntensity={1.5} />
+                          </mesh>
+                          <mesh position={[-carLen / 2 - 0.04, 0.4, 0.34]}>
+                            <boxGeometry args={[0.08, 0.16, 0.2]} />
+                            <meshStandardMaterial color="#f87171" emissive="#ef4444" emissiveIntensity={1.5} />
+                          </mesh>
+                        </>
+                      )}
+                    </group>
+                  ))}
+                </group>
+
+                {/* ==================== UPPER FLOOR (B1): GRAND CONCOURSE ==================== */}
+                {showUpperConcourse && (
+                  <group position={[0, concourseY, 0]}>
+                    {/* Architectural bright terrazzo Concourse Mezzanine slabs framing the central open escalator atrium */}
+                    {/* West & East full-width Concourse Hall decks */}
+                    {[-sideDeckX, sideDeckX].map((dx, idx) => (
+                      <mesh
+                        key={`cdeck-${idx}`}
+                        position={[dx, 0.06, 0]}
+                        receiveShadow
+                        castShadow
+                        material={getToonMaterial("#e2e8f0")}
+                      >
+                        <boxGeometry args={[sideDeckLen, 0.14, stationWid - 0.28]} />
+                        <Edges color={INK_OUTLINE_COLOR} threshold={20} />
+                      </mesh>
+                    ))}
+                    {/* Center Front (+Z) & Back (-Z) Mezzanine Walkways bridging around the central atrium void */}
+                    <mesh
+                      position={[0, 0.06, stationWid * 0.35]}
+                      receiveShadow
+                      material={getToonMaterial("#e2e8f0")}
+                    >
+                      <boxGeometry args={[atriumHalfL * 2 + 0.06, 0.14, stationWid * 0.26]} />
                     </mesh>
-                    {/* 3 illuminated warm passenger windows along front face */}
-                    {[-0.64, 0, 0.64].map((wx, wIdx) => (
-                      <mesh key={`win-${wIdx}`} position={[wx, 0.64, 0.49]}>
-                        <boxGeometry args={[0.46, 0.34, 0.03]} />
+                    <mesh
+                      position={[0, 0.06, -stationWid * 0.38]}
+                      receiveShadow
+                      material={getToonMaterial("#cbd5e1")}
+                    >
+                      <boxGeometry args={[atriumHalfL * 2 + 0.06, 0.14, stationWid * 0.2]} />
+                    </mesh>
+
+                    {/* Sleek Glass Atrium Balustrades overlooking the lower B2 Subway Train & Platform */}
+                    {[-atriumHalfL, atriumHalfL].map((rx, idx) => (
+                      <group key={`atrium-side-${idx}`} position={[rx, 0.46, -0.06]}>
+                        <mesh>
+                          <boxGeometry args={[0.06, 0.68, stationWid * 0.5]} />
+                          <meshStandardMaterial color="#7dd3fc" transparent opacity={0.38} />
+                        </mesh>
+                        <mesh position={[0, 0.35, 0]} material={getToonMaterial("#1e3a8a")}>
+                          <boxGeometry args={[0.1, 0.07, stationWid * 0.52]} />
+                        </mesh>
+                      </group>
+                    ))}
+                    {[stationWid * 0.22, -stationWid * 0.28].map((rz, idx) => (
+                      <group key={`atrium-long-${idx}`} position={[0, 0.46, rz]}>
+                        <mesh>
+                          <boxGeometry args={[atriumHalfL * 2, 0.68, 0.06]} />
+                          <meshStandardMaterial color="#7dd3fc" transparent opacity={0.38} />
+                        </mesh>
+                        <mesh position={[0, 0.35, 0]} material={getToonMaterial("#1e3a8a")}>
+                          <boxGeometry args={[atriumHalfL * 2 + 0.08, 0.07, 0.1]} />
+                        </mesh>
+                      </group>
+                    ))}
+
+                    {/* Row of Ticket Turnstile Fare Gates on BOTH concourse wings */}
+                    {[-sideDeckX * 0.92, sideDeckX * 0.92].map((wingX, wIdx) => (
+                      <group key={`gate-bank-${wIdx}`} position={[wingX, 0.13, 0]}>
+                        {[-1.7, -0.56, 0.56, 1.7].map((gz, gIdx) => (
+                          <group key={`gate-${gIdx}`} position={[0, 0, gz]}>
+                            <mesh position={[0, 0.36, 0]} castShadow material={getToonMaterial("#1e3a8a")}>
+                              <boxGeometry args={[0.72, 0.72, 0.22]} />
+                              <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                            </mesh>
+                            <mesh position={[0.24, 0.74, 0]}>
+                              <boxGeometry args={[0.16, 0.06, 0.14]} />
+                              <meshStandardMaterial
+                                color="#34d399"
+                                emissive="#10b981"
+                                emissiveIntensity={0.95 + nightGlow * 0.4}
+                              />
+                            </mesh>
+                            {gIdx < 3 && (
+                              <mesh position={[0, 0.4, 0.56]} material={getToonMaterial("#ef4444")}>
+                                <boxGeometry args={[0.06, 0.34, 0.72]} />
+                              </mesh>
+                            )}
+                          </group>
+                        ))}
+                      </group>
+                    ))}
+
+                    {/* Illuminated Ticket Vending Machines (TVMs) along the concourse back wall */}
+                    {[-sideDeckX - 1.1, -sideDeckX + 1.1, sideDeckX - 1.1, sideDeckX + 1.1].map((mx, idx) => (
+                      <group key={`tvm-${idx}`} position={[mx, 0.13, -stationWid / 2 + 0.58]}>
+                        <mesh position={[0, 0.68, 0]} castShadow material={getToonMaterial("#1d4ed8")}>
+                          <boxGeometry args={[0.92, 1.36, 0.52]} />
+                          <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                        </mesh>
+                        <mesh position={[0, 0.82, 0.28]}>
+                          <boxGeometry args={[0.64, 0.52, 0.04]} />
+                          <meshStandardMaterial
+                            color="#bae6fd"
+                            emissive="#38bdf8"
+                            emissiveIntensity={0.85 + nightGlow * 0.55}
+                          />
+                        </mesh>
+                        <mesh position={[0, 0.34, 0.28]} material={getToonMaterial("#0f172a")}>
+                          <boxGeometry args={[0.42, 0.18, 0.04]} />
+                        </mesh>
+                      </group>
+                    ))}
+
+                    {/* Central Concourse Customer Service & Wayfinding Kiosk */}
+                    <group position={[0, 0.13, stationWid * 0.35]}>
+                      <mesh position={[0, 0.48, 0]} castShadow material={getToonMaterial("#1e40af")}>
+                        <boxGeometry args={[2.8, 0.96, 0.92]} />
+                        <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                      </mesh>
+                      <mesh position={[0, 0.99, 0]} material={getToonMaterial("#f8fafc")}>
+                        <boxGeometry args={[2.92, 0.08, 1.04]} />
+                      </mesh>
+                      <mesh position={[0, 1.56, 0]} material={getToonMaterial("#1d4ed8")}>
+                        <boxGeometry args={[2.6, 0.44, 0.18]} />
+                      </mesh>
+                      {metroSignTex && (
+                        <mesh position={[0, 1.56, 0.1]}>
+                          <planeGeometry args={[2.2, 0.38]} />
+                          <meshBasicMaterial map={metroSignTex} transparent />
+                        </mesh>
+                      )}
+                    </group>
+
+                    {/* Architectural Glowing Concourse Light Ribbons */}
+                    {[-sideDeckX, sideDeckX].map((lx, idx) => (
+                      <mesh key={`clight-${idx}`} position={[lx, 2.05, 0]}>
+                        <boxGeometry args={[sideDeckLen * 0.72, 0.08, 0.24]} />
                         <meshStandardMaterial
-                          color="#fef9c3"
-                          emissive="#fde047"
-                          emissiveIntensity={0.85 + nightGlow * 0.6}
+                          color="#e0f2fe"
+                          emissive="#7dd3fc"
+                          emissiveIntensity={0.75 + nightGlow * 0.55}
                         />
                       </mesh>
                     ))}
-                    {/* Dark rubber coupler linking cars */}
-                    {idx < 2 && (
-                      <mesh position={[1.18, 0.48, 0]} material={getToonMaterial("#1e293b")}>
-                        <boxGeometry args={[0.26, 0.72, 0.74]} />
-                      </mesh>
-                    )}
-                    {/* Lead car glowing headlights (+X) */}
-                    {idx === 2 && (
-                      <>
-                        <mesh position={[1.08, 0.34, -0.26]}>
-                          <boxGeometry args={[0.06, 0.16, 0.18]} />
-                          <meshStandardMaterial
-                            color="#fef9c3"
-                            emissive="#fef08a"
-                            emissiveIntensity={1.8}
-                          />
-                        </mesh>
-                        <mesh position={[1.08, 0.34, 0.26]}>
-                          <boxGeometry args={[0.06, 0.16, 0.18]} />
-                          <meshStandardMaterial
-                            color="#fef9c3"
-                            emissive="#fef08a"
-                            emissiveIntensity={1.8}
-                          />
-                        </mesh>
-                      </>
-                    )}
-                    {/* Tail car glowing red taillights (-X) */}
-                    {idx === 0 && (
-                      <>
-                        <mesh position={[-1.08, 0.34, -0.26]}>
-                          <boxGeometry args={[0.06, 0.14, 0.16]} />
-                          <meshStandardMaterial
-                            color="#f87171"
-                            emissive="#ef4444"
-                            emissiveIntensity={1.4}
-                          />
-                        </mesh>
-                        <mesh position={[-1.08, 0.34, 0.26]}>
-                          <boxGeometry args={[0.06, 0.14, 0.16]} />
-                          <meshStandardMaterial
-                            color="#f87171"
-                            emissive="#ef4444"
-                            emissiveIntensity={1.4}
-                          />
-                        </mesh>
-                      </>
-                    )}
                   </group>
-                ))}
+                )}
               </group>
-            </group>
-          )}
+            );
+          })()}
 
           {/* SKY CATHEDRAL (4x3, 5★): warm-cream sanctuary, 4 rows of wooden pews, crimson aisle runner, ornate golden altar + candelabra, stained-glass arches & towering golden bell spire + cross! */}
           {room.type === "cathedral" && (
@@ -5394,7 +5610,10 @@ export function RoomModels() {
       new Map(
         structRooms.map((room) => {
           if (ROOM_DEFS[room.type].walkable) return [room.id, 0] as const;
-          const door = getRoomDoor(room, structRooms);
+          const door =
+            room.type === "metro"
+              ? getMetroConcourseDoor(room, structRooms) ?? getRoomDoor(room, structRooms)
+              : getRoomDoor(room, structRooms);
           if (!door) return [room.id, 0] as const;
           const dx = (door.col - room.col - (room.width - 1) / 2) * TILE_SIZE;
           const dz = (door.row - room.row - (room.depth - 1) / 2) * TILE_SIZE;
@@ -5530,6 +5749,13 @@ export function RoomModels() {
       if (r.type === "stairs") {
         // Keep the open stairwell landing on floor + 1 open toward adjacent corridors!
         occupiedSet.add(`${r.floor + 1}:${r.col}:${r.row}`);
+      } else if ((r.heightFloors ?? ROOM_DEFS[r.type].heightFloors ?? 1) >= 2) {
+        // Keep the upper level of 2-story halls & the B1 Subway Concourse open toward adjacent corridors!
+        for (let dc = 0; dc < r.width; dc++) {
+          for (let dr = 0; dr < r.depth; dr++) {
+            occupiedSet.add(`${r.floor + 1}:${r.col + dc}:${r.row + dr}`);
+          }
+        }
       }
     }
     for (const shaft of structLifts) {

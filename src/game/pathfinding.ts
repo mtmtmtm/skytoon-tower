@@ -259,6 +259,14 @@ function getBaseWalkableCache(rooms: RoomInstance[]): BaseWalkableCache {
         addBase(e.lowApproach, e.highExit, 2.05);
         addBase(e.highExit, e.lowApproach, 2.05);
       }
+    } else if (r.type === "metro" && (r.heightFloors ?? ROOM_DEFS.metro.heightFloors ?? 1) >= 2) {
+      // Built-in station escalators link the lower B2 train platform to the upper B1 concourse!
+      const platformDoor = getRoomDoor(r, rooms);
+      const concourseDoor = getMetroConcourseDoor(r, rooms);
+      if (platformDoor && concourseDoor) {
+        addBase(platformDoor, concourseDoor, 1.85);
+        addBase(concourseDoor, platformDoor, 1.85);
+      }
     }
   }
 
@@ -335,6 +343,23 @@ export function getRoomDoorInfo(room: RoomInstance, rooms: RoomInstance[]): {cel
 }
 export function getRoomDoor(room: RoomInstance, rooms: RoomInstance[], preferredSide?: CardinalDir): Cell | null {
   return preferredSide ? doorOnSide(room,rooms,preferredSide) : getRoomDoorInfo(room,rooms)?.cell ?? null;
+}
+
+/** Finds the walkable corridor/lobby door adjacent to a 2-level Subway Station's upper B1 Concourse. */
+export function getMetroConcourseDoorInfo(
+  metro: RoomInstance,
+  rooms: RoomInstance[],
+): { cell: Cell; side: CardinalDir } | null {
+  if ((metro.heightFloors ?? ROOM_DEFS[metro.type].heightFloors ?? 1) < 2) return null;
+  const upperStub: RoomInstance = { ...metro, floor: metro.floor + 1 };
+  return getRoomDoorInfo(upperStub, rooms);
+}
+
+export function getMetroConcourseDoor(
+  metro: RoomInstance,
+  rooms: RoomInstance[],
+): Cell | null {
+  return getMetroConcourseDoorInfo(metro, rooms)?.cell ?? null;
 }
 
 export function chooseRoomFacing(
@@ -675,7 +700,10 @@ export function updateRoomConnectivity(
 ): RoomInstance[] {
   const oriented = rooms.map((r) => ({
     ...r,
-    doorSide: getRoomDoorInfo(r, rooms)?.side ?? r.facing,
+    doorSide:
+      (r.type === "metro"
+        ? getMetroConcourseDoorInfo(r, rooms)?.side ?? getRoomDoorInfo(r, rooms)?.side
+        : getRoomDoorInfo(r, rooms)?.side) ?? r.facing,
   }));
   const { cells, edges } = buildGraph(oriented, lifts, undefined, false);
   const connectedRoads = getConnectedRoadCells(oriented, plotBounds);
@@ -747,6 +775,23 @@ export function updateRoomConnectivity(
           seen.has(cellKey(upperDoor.floor, upperDoor.col, upperDoor.row)),
       };
     }
+    if (r.type === "metro" && (r.heightFloors ?? ROOM_DEFS.metro.heightFloors ?? 1) >= 2) {
+      // A 2-level Subway Station connects via its upper B1 Concourse OR lower B2 Platform!
+      const concourseDoor = getMetroConcourseDoor(r, oriented);
+      const platformDoor = getRoomDoor(r, oriented);
+      const concourseOk =
+        !!concourseDoor &&
+        cells.has(cellKey(concourseDoor.floor, concourseDoor.col, concourseDoor.row)) &&
+        seen.has(cellKey(concourseDoor.floor, concourseDoor.col, concourseDoor.row));
+      const platformOk =
+        !!platformDoor &&
+        cells.has(cellKey(platformDoor.floor, platformDoor.col, platformDoor.row)) &&
+        seen.has(cellKey(platformDoor.floor, platformDoor.col, platformDoor.row));
+      return {
+        ...r,
+        connected: concourseOk || platformOk,
+      };
+    }
     const door = ROOM_DEFS[r.type].walkable ? r : getRoomDoor(r, oriented);
     const reachSet = r.type === "housekeeping" ? staffSeen : seen;
     return {
@@ -781,16 +826,35 @@ export function computeRoute(
       : null;
 
   function resolve(f: number, c: number, r: number): Cell | null {
+    const rf = Math.round(f);
     const cell = {
-      floor: Math.round(f),
+      floor: rf,
       col: Math.round(c),
       row: Math.round(r),
     };
     if (cells.has(cellKey(cell.floor, cell.col, cell.row))) return cell;
+    // Support resolving into/out of a 2-level Subway Station from either its B1 Concourse or B2 Platform!
+    const metro = rooms.find(
+      (room) =>
+        room.type === "metro" &&
+        (room.heightFloors ?? ROOM_DEFS.metro.heightFloors ?? 1) >= 2 &&
+        (rf === room.floor || rf === room.floor + 1) &&
+        c >= room.col - 0.001 &&
+        c <= room.col + room.width - 1 + 0.001 &&
+        r >= room.row - 0.001 &&
+        r <= room.row + room.depth - 1 + 0.001,
+    );
+    if (metro) {
+      const concourseDoor = getMetroConcourseDoor(metro, rooms);
+      const platformDoor = getRoomDoor(metro, rooms);
+      return rf === metro.floor + 1
+        ? (concourseDoor ?? platformDoor)
+        : (platformDoor ?? concourseDoor);
+    }
     const room = rooms.find(
       (room) =>
         !ROOM_DEFS[room.type].walkable &&
-        roomContains(room, Math.round(f), c, r),
+        roomContains(room, rf, c, r),
     );
     return room ? getRoomDoor(room, rooms) : null;
   }

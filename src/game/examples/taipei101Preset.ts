@@ -100,31 +100,32 @@ export function createTaipei101TowerState(): PresetTowerState {
   };
 
   let lifts: LiftShaft[] = LIFT_SHAFTS.map((spec) => {
-    const shaft = makeLiftShaft(spec.type, spec.col, spec.row, -2, 9);
+    // Cols 8..11 on B2–B1 hold the 4×10×2 MRT Red Line Subway Station, so eastern shafts start at 0F!
+    const minFloor = spec.col >= 8 ? 0 : -2;
+    const shaft = makeLiftShaft(spec.type, spec.col, spec.row, minFloor, 9);
     shaft.doorFacing = "s";
-    for (let floor = -2; floor <= 9; floor++) claim(floor, spec.col, spec.row, 1, 1, 1);
+    for (let floor = minFloor; floor <= 9; floor++) claim(floor, spec.col, spec.row, 1, 1, 1);
     return shaft;
   });
 
-  // B2 MRT Red Line, security, and the east-facing ramp up to B1 (10, 5).
-  place("metro", -2, 0, 0);
-  place("security", -2, 8, 0);
-  place("security", -2, 10, 0);
-  place("car_ramp", -2, 8, 5, 0);
+  // B2–B1 MRT Red Line 4×10×2 Subway Station (East Wing), security, and the east-facing ramp up to B1 (5, 5).
+  place("metro", -2, 8, 0);
+  place("security", -2, 0, 0);
+  place("security", -2, 2, 0);
+  place("car_ramp", -2, 3, 5, 0);
 
-  // B1 security. The ramp and the B2 stair keep (6,5) and (8–9,5) open.
+  // B1 security. The ramp and the B2 stair keep (6,5) and (3–4,5) open.
   place("security", -1, 0, 0);
-  place("security", -1, 8, 0);
-  place("security", -1, 10, 0);
+  place("security", -1, 2, 0);
 
   // U-shaped stairs: even floors col 6, odd floors col 1, always facing the row-4 spine.
   for (let floor = -2; floor <= 8; floor++) {
     place("stairs", floor, (floor & 1) === 0 ? 6 : 1, 5, 2);
   }
 
-  // 1×1 bays on the row below the basement roads.
+  // 1×1 bays on the row below the basement roads (cols 0..7 clear of East Subway Station).
   for (const floor of [-2, -1]) {
-    for (const col of [0, 3, 4, 10, 11]) place("carpark", floor, col, 7);
+    for (const col of [0, 2, 4, 6]) place("carpark", floor, col, 7);
   }
 
   // 0F Grand Atrium: boutiques, Din Tai Fung-inspired food hall, garden plaza.

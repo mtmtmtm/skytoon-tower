@@ -382,7 +382,7 @@ describe("Classic SimTower Features QA Suite", () => {
       makeRoom("corridor", 6, 4, 4),
       makeRoom("housekeeping", 2, 0, 3),
       makeRoom("medical", 2, 6, 2),
-      makeRoom("metro", -2, 0, 2),
+      makeRoom("metro", -2, 0, 0),
       makeRoom("cathedral", 6, 0, 1),
     ];
     const standardLift = makeLiftShaft("standard", 4, 3, -2, 6);
@@ -420,7 +420,8 @@ describe("Classic SimTower Features QA Suite", () => {
     const parsedMetro = parsed!.rooms.find((r) => r.type === "metro")!;
     expect(parsedMetro.floor).toBe(-2);
     expect(parsedMetro.width).toBe(4);
-    expect(parsedMetro.depth).toBe(2);
+    expect(parsedMetro.depth).toBe(10);
+    expect(parsedMetro.heightFloors).toBe(2);
 
     const parsedCathedral = parsed!.rooms.find((r) => r.type === "cathedral")!;
     expect(parsedCathedral.floor).toBe(6);
@@ -656,5 +657,57 @@ describe("Classic SimTower Features QA Suite", () => {
 
     useGameStore.getState().clearCopiedFloor();
     expect(useGameStore.getState().copiedFloor).toBeNull();
+  });
+
+  it("14. builds a 2-level 4×10×2 Subway Station (B2 platform + B1 concourse), blocks B1 overlaps, connects via B1 concourse, and drives massive footfall + train surges", () => {
+    expect(ROOM_DEFS.metro.width).toBe(4);
+    expect(ROOM_DEFS.metro.depth).toBe(10);
+    expect(ROOM_DEFS.metro.heightFloors).toBe(2);
+
+    useGameStore.setState({ funds: 300000, stars: 4, sandboxMode: false, people: [], timeMinutes: 600 });
+
+    // Place 4×10×2 Subway Station on B2 East wing (cols 6..9, rows 0..9, spanning B2 platform + B1 concourse)
+    useGameStore.getState().setTool("metro");
+    expect(useGameStore.getState().placeAt(-2, 6, 0)).toBe(true);
+    const metro = useGameStore.getState().rooms.find((r) => r.type === "metro")!;
+    expect(metro).toBeDefined();
+    expect(metro.width).toBe(4);
+    expect(metro.depth).toBe(10);
+    expect(metro.heightFloors).toBe(2);
+
+    // Upper B1 concourse footprint (cols 6..9, rows 0..9) must block overlapping builds on B1
+    expect(useGameStore.getState().canPlaceAt("corridor", -1, 6, 4).ok).toBe(false);
+
+    // Connect ONLY the upper B1 concourse (no B2 corridors needed!) via a B1 corridor + lift down to B1
+    useGameStore.getState().setTool("corridor");
+    expect(useGameStore.getState().placeAt(-1, 4, 4)).toBe(true);
+    expect(useGameStore.getState().placeAt(-1, 5, 4)).toBe(true);
+    expect(useGameStore.getState().extendLiftShaft(useGameStore.getState().lifts[0].id, "down")).toBe(true);
+
+    const stateAfterLink = useGameStore.getState();
+    const linkedMetro = stateAfterLink.rooms.find((r) => r.type === "metro")!;
+    expect(linkedMetro.connected).toBe(true);
+
+    // Massive footfall boost across B2 platform, B1 concourse, and Ground 0F!
+    expect(stateAfterLink.metrics.floorFootfall?.[-2] ?? 0).toBeGreaterThanOrEqual(60);
+    expect(stateAfterLink.metrics.floorFootfall?.[-1] ?? 0).toBeGreaterThanOrEqual(75);
+    expect(stateAfterLink.metrics.floorFootfall?.[0] ?? 0).toBeGreaterThanOrEqual(80);
+
+    // Trigger a subway train arrival and verify a massive commuter surge floods out of the B1 concourse!
+    useGameStore.setState({
+      rooms: stateAfterLink.rooms.map((r) =>
+        r.type === "mall" || r.type === "commercial" ? { ...r, capacity: 40, vacant: false } : r,
+      ),
+      people: [],
+    });
+    const randSpy = vi.spyOn(Math, "random").mockReturnValue(0.001);
+    try {
+      useGameStore.getState().tick(0.25);
+    } finally {
+      randSpy.mockRestore();
+    }
+    const postTrain = useGameStore.getState();
+    expect(postTrain.rooms.find((r) => r.type === "metro")!.metroTrainTimer).toBeGreaterThan(0);
+    expect(postTrain.people.length).toBeGreaterThanOrEqual(15);
   });
 });

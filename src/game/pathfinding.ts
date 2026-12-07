@@ -439,7 +439,7 @@ export function computeSpatialSynergies(
   plotBounds: PlotBounds = INITIAL_PLOT_BOUNDS,
 ): RoomInstance[] {
   const connectedAmenities = rooms.filter(
-    (r) => r.connected && (r.type === "foodcourt" || r.type === "mall"),
+    (r) => r.connected && (r.type === "foodcourt" || r.type === "mall" || r.type === "stage"),
   );
   const connectedHotelCounters = rooms.filter(
     (r) => r.connected && r.type === "hotel_counter",
@@ -457,7 +457,7 @@ export function computeSpatialSynergies(
     (r) => r.connected && r.type === "medical",
   );
   const connectedGardens = rooms.filter(
-    (r) => r.connected && r.type === "garden",
+    (r) => r.connected && (r.type === "garden" || r.type === "atrium"),
   );
   const connectedFamilyVenues = rooms.filter(
     (r) => r.connected && (r.type === "kid_center" || r.type === "sport_center"),
@@ -469,6 +469,20 @@ export function computeSpatialSynergies(
       r.type === "cinema",
   );
 
+  // Track every occupied tile per floor (including double-height voids/stairs from f-1)
+  // so ANY room sitting on the actual boundary of the building on its floor gets Window View!
+  const floorOccupied = new Set<string>();
+  for (const room of rooms) {
+    for (let c = room.col; c < room.col + room.width; c++) {
+      for (let row = room.row; row < room.row + room.depth; row++) {
+        floorOccupied.add(cellKey(room.floor, c, row));
+        if ((room.heightFloors ?? ROOM_DEFS[room.type].heightFloors ?? 1) >= 2 || room.type === "stairs") {
+          floorOccupied.add(cellKey(room.floor + 1, c, row));
+        }
+      }
+    }
+  }
+
   return rooms.map((r) => {
     if (
       ROOM_DEFS[r.type].walkable ||
@@ -479,7 +493,8 @@ export function computeSpatialSynergies(
       r.type === "hotel_counter" ||
       r.type === "medical" ||
       r.type === "metro" ||
-      r.type === "cathedral"
+      r.type === "cathedral" ||
+      r.type === "atrium"
     ) {
       return { ...r, synergyBonus: 0, synergyTags: [] };
     }
@@ -492,14 +507,34 @@ export function computeSpatialSynergies(
       return { ...r, synergyBonus: -25, synergyTags: tags };
     }
 
-    const touchesPerimeter =
+    const touchesPlotEdge =
       r.col <= plotBounds.minCol ||
       r.col + r.width >= plotBounds.maxCol + 1 ||
       r.row <= plotBounds.minRow ||
       r.row + r.depth >= plotBounds.maxRow + 1;
 
+    let touchesBuildingBoundary = touchesPlotEdge;
+    if (!touchesBuildingBoundary && r.floor >= 0) {
+      for (let c = r.col; c < r.col + r.width && !touchesBuildingBoundary; c++) {
+        if (
+          !floorOccupied.has(cellKey(r.floor, c, r.row - 1)) ||
+          !floorOccupied.has(cellKey(r.floor, c, r.row + r.depth))
+        ) {
+          touchesBuildingBoundary = true;
+        }
+      }
+      for (let row = r.row; row < r.row + r.depth && !touchesBuildingBoundary; row++) {
+        if (
+          !floorOccupied.has(cellKey(r.floor, r.col - 1, row)) ||
+          !floorOccupied.has(cellKey(r.floor, r.col + r.width, row))
+        ) {
+          touchesBuildingBoundary = true;
+        }
+      }
+    }
+
     if (
-      touchesPerimeter &&
+      touchesBuildingBoundary &&
       (r.type === "commercial" || r.type === "residential" || isHotelRoomType(r.type))
     ) {
       bonus += 12;
@@ -774,6 +809,10 @@ export function updateRoomConnectivity(
           seen.has(cellKey(lowerDoor.floor, lowerDoor.col, lowerDoor.row)) &&
           seen.has(cellKey(upperDoor.floor, upperDoor.col, upperDoor.row)),
       };
+    }
+    if (r.type === "atrium") {
+      // Architectural mall atrium void tile is always valid & never flashes a missing-corridor warning
+      return { ...r, connected: true };
     }
     if (r.type === "metro" && (r.heightFloors ?? ROOM_DEFS.metro.heightFloors ?? 1) >= 2) {
       // A 2-level Subway Station connects via its upper B1 Concourse OR lower B2 Platform!

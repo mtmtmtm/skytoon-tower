@@ -1,4 +1,4 @@
-export type ExampleTowerId = "hk_ifc" | "tokyo_station" | "marina_bay" | "taipei_101";
+export type ExampleTowerId = "burj_khalifa" | "marina_bay_sands" | "hk_ifc1" | "taipei_101";
 
 export type WeatherType = "sunny" | "rainy" | "heatwave";
 
@@ -49,7 +49,9 @@ export type RoomType =
   | "kid_center"
   | "helipad"
   | "metro"
-  | "cathedral";
+  | "cathedral"
+  | "atrium"
+  | "stage";
 
 export type RoomCleanliness = "clean" | "dirty" | "infested";
 

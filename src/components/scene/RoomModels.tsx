@@ -94,6 +94,7 @@ interface RoomMeshProps {
   doorOffset: number;
   neighborMask: number;
   wallMask: number;
+  exteriorMask: number;
   onSelect: (id: string) => void;
   onDemolish: (floor: number, col: number, row: number) => void;
 }
@@ -296,6 +297,7 @@ const SLAB_TEXTURE: Partial<Record<RoomType, ArchitecturalTextureKind>> = {
   gym: "concrete",
   security: "concrete",
   housekeeping: "concrete",
+  stage: "terrazzo",
 };
 
 function getSlabMaterial(type: RoomType, color: string): THREE.Material {
@@ -1379,6 +1381,7 @@ const RoomMesh = React.memo(function RoomMesh({
   doorOffset,
   neighborMask,
   wallMask,
+  exteriorMask,
   onSelect,
   onDemolish,
 }: RoomMeshProps) {
@@ -1447,7 +1450,13 @@ const RoomMesh = React.memo(function RoomMesh({
   const baseY = floorToWorldY(room.floor);
 
   const isOpenTile =
-    room.type === "door" || room.type === "garden" || room.type === "road" || room.type === "car_ramp" || room.type === "carpark";
+    room.type === "door" ||
+    room.type === "garden" ||
+    room.type === "road" ||
+    room.type === "car_ramp" ||
+    room.type === "carpark" ||
+    room.type === "atrium" ||
+    room.type === "stage";
   const isFlat = room.type === "corridor" || room.type === "lobby" || isOpenTile;
   const isHelipad = room.type === "helipad";
   const isDouble = (room.heightFloors ?? 1) >= 2;
@@ -1838,13 +1847,13 @@ const RoomMesh = React.memo(function RoomMesh({
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
     >
-      {/* Floor slab (skip on stairs so the stairwell stays open & see-through to the floor below!) */}
-      {room.type !== "stairs" && (
+      {/* Floor slab (skip on stairs & mall atrium voids so you see straight down to the floors below!) */}
+      {room.type !== "stairs" && room.type !== "atrium" && (
         <mesh
           position={[0, 0.06, 0]}
           receiveShadow
           castShadow={!isFlat}
-          material={getSlabMaterial(room.type, shadeHex(slabColor, shade))}
+          material={getSlabMaterial(room.type, shadeHex(room.type === "stage" ? "#1e1b4b" : slabColor, shade))}
         >
           <boxGeometry args={[isFlat ? w - 0.01 : w - 0.04, 0.12, isFlat ? d - 0.01 : d - 0.04]} />
         </mesh>
@@ -2005,7 +2014,7 @@ const RoomMesh = React.memo(function RoomMesh({
         </group>
       )}
 
-      {/* Open-air tiles: lush Sky Garden, auto-tiled Car Road, sloped Car Ramp & single Car Park bay */}
+      {/* Open-air tiles: lush Sky Garden, auto-tiled Car Road, sloped Car Ramp, Car Park bay, Mall Atrium Void & 6×2 Live Stage */}
       {room.type === "garden" && <GardenTile w={w} d={d} variant={room.variant} glow={nightGlowIn} />}
       {room.type === "road" && <RoadTile w={w} d={d} mask={neighborMask} />}
       {room.type === "car_ramp" && <CarRampTile w={w} d={d} flip={rampFlip} />}
@@ -2015,8 +2024,183 @@ const RoomMesh = React.memo(function RoomMesh({
         </group>
       )}
 
+      {/* MALL ATRIUM VOID (1×1 open hollow floor tile): sleek glass balcony railings + champagne floor curb + warm under-ledge glow along solid adjacent edges */}
+      {room.type === "atrium" && (wallN || wallE || wallS || wallW) && (
+        <group>
+          {[
+            { active: wallN, pos: [0, 0, -d / 2 + 0.06] as [number, number, number], alongX: true, len: w },
+            { active: wallS, pos: [0, 0, d / 2 - 0.06] as [number, number, number], alongX: true, len: w },
+            { active: wallW, pos: [-w / 2 + 0.06, 0, 0] as [number, number, number], alongX: false, len: d },
+            { active: wallE, pos: [w / 2 - 0.06, 0, 0] as [number, number, number], alongX: false, len: d },
+          ].map(
+            (edge, idx) =>
+              edge.active && (
+                <group key={`atr-${idx}`} position={edge.pos}>
+                  {/* Champagne balcony slab lip */}
+                  <mesh position={[0, 0.04, 0]} material={CHAMPAGNE_MAT}>
+                    <boxGeometry args={[edge.alongX ? edge.len : 0.14, 0.14, edge.alongX ? 0.14 : edge.len]} />
+                  </mesh>
+                  {/* Warm recessed LED cove strip glowing beneath the mall balcony */}
+                  <mesh
+                    geometry={UNIT_BOX_GEOM}
+                    position={[0, -0.04, 0]}
+                    scale={[edge.alongX ? edge.len - 0.08 : 0.06, 0.04, edge.alongX ? 0.06 : edge.len - 0.08]}
+                    material={getGlowMat("#fef3c7", "#fbbf24", 0.75 + nightGlowIn * 0.9)}
+                  />
+                  {/* Sleek translucent glass atrium railing */}
+                  <group position={[0, 0.11, 0]}>
+                    <HallBalustrade len={edge.len} alongX={edge.alongX} h={0.82} lobby />
+                  </group>
+                </group>
+              ),
+          )}
+        </group>
+      )}
+
+      {/* PERFORMING AREA (6×2 Live Concert & Show Stage): raised gold-lit deck, overhead lighting truss with glowing spotlights, LED equalizer backdrop & speaker stacks! */}
+      {room.type === "stage" && (() => {
+        const longW = Math.max(w, d);
+        const shortD = Math.min(w, d);
+        const rotAlongD = d > w;
+        const deckW = longW * 0.84;
+        const deckD = shortD * 0.46;
+        const deckZ = -shortD * 0.22;
+        const spotColors = ["#ec4899", "#38bdf8", "#facc15", "#a855f7", "#38bdf8", "#ec4899"];
+        return (
+          <group rotation={[0, rotAlongD ? Math.PI / 2 : 0, 0]}>
+            {/* Viewing plaza carpet arc (+Z front half where the crowd gathers & cheers!) */}
+            <mesh position={[0, 0.13, shortD * 0.24]} receiveShadow material={getToonMaterial("#312e81")}>
+              <boxGeometry args={[longW - 0.28, 0.025, shortD * 0.44]} />
+            </mesh>
+            {/* Raised Glossy Stage Deck (-Z back half) */}
+            <mesh position={[0, 0.34, deckZ]} castShadow receiveShadow material={getToonMaterial("#0f172a")}>
+              <boxGeometry args={[deckW, 0.44, deckD]} />
+              <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+            </mesh>
+            {/* Polished dark oak/gold performance deck top */}
+            <mesh position={[0, 0.568, deckZ]} receiveShadow material={getToonMaterial("#1e293b")}>
+              <boxGeometry args={[deckW - 0.16, 0.024, deckD - 0.16]} />
+            </mesh>
+            {/* Glowing Golden Stage Footlight Ribbon along front edge */}
+            <mesh
+              geometry={UNIT_BOX_GEOM}
+              position={[0, 0.56, deckZ + deckD / 2 + 0.01]}
+              scale={[deckW - 0.1, 0.06, 0.06]}
+              material={getGlowMat("#fef08a", "#f59e0b", 1.15 + nightGlowIn * 0.8)}
+            />
+            {/* Twin stage steps on left & right wings */}
+            {[-deckW * 0.36, deckW * 0.36].map((sx, idx) => (
+              <mesh key={`ststep-${idx}`} position={[sx, 0.22, deckZ + deckD / 2 + 0.16]} material={getToonMaterial("#475569")}>
+                <boxGeometry args={[0.9, 0.22, 0.3]} />
+              </mesh>
+            ))}
+            {/* Illuminated Concert LED Backdrop Screen */}
+            <group position={[0, 1.38, deckZ - deckD / 2 + 0.12]}>
+              <mesh castShadow material={getToonMaterial("#0f172a")}>
+                <boxGeometry args={[deckW * 0.66, 1.38, 0.14]} />
+              </mesh>
+              <mesh position={[0, 0, 0.08]}>
+                <boxGeometry args={[deckW * 0.62, 1.22, 0.03]} />
+                <meshStandardMaterial
+                  color="#c084fc"
+                  emissive="#9333ea"
+                  emissiveIntensity={0.85 + nightGlowIn * 0.75}
+                />
+              </mesh>
+              {/* Equalizer neon light bars */}
+              {[-2.4, -1.6, -0.8, 0, 0.8, 1.6, 2.4].map((ex, idx) => {
+                const bh = 0.38 + ((idx * 3 + 2) % 5) * 0.16;
+                return (
+                  <mesh key={`eq-${idx}`} position={[ex, -0.52 + bh / 2, 0.11]}>
+                    <boxGeometry args={[0.36, bh, 0.04]} />
+                    <meshStandardMaterial
+                      color={idx % 2 === 0 ? "#fde047" : "#38bdf8"}
+                      emissive={idx % 2 === 0 ? "#facc15" : "#0ea5e9"}
+                      emissiveIntensity={1.25 + nightGlowIn * 0.6}
+                    />
+                  </mesh>
+                );
+              })}
+            </group>
+            {/* Twin Concert Speaker Stacks flanking the stage */}
+            {[-deckW * 0.42, deckW * 0.42].map((sx, idx) => (
+              <group key={`spk-${idx}`} position={[sx, 0.57, deckZ - 0.18]}>
+                <mesh position={[0, 0.65, 0]} castShadow material={getToonMaterial("#1e293b")}>
+                  <boxGeometry args={[0.72, 1.3, 0.64]} />
+                  <Edges color={INK_OUTLINE_COLOR} threshold={15} />
+                </mesh>
+                {[0.36, 0.92].map((sy, cIdx) => (
+                  <mesh key={`cone-${cIdx}`} position={[0, sy, 0.33]} rotation={[Math.PI / 2, 0, 0]} material={getToonMaterial("#475569")}>
+                    <cylinderGeometry args={[0.22, 0.22, 0.04, 10]} />
+                  </mesh>
+                ))}
+              </group>
+            ))}
+            {/* Overhead Concert Lighting Truss Arch & 6 Glowing Color Spotlights */}
+            {[-deckW * 0.47, deckW * 0.47].map((px, idx) => (
+              <mesh key={`truss-p-${idx}`} position={[px, 1.34, deckZ + deckD * 0.36]} material={TITANIUM_MAT}>
+                <boxGeometry args={[0.16, 1.56, 0.16]} />
+              </mesh>
+            ))}
+            <mesh position={[0, 2.1, deckZ + deckD * 0.36]} material={TITANIUM_MAT}>
+              <boxGeometry args={[deckW * 0.96, 0.16, 0.18]} />
+            </mesh>
+            {spotColors.map((col, idx) => {
+              const sx = ((idx - 2.5) / 5) * (deckW * 0.8);
+              return (
+                <group key={`spot-${idx}`} position={[sx, 1.98, deckZ + deckD * 0.36]}>
+                  <mesh material={getToonMaterial("#0f172a")}>
+                    <cylinderGeometry args={[0.1, 0.14, 0.22, 8]} />
+                  </mesh>
+                  <mesh position={[0, -0.11, 0]}>
+                    <sphereGeometry args={[0.09, 8, 8]} />
+                    <meshStandardMaterial color={col} emissive={col} emissiveIntensity={1.7} />
+                  </mesh>
+                  {/* Soft translucent spotlight cone washing down onto the stage */}
+                  <mesh position={[0, -0.78, -0.25]} rotation={[0.32, 0, 0]} raycast={() => null}>
+                    <coneGeometry args={[0.62, 1.35, 10, 1, true]} />
+                    <meshBasicMaterial
+                      color={col}
+                      transparent
+                      opacity={0.14 + nightGlowIn * 0.12}
+                      depthWrite={false}
+                      blending={THREE.AdditiveBlending}
+                      side={THREE.DoubleSide}
+                    />
+                  </mesh>
+                </group>
+              );
+            })}
+            {/* Center Live Performance Gear (Grand Piano / Keyboard + Twin Mic Stands) */}
+            <group position={[0, 0.57, deckZ + 0.08]}>
+              <mesh position={[0, 0.38, -0.18]} castShadow material={getToonMaterial("#020617")}>
+                <boxGeometry args={[1.3, 0.18, 0.68]} />
+              </mesh>
+              <mesh position={[0, 0.48, 0.06]} material={getToonMaterial("#f8fafc")}>
+                <boxGeometry args={[1.18, 0.04, 0.18]} />
+              </mesh>
+              {[-0.56, 0.56].map((lx, lIdx) => (
+                <mesh key={`pleg-${lIdx}`} position={[lx, 0.18, -0.18]} material={getToonMaterial("#0f172a")}>
+                  <boxGeometry args={[0.08, 0.36, 0.56]} />
+                </mesh>
+              ))}
+              {[-1.4, 1.4].map((mx, mIdx) => (
+                <group key={`mic-${mIdx}`} position={[mx, 0, 0.22]}>
+                  <mesh position={[0, 0.42, 0]} material={TITANIUM_MAT}>
+                    <cylinderGeometry args={[0.02, 0.02, 0.84, 6]} />
+                  </mesh>
+                  <mesh position={[0, 0.86, 0]} material={CHAMPAGNE_MAT}>
+                    <sphereGeometry args={[0.065, 8, 8]} />
+                  </mesh>
+                </group>
+              ))}
+            </group>
+          </group>
+        );
+      })()}
+
       {/* Slim glass-and-slate balustrades on hallway & lobby edges bordering empty space (open next to rooms/lifts/stairs!) */}
-      {isFlat && (wallN || wallE || wallS || wallW) && (() => {
+      {isFlat && room.type !== "atrium" && room.type !== "stage" && (wallN || wallE || wallS || wallW) && (() => {
         const lobbyLike = room.type === "lobby";
         const inset = 0.075;
         return (
@@ -2404,48 +2588,123 @@ const RoomMesh = React.memo(function RoomMesh({
       )}
 
       {/* Enclosed 2D Room Shell (doorway on room.doorSide) + Procedural Cartoon Furniture (oriented toward room.facing!) */}
-      {!isFlat && room.type !== "stairs" && !isHelipad && (
+      {!isFlat && room.type !== "stairs" && !isHelipad && (() => {
+        // Map world-space building-boundary mask (N/E/S/W) into local shellRotY space (+Z = effectiveDoorSide):
+        const allowWindows = room.floor >= 0 && room.type !== "cinema";
+        const backBit =
+          effectiveDoorSide === "s"
+            ? MASK_N
+            : effectiveDoorSide === "n"
+              ? MASK_S
+              : effectiveDoorSide === "e"
+                ? MASK_W
+                : MASK_E;
+        const leftBit =
+          effectiveDoorSide === "s"
+            ? MASK_W
+            : effectiveDoorSide === "n"
+              ? MASK_E
+              : effectiveDoorSide === "e"
+                ? MASK_S
+                : MASK_N;
+        const rightBit =
+          effectiveDoorSide === "s"
+            ? MASK_E
+            : effectiveDoorSide === "n"
+              ? MASK_W
+              : effectiveDoorSide === "e"
+                ? MASK_N
+                : MASK_S;
+        const backWin = allowWindows && (exteriorMask & backBit) !== 0;
+        const leftWin = allowWindows && (exteriorMask & leftBit) !== 0;
+        const rightWin = allowWindows && (exteriorMask & rightBit) !== 0;
+        const sillH = 0.4;
+        const backMat = getToonMaterial(shadeHex(room.type === "ski" ? "#7dd3fc" : backWallColor, shade));
+        const sideMat = getToonMaterial(shadeHex(room.type === "ski" ? "#e0f2fe" : sideWallColor, shade));
+        const capMat = getToonMaterial(shadeHex(WALL_CAP_COLOR, shade));
+
+        return (
         <group ref={interiorRef}>
         <group rotation={[0, shellRotY, 0]}>
-          {/* Back wall (opposite the doorway) — clean satin plaster, no comic outline */}
-          <mesh
-            position={[0, backWallH / 2 + 0.1, -shellD / 2 + 0.08]}
-            castShadow
-            receiveShadow
-            material={getToonMaterial(shadeHex(room.type === "ski" ? "#7dd3fc" : backWallColor, shade))}
-          >
-            <boxGeometry args={[shellW - 0.08, backWallH, 0.14]} />
-          </mesh>
+          {/* Back wall: panoramic window sill + slim frame when on building boundary, solid satin plaster inside! */}
+          {backWin ? (
+            <group position={[0, 0.1, -shellD / 2 + 0.08]}>
+              <mesh position={[0, sillH / 2, 0]} receiveShadow material={backMat}>
+                <boxGeometry args={[shellW - 0.08, sillH, 0.12]} />
+              </mesh>
+              <mesh position={[0, sillH + 0.015, 0]} material={CHAMPAGNE_MAT}>
+                <boxGeometry args={[shellW - 0.06, 0.03, 0.16]} />
+              </mesh>
+              <mesh position={[0, backWallH - 0.03, 0]} material={capMat}>
+                <boxGeometry args={[shellW - 0.06, 0.06, 0.12]} />
+              </mesh>
+              {[-shellW / 2 + 0.09, shellW / 2 - 0.09].map((jx, jIdx) => (
+                <mesh key={`bj-${jIdx}`} position={[jx, backWallH / 2, 0]} material={CHAMPAGNE_MAT}>
+                  <boxGeometry args={[0.08, backWallH, 0.12]} />
+                </mesh>
+              ))}
+            </group>
+          ) : (
+            <>
+              <mesh
+                position={[0, backWallH / 2 + 0.1, -shellD / 2 + 0.08]}
+                castShadow
+                receiveShadow
+                material={backMat}
+              >
+                <boxGeometry args={[shellW - 0.08, backWallH, 0.14]} />
+              </mesh>
+              <mesh
+                geometry={UNIT_BOX_GEOM}
+                material={capMat}
+                position={[0, backWallH + 0.115, -shellD / 2 + 0.08]}
+                scale={[shellW - 0.04, 0.03, 0.18]}
+              />
+            </>
+          )}
 
-          {/* Left & Right side walls */}
-          {[-shellW / 2 + 0.08, shellW / 2 - 0.08].map((sx, idx) => (
-            <mesh
-              key={idx}
-              position={[sx, wallH / 2 + 0.1, 0]}
-              castShadow
-              receiveShadow
-              material={getToonMaterial(shadeHex(room.type === "ski" ? "#e0f2fe" : sideWallColor, shade))}
-            >
-              <boxGeometry args={[0.14, wallH, shellD - 0.08]} />
-            </mesh>
-          ))}
+          {/* Left & Right side walls: panoramic window bays whenever facing the building exterior boundary! */}
+          {[
+            { sx: -shellW / 2 + 0.08, isWin: leftWin, key: "left" },
+            { sx: shellW / 2 - 0.08, isWin: rightWin, key: "right" },
+          ].map(({ sx, isWin, key }) =>
+            isWin ? (
+              <group key={key} position={[sx, 0.1, 0]}>
+                <mesh position={[0, sillH / 2, 0]} receiveShadow material={sideMat}>
+                  <boxGeometry args={[0.12, sillH, shellD - 0.08]} />
+                </mesh>
+                <mesh position={[0, sillH + 0.015, 0]} material={CHAMPAGNE_MAT}>
+                  <boxGeometry args={[0.16, 0.03, shellD - 0.06]} />
+                </mesh>
+                <mesh position={[0, wallH - 0.03, 0]} material={capMat}>
+                  <boxGeometry args={[0.12, 0.06, shellD - 0.06]} />
+                </mesh>
+                {[-shellD / 2 + 0.09, shellD / 2 - 0.09].map((jz, jIdx) => (
+                  <mesh key={`sj-${jIdx}`} position={[0, wallH / 2, jz]} material={CHAMPAGNE_MAT}>
+                    <boxGeometry args={[0.12, wallH, 0.08]} />
+                  </mesh>
+                ))}
+              </group>
+            ) : (
+              <group key={key}>
+                <mesh
+                  position={[sx, wallH / 2 + 0.1, 0]}
+                  castShadow
+                  receiveShadow
+                  material={sideMat}
+                >
+                  <boxGeometry args={[0.14, wallH, shellD - 0.08]} />
+                </mesh>
+                <mesh
+                  geometry={UNIT_BOX_GEOM}
+                  material={capMat}
+                  position={[sx, wallH + 0.115, 0]}
+                  scale={[0.18, 0.03, shellD - 0.04]}
+                />
+              </group>
+            ),
+          )}
 
-          {/* Crisp champagne wall caps (replace heavy ink outlines with a fine architectural reveal) */}
-          <mesh
-            geometry={UNIT_BOX_GEOM}
-            material={getToonMaterial(shadeHex(WALL_CAP_COLOR, shade))}
-            position={[0, backWallH + 0.115, -shellD / 2 + 0.08]}
-            scale={[shellW - 0.04, 0.03, 0.18]}
-          />
-          {[-shellW / 2 + 0.08, shellW / 2 - 0.08].map((sx) => (
-            <mesh
-              key={`cap-${sx}`}
-              geometry={UNIT_BOX_GEOM}
-              material={getToonMaterial(shadeHex(WALL_CAP_COLOR, shade))}
-              position={[sx, wallH + 0.115, 0]}
-              scale={[0.18, 0.03, shellD - 0.04]}
-            />
-          ))}
           {/* Warm recessed ceiling cove strip washing the back wall (off when the room is dark) */}
           {!lightsOff && (
             <mesh
@@ -4448,7 +4707,8 @@ const RoomMesh = React.memo(function RoomMesh({
           )}
         </group>
         </group>
-      )}
+        );
+      })()}
 
       {/* Automatic Nighttime Interior Lighting — warm indoor lights switch ON at dusk/night! */}
       {nightGlow > 0.12 && room.connected && !isHelipad && !room.vacant && !lightsOff && (
@@ -4767,7 +5027,8 @@ const RoomMesh = React.memo(function RoomMesh({
     prev.nightGlow === next.nightGlow &&
     prev.doorOffset === next.doorOffset &&
     prev.neighborMask === next.neighborMask &&
-    prev.wallMask === next.wallMask
+    prev.wallMask === next.wallMask &&
+    prev.exteriorMask === next.exteriorMask
   );
 });
 
@@ -4928,24 +5189,31 @@ function B1CarGatePortal({
 }
 
 /**
- * Exterior Building Walls, Panoramic Curtain-Wall Windows, Corner Pilasters, Spandrel Trims & Rooftop Crown.
- * Renders for BOTH Full Tower mode AND Floor Cutaway mode (showing cutaway exterior walls & glass windows
- * on the displaying activeFloor so it always reads as a real enclosed building floor!).
+ * Organic Room-Shaped Exterior Facade, Always-On Boundary Windows, Architectural Corners & Terraced Roofs.
+ * Instead of forcing a rigid 10×10 box, the building outlook strictly hugs the actual built rooms & lifts
+ * on every floor — so stepped setbacks, L-shapes, twin towers, skybridges & cantilevers look genuinely sculptural,
+ * and EVERY room face sitting on the building boundary of its floor automatically gets panoramic windows!
  */
 function TowerStructureSlabs({
+  rooms,
+  lifts,
   maxBuiltFloor,
   activeFloor,
   cutawayEnabled,
   nightGlow,
   plotBounds,
   entranceCol,
+  entranceRow,
 }: {
+  rooms: RoomInstance[];
+  lifts: LiftShaft[];
   maxBuiltFloor: number;
   activeFloor: number;
   cutawayEnabled: boolean;
   nightGlow: number;
   plotBounds: PlotBounds;
   entranceCol: number;
+  entranceRow: number;
 }) {
   const beaconMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
 
@@ -4971,95 +5239,279 @@ function TowerStructureSlabs({
       }),
     [],
   );
-  const crownGlassMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: "#b8dcf0",
-        emissive: "#fcd38d",
-        emissiveIntensity: 0.2,
-        transparent: true,
-        opacity: 0.6,
-        roughness: 0.08,
-        metalness: 0.3,
-      }),
-    [],
-  );
   useEffect(() => {
     glassMat.color.set(nightGlow > 0.4 ? "#f6d9a2" : "#9cc9e6");
-    glassMat.emissiveIntensity = nightGlow * 0.55;
-    glassMat.opacity = 0.22 + nightGlow * 0.12;
-    crownGlassMat.emissiveIntensity = 0.2 + nightGlow * 1.3;
-  }, [glassMat, crownGlassMat, nightGlow]);
+    glassMat.emissiveIntensity = nightGlow * 0.52;
+    glassMat.opacity = 0.2 + nightGlow * 0.1;
+  }, [glassMat, nightGlow]);
   useEffect(
     () => () => {
       glassMat.dispose();
-      crownGlassMat.dispose();
     },
-    [glassMat, crownGlassMat],
+    [glassMat],
   );
 
-  // Expandable complex: every facade, slab edge & crown follows the current plotBounds.
   const frame = getPlotFrame(plotBounds);
   const TW = frame.w;
   const TD = frame.d;
   const halfW = TW / 2;
   const halfD = TD / 2;
   const glassOffset = 0.14;
-  const entranceX = colToWorldX(entranceCol) - frame.cx;
   const isBasementCut = cutawayEnabled && activeFloor < 0;
-
   const topFloor = cutawayEnabled ? Math.max(0, activeFloor) : Math.max(0, maxBuiltFloor);
-  // In cutaway mode, slice the active displaying floor cleanly to 72% height so walls & windows show clearly without hiding interiors
-  const facadeHeight = cutawayEnabled
-    ? topFloor * FLOOR_HEIGHT + FLOOR_HEIGHT * 0.72
-    : (topFloor + 1) * FLOOR_HEIGHT;
-  const facadeCenterY = facadeHeight / 2;
-  const aboveGroundFloors = topFloor + 1;
+  const ringIntensity = 0.5 + nightGlow * 1.6;
 
-  // Instanced facade members: travertine spandrel bands, champagne reveals & slim vertical mullions
-  const { spandrels, reveals, mullions } = useMemo(() => {
+  // Build exact per-floor room silhouette & boundary window facade in instanced GPU buffers!
+  const {
+    spandrels,
+    reveals,
+    mullions,
+    kneeWalls,
+    headRails,
+    glassPanes,
+    cornerColumns,
+    roofCaps,
+    roofTrims,
+    roofGlows,
+    spirePos,
+  } = useMemo(() => {
     const sp: BoxSpec[] = [];
     const rv: BoxSpec[] = [];
     const ml: BoxSpec[] = [];
-    if (isBasementCut) return { spandrels: sp, reveals: rv, mullions: ml };
-    const o = glassOffset;
-    const lastF = cutawayEnabled ? topFloor : topFloor + 1;
-    for (let f = 0; f <= lastF; f++) {
-      const y = floorToWorldY(f) - 0.02;
-      // Chamfered-look spandrel: main travertine band + slim recessed champagne reveal beneath
-      sp.push([0, y, -halfD - o, TW + 0.36, 0.24, 0.18]);
-      sp.push([0, y, halfD + o, TW + 0.36, 0.24, 0.18]);
-      sp.push([-halfW - o, y, 0, 0.18, 0.24, TD + 0.36]);
-      sp.push([halfW + o, y, 0, 0.18, 0.24, TD + 0.36]);
-      rv.push([0, y - 0.145, -halfD - o, TW + 0.3, 0.04, 0.2]);
-      rv.push([0, y - 0.145, halfD + o, TW + 0.3, 0.04, 0.2]);
-      rv.push([-halfW - o, y - 0.145, 0, 0.2, 0.04, TD + 0.3]);
-      rv.push([halfW + o, y - 0.145, 0, 0.2, 0.04, TD + 0.3]);
+    const kw: BoxSpec[] = [];
+    const hr: BoxSpec[] = [];
+    const gl: BoxSpec[] = [];
+    const cc: BoxSpec[] = [];
+    const rc: BoxSpec[] = [];
+    const rt: BoxSpec[] = [];
+    const rg: BoxSpec[] = [];
+    if (isBasementCut) {
+      return {
+        spandrels: sp,
+        reveals: rv,
+        mullions: ml,
+        kneeWalls: kw,
+        headRails: hr,
+        glassPanes: gl,
+        cornerColumns: cc,
+        roofCaps: rc,
+        roofTrims: rt,
+        roofGlows: rg,
+        spirePos: null as [number, number, number] | null,
+      };
     }
-    const cols = Math.round(TW / TILE_SIZE);
-    const rows = Math.round(TD / TILE_SIZE);
-    const upperH = Math.max(0.2, facadeHeight - FLOOR_HEIGHT);
-    for (let c = 1; c < cols; c++) {
-      const x = -halfW + c * TILE_SIZE;
-      ml.push([x, facadeCenterY, -halfD - o - 0.03, 0.06, facadeHeight, 0.08]);
-      if (aboveGroundFloors > 1) ml.push([x, FLOOR_HEIGHT + upperH / 2, halfD + o + 0.03, 0.06, upperH, 0.08]);
+
+    const occByFloor = new Map<number, Set<string>>();
+    const openAirByFloor = new Map<number, Set<string>>();
+    const roofExemptByFloor = new Map<number, Set<string>>();
+    const doorEdges = new Set<string>();
+    const addToSet = (map: Map<number, Set<string>>, f: number, k: string) => {
+      let s = map.get(f);
+      if (!s) {
+        s = new Set<string>();
+        map.set(f, s);
+      }
+      s.add(k);
+    };
+
+    for (const r of rooms) {
+      const h = (r.heightFloors ?? ROOM_DEFS[r.type].heightFloors ?? 1) >= 2 ? 2 : 1;
+      for (let df = 0; df < h; df++) {
+        const f = r.floor + df;
+        if (f < 0) continue;
+        for (let dc = 0; dc < r.width; dc++) {
+          for (let dr = 0; dr < r.depth; dr++) {
+            const k = `${r.col + dc},${r.row + dr}`;
+            addToSet(occByFloor, f, k);
+            if (r.type === "garden" || r.type === "helipad") {
+              addToSet(openAirByFloor, f, k);
+              addToSet(roofExemptByFloor, f, k);
+            } else if (r.type === "cathedral" || r.type === "atrium") {
+              addToSet(roofExemptByFloor, f, k);
+            }
+          }
+        }
+      }
+      if (r.type === "stairs" && r.floor + 1 >= 0) {
+        addToSet(occByFloor, r.floor + 1, `${r.col},${r.row}`);
+      }
+      if (r.type === "door" && r.floor === 0) {
+        doorEdges.add(`0:${r.col}:${r.row}:${r.facing}`);
+      }
     }
-    for (let r = 1; r < rows; r++) {
-      const z = -halfD + r * TILE_SIZE;
-      ml.push([-halfW - o - 0.03, facadeCenterY, z, 0.08, facadeHeight, 0.06]);
-      ml.push([halfW + o + 0.03, facadeCenterY, z, 0.08, facadeHeight, 0.06]);
+    for (const shaft of lifts) {
+      for (let f = Math.max(0, shaft.minFloor); f <= shaft.maxFloor; f++) {
+        addToSet(occByFloor, f, `${shaft.col},${shaft.row}`);
+      }
     }
-    return { spandrels: sp, reveals: rv, mullions: ml };
-  }, [isBasementCut, cutawayEnabled, topFloor, TW, TD, halfW, halfD, facadeHeight, facadeCenterY, aboveGroundFloors]);
+    // Keep Ground Floor Main Entrance doorway open on its south boundary!
+    doorEdges.add(`0:${entranceCol}:${entranceRow}:s`);
+
+    const DIRS: ReadonlyArray<{ dir: CardinalDir; dc: number; dr: number }> = [
+      { dir: "n", dc: 0, dr: -1 },
+      { dir: "s", dc: 0, dr: 1 },
+      { dir: "e", dc: 1, dr: 0 },
+      { dir: "w", dc: -1, dr: 0 },
+    ];
+    const halfT = TILE_SIZE / 2;
+    const edgeOut = halfT + 0.04;
+    const kneeH = 0.42;
+
+    for (let f = 0; f <= topFloor; f++) {
+      const occ = occByFloor.get(f);
+      if (!occ || occ.size === 0) continue;
+      const occAbove = occByFloor.get(f + 1);
+      const openAir = openAirByFloor.get(f);
+      const roofExempt = roofExemptByFloor.get(f);
+      const baseY = floorToWorldY(f);
+      const isSliceTop = cutawayEnabled && f === topFloor;
+      const wallH = isSliceTop ? FLOOR_HEIGHT * 0.72 : FLOOR_HEIGHT;
+      const glassH = Math.max(0.24, wallH - kneeH - 0.06);
+      const seenCorners = new Set<string>();
+
+      for (const k of occ) {
+        const [colStr, rowStr] = k.split(",");
+        const col = Number(colStr);
+        const row = Number(rowStr);
+        const wx = colToWorldX(col);
+        const wz = rowToWorldZ(row);
+        const tileOpenAir = openAir?.has(k) ?? false;
+        const tileRoofExempt = roofExempt?.has(k) ?? false;
+        const hasAbove = occAbove?.has(k) ?? false;
+        const showRoofHere = !hasAbove && !tileRoofExempt && (!cutawayEnabled || f < topFloor);
+
+        if (showRoofHere) {
+          rc.push([wx, baseY + FLOOR_HEIGHT + 0.1, wz, TILE_SIZE + 0.06, 0.2, TILE_SIZE + 0.06]);
+        }
+
+        for (const { dir, dc, dr } of DIRS) {
+          const neighborKey = `${col + dc},${row + dr}`;
+          if (occ.has(neighborKey)) continue; // Interior edge — NOT a building boundary!
+
+          const horiz = dc === 0;
+          const ex = wx + dc * edgeOut;
+          const ez = wz + dr * edgeOut;
+          const span = TILE_SIZE + 0.08;
+
+          // 1. Floor-edge travertine spandrel band + champagne reveal beneath
+          sp.push([ex, baseY - 0.02, ez, horiz ? span : 0.14, 0.2, horiz ? 0.14 : span]);
+          rv.push([ex, baseY - 0.135, ez, horiz ? span - 0.02 : 0.16, 0.035, horiz ? 0.16 : span - 0.02]);
+
+          // 2. Terraced rooftop parapet coping & warm glow ring along exposed roof edges
+          if (showRoofHere) {
+            const ry = baseY + FLOOR_HEIGHT + 0.22;
+            rt.push([ex, ry, ez, horiz ? span + 0.04 : 0.16, 0.08, horiz ? 0.16 : span + 0.04]);
+            rg.push([ex, ry + 0.06, ez, horiz ? span : 0.05, 0.045, horiz ? 0.05 : span]);
+          }
+
+          // 3. Skip exterior glazing on Ground Main Entrance / Building Doorways
+          if (doorEdges.has(`${f}:${col}:${row}:${dir}`)) continue;
+
+          if (tileOpenAir) {
+            // Open-air Sky Garden or Helipad boundary: sleek low glass terrace balustrade + champagne rail
+            gl.push([ex, baseY + 0.28, ez, horiz ? TILE_SIZE - 0.04 : 0.04, 0.44, horiz ? 0.04 : TILE_SIZE - 0.04]);
+            hr.push([ex, baseY + 0.52, ez, horiz ? span : 0.09, 0.05, horiz ? 0.09 : span]);
+          } else {
+            // TRUE BUILDING BOUNDARY FOR FLOOR f -> ALWAYS HAS PANORAMIC WINDOWS!
+            kw.push([ex, baseY + kneeH / 2, ez, horiz ? span : 0.12, kneeH, horiz ? 0.12 : span]);
+            gl.push([
+              ex,
+              baseY + kneeH + glassH / 2,
+              ez,
+              horiz ? TILE_SIZE - 0.02 : 0.045,
+              glassH,
+              horiz ? 0.045 : TILE_SIZE - 0.02,
+            ]);
+            hr.push([ex, baseY + wallH - 0.03, ez, horiz ? span : 0.11, 0.06, horiz ? 0.11 : span]);
+            // Center slim champagne vertical window mullion
+            ml.push([ex, baseY + kneeH + glassH / 2, ez, 0.055, glassH, 0.055]);
+          }
+        }
+
+        // Architectural slim corner columns at every true outer or inner silhouette corner!
+        for (const vx of [0, 1]) {
+          for (const vz of [0, 1]) {
+            const vCol = col + vx;
+            const vRow = row + vz;
+            const vk = `${vCol},${vRow}`;
+            if (seenCorners.has(vk)) continue;
+            seenCorners.add(vk);
+            let adjCount = 0;
+            if (occ.has(`${vCol - 1},${vRow - 1}`)) adjCount++;
+            if (occ.has(`${vCol},${vRow - 1}`)) adjCount++;
+            if (occ.has(`${vCol - 1},${vRow}`)) adjCount++;
+            if (occ.has(`${vCol},${vRow}`)) adjCount++;
+            if (adjCount === 1 || adjCount === 3) {
+              const cx = colToWorldX(vCol) - halfT;
+              const cz = rowToWorldZ(vRow) - halfT;
+              cc.push([cx, baseY + wallH / 2, cz, 0.17, wallH + 0.04, 0.17]);
+            }
+          }
+        }
+      }
+    }
+
+    // Place subtle rooftop spire over an actual top-floor occupied tile (never floating over empty air!)
+    let spire: [number, number, number] | null = null;
+    if (!cutawayEnabled && topFloor >= 3) {
+      const topOcc = occByFloor.get(topFloor);
+      const topExempt = roofExemptByFloor.get(topFloor);
+      if (topOcc && topOcc.size > 0) {
+        const candidates: Array<[number, number]> = [];
+        for (const k of topOcc) {
+          if (topExempt?.has(k)) continue;
+          const [c, r] = k.split(",").map(Number);
+          candidates.push([c, r]);
+        }
+        if (candidates.length > 0) {
+          let sumC = 0;
+          let sumR = 0;
+          for (const [c, r] of candidates) {
+            sumC += c;
+            sumR += r;
+          }
+          const avgC = sumC / candidates.length;
+          const avgR = sumR / candidates.length;
+          let best = candidates[0];
+          let bestD = Infinity;
+          for (const cand of candidates) {
+            const d = Math.hypot(cand[0] - avgC, cand[1] - avgR);
+            if (d < bestD) {
+              bestD = d;
+              best = cand;
+            }
+          }
+          spire = [colToWorldX(best[0]), floorToWorldY(topFloor + 1) + 0.2, rowToWorldZ(best[1])];
+        }
+      }
+    }
+
+    return {
+      spandrels: sp,
+      reveals: rv,
+      mullions: ml,
+      kneeWalls: kw,
+      headRails: hr,
+      glassPanes: gl,
+      cornerColumns: cc,
+      roofCaps: rc,
+      roofTrims: rt,
+      roofGlows: rg,
+      spirePos: spire,
+    };
+  }, [rooms, lifts, isBasementCut, cutawayEnabled, topFloor, entranceCol, entranceRow]);
 
   const travertine = getTexturedSurfaceMaterial(CARTOON_PALETTE.travertine, "travertine");
   const basementConcrete = getTexturedSurfaceMaterial("#6b7380", "concrete");
+  const roofGlowMat = useMemo(
+    () => getGlowMat("#fff4d6", "#fbbf24", ringIntensity),
+    [ringIntensity],
+  );
 
   // Basement cutaway retaining walls when displaying B1 / B2
   if (isBasementCut) {
     const baseY = floorToWorldY(activeFloor);
     const wallH = FLOOR_HEIGHT * 0.7;
-    // Two-lane B1 West Car Entrance (row 5, IN) & Exit (row 6, OUT): split the retaining wall around both
     const showGate = activeFloor === -1;
     const gateZ = (rowToWorldZ(B1_CAR_IN_ROW) + rowToWorldZ(B1_CAR_OUT_ROW)) / 2 - frame.cz;
     const gateHalf = TILE_SIZE;
@@ -5073,7 +5525,6 @@ function TowerStructureSlabs({
       : [[wallMinZ, wallMaxZ]];
     return (
       <group position={[frame.cx, baseY, frame.cz]}>
-        {/* North, West, East board-formed concrete retaining walls (South stays open for cutaway view) */}
         <mesh position={[0, wallH / 2, -halfD - glassOffset]} receiveShadow material={basementConcrete}>
           <boxGeometry args={[TW + 0.36, wallH, 0.2]} />
         </mesh>
@@ -5093,7 +5544,6 @@ function TowerStructureSlabs({
         <mesh position={[halfW + glassOffset, wallH / 2, 0]} receiveShadow material={basementConcrete}>
           <boxGeometry args={[0.2, wallH, TD + 0.36]} />
         </mesh>
-        {/* Champagne cap rail along the retaining wall tops */}
         <mesh position={[0, wallH + 0.02, -halfD - glassOffset]} material={CHAMPAGNE_MAT}>
           <boxGeometry args={[TW + 0.4, 0.04, 0.24]} />
         </mesh>
@@ -5104,110 +5554,25 @@ function TowerStructureSlabs({
     );
   }
 
-  // Displaying floor knee-wall & panoramic window ribbon dimensions
-  const sliceBaseY = floorToWorldY(topFloor);
-  const kneeWallH = 0.56;
-  const windowRibbonH = FLOOR_HEIGHT * 0.72 - kneeWallH;
-  const glassH = Math.max(0.2, facadeHeight - 0.12);
-  const ringIntensity = 0.5 + nightGlow * 1.8;
+  const entranceWorldX = colToWorldX(entranceCol);
+  const entranceWorldZ = rowToWorldZ(entranceRow) + TILE_SIZE / 2 + 0.06;
 
   return (
-    <group position={[frame.cx, 0, frame.cz]}>
-      {/* 4 slim brushed-titanium corner columns with champagne shoe & cap */}
-      {[
-        [-halfW - 0.12, -halfD - 0.12],
-        [halfW + 0.12, -halfD - 0.12],
-        [-halfW - 0.12, halfD + 0.12],
-        [halfW + 0.12, halfD + 0.12],
-      ].map(([cx, cz], idx) => (
-        <group key={`pilaster-${idx}`} position={[cx, 0, cz]}>
-          <mesh position={[0, facadeCenterY, 0]} castShadow receiveShadow material={TITANIUM_MAT}>
-            <boxGeometry args={[0.32, facadeHeight + 0.12, 0.32]} />
-          </mesh>
-          <mesh position={[0, 0.12, 0]} material={CHAMPAGNE_MAT}>
-            <boxGeometry args={[0.38, 0.24, 0.38]} />
-          </mesh>
-        </group>
-      ))}
-
-      {/* Crisp chamfered spandrel bands + champagne reveals + slim mullions (3 instanced draw calls) */}
+    <group>
+      {/* Room-shaped exterior spandrels, knee-walls, mullions, columns, panoramic glass & terraced roofs (9 instanced draw calls!) */}
       <InstancedBoxes boxes={spandrels} material={travertine} receiveShadow />
       <InstancedBoxes boxes={reveals} material={CHAMPAGNE_MAT} />
+      <InstancedBoxes boxes={kneeWalls} material={travertine} receiveShadow />
+      <InstancedBoxes boxes={headRails} material={TITANIUM_MAT} />
       <InstancedBoxes boxes={mullions} material={CHAMPAGNE_MAT} />
+      <InstancedBoxes boxes={cornerColumns} material={TITANIUM_MAT} receiveShadow />
+      <InstancedBoxes boxes={glassPanes} material={glassMat} />
+      <InstancedBoxes boxes={roofCaps} material={travertine} receiveShadow />
+      <InstancedBoxes boxes={roofTrims} material={CHAMPAGNE_MAT} />
+      <InstancedBoxes boxes={roofGlows} material={roofGlowMat} />
 
-      {/* Displaying Floor Exterior Knee-Walls (North, West, East, plus flanking South walls on upper floors) */}
-      {cutawayEnabled && (
-        <group position={[0, sliceBaseY + kneeWallH / 2, 0]}>
-          <mesh position={[0, 0, -halfD - glassOffset]} receiveShadow material={travertine}>
-            <boxGeometry args={[TW + 0.24, kneeWallH, 0.18]} />
-          </mesh>
-          <mesh position={[-halfW - glassOffset, 0, 0]} receiveShadow material={travertine}>
-            <boxGeometry args={[0.18, kneeWallH, TD + 0.24]} />
-          </mesh>
-          <mesh position={[halfW + glassOffset, 0, 0]} receiveShadow material={travertine}>
-            <boxGeometry args={[0.18, kneeWallH, TD + 0.24]} />
-          </mesh>
-          {/* South exterior knee-wall (leaves the Ground entrance open!) */}
-          {topFloor > 0 ? (
-            <mesh position={[0, 0, halfD + glassOffset]} receiveShadow material={travertine}>
-              <boxGeometry args={[TW + 0.24, kneeWallH * 0.78, 0.16]} />
-            </mesh>
-          ) : (
-            <>
-              <mesh position={[-halfW * 0.56, 0, halfD + glassOffset]} material={travertine}>
-                <boxGeometry args={[TW * 0.44, kneeWallH * 0.78, 0.16]} />
-              </mesh>
-              <mesh position={[halfW * 0.56, 0, halfD + glassOffset]} material={travertine}>
-                <boxGeometry args={[TW * 0.44, kneeWallH * 0.78, 0.16]} />
-              </mesh>
-            </>
-          )}
-          {/* Slim brushed-titanium window head rail along the sliced displaying floor */}
-          <mesh position={[0, windowRibbonH + kneeWallH / 2, -halfD - glassOffset]} material={TITANIUM_MAT}>
-            <boxGeometry args={[TW + 0.26, 0.07, 0.12]} />
-          </mesh>
-          <mesh position={[-halfW - glassOffset, windowRibbonH + kneeWallH / 2, 0]} material={TITANIUM_MAT}>
-            <boxGeometry args={[0.12, 0.07, TD + 0.26]} />
-          </mesh>
-          <mesh position={[halfW + glassOffset, windowRibbonH + kneeWallH / 2, 0]} material={TITANIUM_MAT}>
-            <boxGeometry args={[0.12, 0.07, TD + 0.26]} />
-          </mesh>
-          {topFloor > 0 && (
-            <mesh position={[0, windowRibbonH + kneeWallH / 2, halfD + glassOffset]} material={TITANIUM_MAT}>
-              <boxGeometry args={[TW + 0.26, 0.07, 0.12]} />
-            </mesh>
-          )}
-        </group>
-      )}
-
-      {/* Reflective sky-glass curtain wall (interiors remain clearly visible!) */}
-      <mesh position={[0, facadeCenterY, -halfD - glassOffset + 0.02]} material={glassMat}>
-        <boxGeometry args={[TW, glassH, 0.05]} />
-      </mesh>
-      <mesh position={[-halfW - glassOffset + 0.02, facadeCenterY, 0]} material={glassMat}>
-        <boxGeometry args={[0.05, glassH, TD]} />
-      </mesh>
-      <mesh position={[halfW + glassOffset - 0.02, facadeCenterY, 0]} material={glassMat}>
-        <boxGeometry args={[0.05, glassH, TD]} />
-      </mesh>
-      {/* South face: flanking storefront glazing on Ground Floor + full panoramic glazing above */}
-      {cutawayEnabled && topFloor === 0 && (
-        <>
-          {[-halfW * 0.56, halfW * 0.56].map((sx) => (
-            <mesh key={`store-${sx}`} position={[sx, kneeWallH + windowRibbonH / 2, halfD + glassOffset - 0.02]} material={glassMat}>
-              <boxGeometry args={[TW * 0.44, Math.max(0.2, windowRibbonH - 0.06), 0.05]} />
-            </mesh>
-          ))}
-        </>
-      )}
-      {aboveGroundFloors > 1 && (
-        <mesh position={[0, FLOOR_HEIGHT + (facadeHeight - FLOOR_HEIGHT) / 2, halfD + glassOffset - 0.02]} material={glassMat}>
-          <boxGeometry args={[TW, Math.max(0.2, facadeHeight - FLOOR_HEIGHT - 0.12), 0.05]} />
-        </mesh>
-      )}
-
-      {/* Ground Floor South Main Entrance: champagne portal, frameless glass doors & stone threshold */}
-      <group position={[entranceX, 0, halfD + 0.1]}>
+      {/* Ground Floor South Main Entrance anchored to the ACTUAL entrance lobby tile */}
+      <group position={[entranceWorldX, 0, entranceWorldZ]}>
         {[-1, 1].map((side) => (
           <mesh key={`jamb-${side}`} position={[side * TILE_SIZE * 0.52, FLOOR_HEIGHT * 0.42, 0]} material={CHAMPAGNE_MAT}>
             <boxGeometry args={[0.12, FLOOR_HEIGHT * 0.84, 0.2]} />
@@ -5221,7 +5586,6 @@ function TowerStructureSlabs({
             <boxGeometry args={[TILE_SIZE * 0.48, FLOOR_HEIGHT * 0.78, 0.04]} />
           </mesh>
         ))}
-        {/* Slim vertical brass pull handles */}
         {[-0.08, 0.08].map((dx) => (
           <mesh key={`pull-${dx}`} position={[dx, FLOOR_HEIGHT * 0.38, 0.07]} material={CHAMPAGNE_MAT}>
             <boxGeometry args={[0.03, 0.5, 0.03]} />
@@ -5232,77 +5596,40 @@ function TowerStructureSlabs({
         </mesh>
       </group>
 
-      {/* Cantilevered glass-and-gold entrance canopy with tension rods & warm LED downlight */}
+      {/* Cantilevered glass-and-gold entrance canopy */}
       {(!cutawayEnabled || activeFloor >= 1) && (
-        <group position={[entranceX, FLOOR_HEIGHT - 0.1, halfD + 0.14]}>
+        <group position={[entranceWorldX, FLOOR_HEIGHT - 0.1, entranceWorldZ + 0.04]}>
           <mesh position={[0, 0, 0.72]} material={ENTRANCE_GLASS_MAT}>
-            <boxGeometry args={[TILE_SIZE * 2.3, 0.05, 1.44]} />
+            <boxGeometry args={[TILE_SIZE * 2.1, 0.05, 1.36]} />
           </mesh>
-          <mesh position={[0, 0, 1.44]} material={CHAMPAGNE_MAT}>
-            <boxGeometry args={[TILE_SIZE * 2.34, 0.12, 0.06]} />
+          <mesh position={[0, 0, 1.4]} material={CHAMPAGNE_MAT}>
+            <boxGeometry args={[TILE_SIZE * 2.14, 0.12, 0.06]} />
           </mesh>
           {[-1, 1].map((side) => (
-            <mesh key={`edge-${side}`} position={[side * TILE_SIZE * 1.15, 0, 0.72]} material={CHAMPAGNE_MAT}>
-              <boxGeometry args={[0.06, 0.1, 1.44]} />
-            </mesh>
-          ))}
-          {/* Diagonal tension rods from the facade down to the canopy lip */}
-          {[-0.8, 0.8].map((fx) => (
-            <mesh
-              key={`rod-${fx}`}
-              position={[fx * TILE_SIZE, 0.5, 0.72]}
-              rotation={[-Math.atan2(1.44, 1.0), 0, 0]}
-              material={TITANIUM_MAT}
-            >
-              <boxGeometry args={[0.03, Math.hypot(1.44, 1.0), 0.03]} />
+            <mesh key={`edge-${side}`} position={[side * TILE_SIZE * 1.05, 0, 0.7]} material={CHAMPAGNE_MAT}>
+              <boxGeometry args={[0.06, 0.1, 1.36]} />
             </mesh>
           ))}
           <mesh
             geometry={UNIT_BOX_GEOM}
-            position={[0, -0.05, 1.3]}
-            scale={[TILE_SIZE * 2.0, 0.025, 0.05]}
+            position={[0, -0.05, 1.26]}
+            scale={[TILE_SIZE * 1.85, 0.025, 0.05]}
             material={getGlowMat("#fff7e0", "#fcd38d", 0.7 + nightGlow * 1.4)}
           />
         </group>
       )}
 
-      {/* Illuminated rooftop crown: travertine cornice, glowing perimeter light ring, glass lantern & spire */}
-      {!cutawayEnabled && (
-        <group position={[0, floorToWorldY(topFloor + 1), 0]}>
-          <mesh position={[0, 0.16, 0]} castShadow receiveShadow material={travertine}>
-            <boxGeometry args={[TW + 0.62, 0.32, TD + 0.62]} />
+      {/* Sleek rooftop architectural spire perched cleanly on an actual top-floor roof tile */}
+      {spirePos && (
+        <group position={spirePos}>
+          <mesh position={[0, 0.28, 0]} castShadow material={TITANIUM_MAT}>
+            <boxGeometry args={[1.4, 0.56, 1.4]} />
           </mesh>
-          <mesh position={[0, 0.34, 0]} material={CHAMPAGNE_MAT}>
-            <boxGeometry args={[TW + 0.5, 0.04, TD + 0.5]} />
+          <mesh position={[0, 0.56 + 1.5, 0]} castShadow material={CHAMPAGNE_MAT}>
+            <cylinderGeometry args={[0.04, 0.18, 3.0, 8]} />
           </mesh>
-          {/* Glowing perimeter light ring */}
-          {[
-            [0, -(TD + 0.5) / 2, TW + 0.5, 0.06],
-            [0, (TD + 0.5) / 2, TW + 0.5, 0.06],
-            [-(TW + 0.5) / 2, 0, 0.06, TD + 0.5],
-            [(TW + 0.5) / 2, 0, 0.06, TD + 0.5],
-          ].map(([x, z, sx, sz], i) => (
-            <mesh
-              key={`ring-${i}`}
-              geometry={UNIT_BOX_GEOM}
-              position={[x, 0.4, z]}
-              scale={[sx, 0.06, sz]}
-              material={getGlowMat("#fff4d6", "#fbbf24", ringIntensity)}
-            />
-          ))}
-          {/* Setback glass lantern crown */}
-          <mesh position={[0, 0.36 + 0.6, -TD * 0.08]} material={crownGlassMat}>
-            <boxGeometry args={[TW * 0.42, 1.2, TD * 0.42]} />
-          </mesh>
-          <mesh position={[0, 0.36 + 1.24, -TD * 0.08]} castShadow material={TITANIUM_MAT}>
-            <boxGeometry args={[TW * 0.46, 0.1, TD * 0.46]} />
-          </mesh>
-          {/* Champagne spire + pulsing aviation beacon */}
-          <mesh position={[0, 0.36 + 1.3 + 1.7, -TD * 0.08]} castShadow material={CHAMPAGNE_MAT}>
-            <cylinderGeometry args={[0.04, 0.22, 3.4, 8]} />
-          </mesh>
-          <mesh position={[0, 0.36 + 1.3 + 3.5, -TD * 0.08]}>
-            <sphereGeometry args={[0.16, 10, 10]} />
+          <mesh position={[0, 0.56 + 3.1, 0]}>
+            <sphereGeometry args={[0.14, 10, 10]} />
             <meshStandardMaterial ref={beaconMatRef} color="#ef4444" emissive="#ef4444" emissiveIntensity={1.2} />
           </mesh>
         </group>
@@ -5312,8 +5639,10 @@ function TowerStructureSlabs({
 }
 
 /**
- * Leave real openings for lift wells, stairwells, car ramps AND 3×2×2 double-height halls rising
- * from the floor below. The slab itself follows the expandable plotBounds.
+ * Per-floor structural floor slab:
+ * - Basements (B1/B2) render the full excavated underground concrete slab with lift/stair/ramp/double-height cutouts.
+ * - Above-ground floors (0F+) strictly follow the ACTUAL built rooms & corridors on that floor (NOT a forced 10×10 rectangle!)
+ *   so stepped setbacks, twin towers, skybridges & sculptural silhouettes have real open sky around them!
  */
 function FloorSlab({
   floor,
@@ -5328,7 +5657,6 @@ function FloorSlab({
   rooms: RoomInstance[];
   plotBounds: PlotBounds;
 }) {
-  // Each hole is "col,row,width,depth" — multi-tile voids are punched as ONE clean rectangle.
   const holes: string[] = [];
   for (const shaft of lifts) {
     if (shaft.minFloor <= floor && shaft.maxFloor >= floor) holes.push(`${shaft.col},${shaft.row},1,1`);
@@ -5341,11 +5669,52 @@ function FloorSlab({
   }
   const holesKey = holes.sort().join(";");
   const { minCol, maxCol, minRow, maxRow } = plotBounds;
-  const geometry = useMemo(() => {
+
+  // Above-ground floors (0F+): emit instanced structural slab tiles ONLY under built rooms on this floor!
+  const aboveGroundBoxes = useMemo(() => {
+    if (floor < 0) return [] as BoxSpec[];
+    const voidSet = new Set<string>();
+    for (const shaft of lifts) {
+      if (shaft.minFloor <= floor && shaft.maxFloor >= floor) {
+        voidSet.add(`${shaft.col},${shaft.row}`);
+      }
+    }
+    for (const room of rooms) {
+      if (room.floor === floor && (room.type === "stairs" || room.type === "atrium")) {
+        voidSet.add(`${room.col},${room.row}`);
+      } else if (room.floor === floor - 1 && (room.type === "stairs" || room.type === "car_ramp" || (room.heightFloors ?? 1) >= 2)) {
+        for (let dc = 0; dc < room.width; dc++) {
+          for (let dr = 0; dr < room.depth; dr++) {
+            voidSet.add(`${room.col + dc},${room.row + dr}`);
+          }
+        }
+      }
+    }
+    const builtSet = new Set<string>();
+    for (const room of rooms) {
+      if (room.floor !== floor) continue;
+      for (let dc = 0; dc < room.width; dc++) {
+        for (let dr = 0; dr < room.depth; dr++) {
+          const k = `${room.col + dc},${room.row + dr}`;
+          if (!voidSet.has(k)) builtSet.add(k);
+        }
+      }
+    }
+    const y = floorToWorldY(floor) - 0.05;
+    const boxes: BoxSpec[] = [];
+    for (const k of builtSet) {
+      const [c, r] = k.split(",").map(Number);
+      boxes.push([colToWorldX(c), y, rowToWorldZ(r), TILE_SIZE + 0.02, 0.1, TILE_SIZE + 0.02]);
+    }
+    return boxes;
+  }, [floor, lifts, rooms]);
+
+  // Basement floors (B1/B2): full excavated concrete slab with real lift/ramp/metro cutouts
+  const basementGeometry = useMemo(() => {
+    if (floor >= 0) return null;
     const frame = getPlotFrame({ minCol, maxCol, minRow, maxRow });
     const x0 = frame.minX - 0.09;
     const x1 = frame.maxX + 0.09;
-    // Shape space is (x, -z) because the slab is rotated -90° about X
     const y0 = -frame.maxZ - 0.09;
     const y1 = -frame.minZ + 0.09;
     const shape = new THREE.Shape();
@@ -5369,19 +5738,27 @@ function FloorSlab({
       shape.holes.push(hole);
     }
     return new THREE.ExtrudeGeometry(shape, { depth: 0.1, bevelEnabled: false });
-  }, [holesKey, minCol, maxCol, minRow, maxRow]);
-  useEffect(() => () => geometry.dispose(), [geometry]);
+  }, [floor, holesKey, minCol, maxCol, minRow, maxRow]);
+
+  useEffect(() => () => basementGeometry?.dispose(), [basementGeometry]);
+
+  if (floor >= 0) {
+    return (
+      <InstancedBoxes
+        boxes={aboveGroundBoxes}
+        receiveShadow
+        material={getTexturedSurfaceMaterial(floor === activeFloor ? "#efe9df" : "#d9d2c5", "travertine", 0.4)}
+      />
+    );
+  }
+
   return (
     <mesh
-      geometry={geometry}
+      geometry={basementGeometry!}
       rotation={[-Math.PI / 2, 0, 0]}
       position={[0, floorToWorldY(floor) - 0.1, 0]}
       receiveShadow
-      material={
-        floor < 0
-          ? getTexturedSurfaceMaterial("#6b7380", "concrete", 0.4)
-          : getTexturedSurfaceMaterial(floor === activeFloor ? "#efe9df" : "#d9d2c5", "travertine", 0.4)
-      }
+      material={getTexturedSurfaceMaterial("#6b7380", "concrete", 0.4)}
     />
   );
 }
@@ -5733,12 +6110,13 @@ export function RoomModels() {
     return flips;
   }, [structRooms]);
 
-  const entranceCol = useMemo(() => getMainEntranceLobby(structRooms)?.col ?? 4, [structRooms]);
+  const mainEntrance = useMemo(() => getMainEntranceLobby(structRooms), [structRooms]);
+  const entranceCol = mainEntrance?.col ?? 4;
+  const entranceRow = mainEntrance?.row ?? plotBounds.maxRow;
 
-  // Compute 4-bit corridor/lobby surrounding wall mask: draw walls on any edge bordering empty space!
-  // Stay open when bordering another walkable tile, ANY built room, a lift shaft, an upper stairwell opening,
-  // or the Ground Floor South street entrance.
-  const wallMasks = useMemo(() => {
+  // Compute 4-bit corridor/lobby surrounding wall mask + per-room building-boundary exteriorMask (N/E/S/W):
+  // Any room side on floor >= 0 facing empty open air outside gets panoramic windows!
+  const { wallMasks, exteriorMasks } = useMemo(() => {
     const occupiedSet = new Set<string>();
     for (const r of structRooms) {
       for (let dc = 0; dc < r.width; dc++) {
@@ -5765,7 +6143,37 @@ export function RoomModels() {
     }
 
     const masks = new Map<string, number>();
+    const extMasks = new Map<string, number>();
+    const atriumSet = new Set<string>();
     for (const r of structRooms) {
+      if (r.type === "atrium") atriumSet.add(`${r.floor}:${r.col}:${r.row}`);
+    }
+    for (const r of structRooms) {
+      if (r.type === "atrium") {
+        // Mall atrium void renders glass balcony railings ONLY along edges meeting a solid non-atrium tile!
+        const f = r.floor;
+        const c = r.col;
+        const row = r.row;
+        let mask = 0;
+        if (occupiedSet.has(`${f}:${c}:${row - 1}`) && !atriumSet.has(`${f}:${c}:${row - 1}`)) mask |= MASK_N;
+        if (occupiedSet.has(`${f}:${c + 1}:${row}`) && !atriumSet.has(`${f}:${c + 1}:${row}`)) mask |= MASK_E;
+        if (occupiedSet.has(`${f}:${c}:${row + 1}`) && !atriumSet.has(`${f}:${c}:${row + 1}`)) mask |= MASK_S;
+        if (occupiedSet.has(`${f}:${c - 1}:${row}`) && !atriumSet.has(`${f}:${c - 1}:${row}`)) mask |= MASK_W;
+        masks.set(r.id, mask);
+        continue;
+      }
+      if (r.floor >= 0 && !ROOM_DEFS[r.type].walkable) {
+        let em = 0;
+        for (let dc = 0; dc < r.width; dc++) {
+          if (!occupiedSet.has(`${r.floor}:${r.col + dc}:${r.row - 1}`)) em |= MASK_N;
+          if (!occupiedSet.has(`${r.floor}:${r.col + dc}:${r.row + r.depth}`)) em |= MASK_S;
+        }
+        for (let dr = 0; dr < r.depth; dr++) {
+          if (!occupiedSet.has(`${r.floor}:${r.col - 1}:${r.row + dr}`)) em |= MASK_W;
+          if (!occupiedSet.has(`${r.floor}:${r.col + r.width}:${r.row + dr}`)) em |= MASK_E;
+        }
+        extMasks.set(r.id, em);
+      }
       if (r.type !== "corridor" && r.type !== "lobby") continue;
       const f = r.floor;
       const c = r.col;
@@ -5773,8 +6181,8 @@ export function RoomModels() {
       let mask = 0;
       if (!occupiedSet.has(`${f}:${c}:${row - 1}`)) mask |= MASK_N;
       if (!occupiedSet.has(`${f}:${c + 1}:${row}`)) mask |= MASK_E;
-      // Leave Ground Floor South entrance (row === plot maxRow) open to the street plaza!
-      const isGroundSouthEntrance = f === 0 && row === plotBounds.maxRow;
+      // Leave Ground Floor South entrance open to the street plaza!
+      const isGroundSouthEntrance = f === 0 && c === entranceCol && row === entranceRow;
       if (!isGroundSouthEntrance && !occupiedSet.has(`${f}:${c}:${row + 1}`)) mask |= MASK_S;
       // Leave the real B1 West Car Entrance/Exit portal open (no wall across the garage doorway!)
       const isB1CarGate =
@@ -5782,8 +6190,8 @@ export function RoomModels() {
       if (!isB1CarGate && !occupiedSet.has(`${f}:${c - 1}:${row}`)) mask |= MASK_W;
       masks.set(r.id, mask);
     }
-    return masks;
-  }, [structRooms, structLifts, plotBounds.maxRow, plotBounds.minCol]);
+    return { wallMasks: masks, exteriorMasks: extMasks };
+  }, [structRooms, structLifts, plotBounds.minCol, entranceCol, entranceRow]);
 
   const builtFloors = useMemo(() => {
     const set = new Set<number>();
@@ -5915,6 +6323,7 @@ export function RoomModels() {
           doorOffset={doorOffsets.get(room.id) ?? 0}
           neighborMask={neighborMasks.get(room.id) ?? 0}
           wallMask={wallMasks.get(room.id) ?? 0}
+          exteriorMask={exteriorMasks.get(room.id) ?? 0}
           onSelect={handleSelectRoom}
           onDemolish={handleDemolishRoom}
         />
@@ -5922,12 +6331,15 @@ export function RoomModels() {
       })}
 
       <TowerStructureSlabs
+        rooms={structRooms}
+        lifts={structLifts}
         maxBuiltFloor={maxBuiltFloor}
         activeFloor={activeFloor}
         cutawayEnabled={cutawayEnabled}
         nightGlow={nightGlow}
         plotBounds={plotBounds}
         entranceCol={entranceCol}
+        entranceRow={entranceRow}
       />
       <FloorNumberMarkers
         builtFloors={builtFloors}

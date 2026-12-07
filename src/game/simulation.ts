@@ -313,6 +313,8 @@ export function computeFloorFootfall(
   const hasLobbyFloor = new Set<number>();
   const hasMetroPlatformFloor = new Set<number>();
   const hasMetroConcourseFloor = new Set<number>();
+  const hasStageFloor = new Set<number>();
+  const hasAtriumFloor = new Set<number>();
   let connectedMetroCount = 0;
   const stairsTouchingByFloor = new Map<number, number>();
 
@@ -325,6 +327,11 @@ export function computeFloorFootfall(
     floors.add(r.floor);
     if (!r.connected) continue;
     if (r.type === "lobby") hasLobbyFloor.add(r.floor);
+    if (r.type === "stage" && !r.brokenDown) {
+      hasStageFloor.add(r.floor);
+      floors.add(r.floor + 1);
+    }
+    if (r.type === "atrium") hasAtriumFloor.add(r.floor);
     if (r.type === "metro" && !r.brokenDown) {
       connectedMetroCount++;
       hasMetroPlatformFloor.add(r.floor);
@@ -334,7 +341,7 @@ export function computeFloorFootfall(
     if (r.type === "stairs") {
       stairsTouchingByFloor.set(r.floor, (stairsTouchingByFloor.get(r.floor) ?? 0) + 1);
       stairsTouchingByFloor.set(r.floor + 1, (stairsTouchingByFloor.get(r.floor + 1) ?? 0) + 1);
-    } else if (!r.vacant && !ROOM_DEFS[r.type].walkable) {
+    } else if (!r.vacant && !ROOM_DEFS[r.type].walkable && r.type !== "atrium") {
       activeRoomsByFloor.set(r.floor, (activeRoomsByFloor.get(r.floor) ?? 0) + 1);
     }
   }
@@ -351,6 +358,9 @@ export function computeFloorFootfall(
     let score = peopleOnFloor * 14 + activeRooms * 7 + servingLifts * 7 + stairsTouching * 6;
     if (f === 0) score += 36; // Natural ground-floor street foot traffic
     if (hasLobbyFloor.has(f) && f > 0) score += 20; // Sky lobby transfer footfall
+    if (hasStageFloor.has(f)) score += 45; // Live Performing Area draws huge crowd footfall!
+    if (hasStageFloor.has(f - 1)) score += 24; // Atrium balcony onlookers on floor above stage!
+    if (hasAtriumFloor.has(f)) score += 8; // Open mall atrium prestige boost
     // 2-level Subway Station brings massive footfall across B2 platform, B1 concourse, and lower retail floors!
     if (hasMetroPlatformFloor.has(f)) score += 60;
     if (hasMetroConcourseFloor.has(f)) score += 72;
@@ -1235,6 +1245,7 @@ export function stepSimulation(
           "ski",
           "sport_center",
           "kid_center",
+          "stage",
           "hotel_counter",
         ].includes(r.type) &&
         (destCountByRoom.get(r.id) ?? 0) < r.capacity,
@@ -1692,12 +1703,14 @@ export function stepSimulation(
                     ? 75
                     : room.type === "hotel"
                       ? 85
-                      : room.type === "cinema" || room.type === "conference" || room.type === "museum"
-                        ? 35
-                        : isHotelFacilityType(room.type)
-                          ? 24
-                          : 18;
-        p.stress = Math.max(0, p.stress - (room.type === "toilet" ? 25 : 15));
+                      : room.type === "stage"
+                        ? 42
+                        : room.type === "cinema" || room.type === "conference" || room.type === "museum"
+                          ? 35
+                          : isHotelFacilityType(room.type)
+                            ? 24
+                            : 18;
+        p.stress = Math.max(0, p.stress - (room.type === "toilet" || room.type === "stage" ? 25 : 15));
         servedToday++;
         if (room.brokenDown) {
           p.staySeconds = 1;
@@ -1711,6 +1724,7 @@ export function stepSimulation(
           room.type === "foodcourt" ||
           room.type === "arcade" ||
           room.type === "kid_center" ||
+          room.type === "stage" ||
           room.type === "gym" ||
           room.type === "hotel_restaurant"
         ) {
@@ -2845,6 +2859,26 @@ export function stepSimulation(
         queuePressure,
       );
       if (moviegoer) trackAddedPerson(moviegoer);
+    }
+  }
+
+  // Live 6×2 Performing Area (Stage): attracts lively crowds throughout daytime & evening to gather & watch the show!
+  if (timeMinutes >= 540 && timeMinutes < 1320 && people.length < MAX_ACTIVE_PEOPLE) {
+    const stages = rooms.filter(
+      (r) =>
+        r.type === "stage" &&
+        r.connected &&
+        !r.onFire &&
+        !r.brokenDown &&
+        (destCountByRoom.get(r.id) ?? 0) < r.capacity,
+    );
+    if (stages.length > 0 && Math.random() < (isWeekendDay(day) ? 3.4 : 2.2) * capacityScale * dt) {
+      const lobby = pickBuildingEntrance(rooms);
+      if (lobby) {
+        const dest = stages[Math.floor(Math.random() * stages.length)];
+        const fan = makePerson("shopper", lobby, dest, rooms, lifts, null, queuePressure);
+        if (fan) trackAddedPerson(fan);
+      }
     }
   }
 

@@ -36,10 +36,10 @@ import type {
   VipInspectionState,
   VisualEffectEvent,
 } from "./types";
-import { createHkIfcTowerState } from "./examples/hkIfcPreset";
-import { createMarinaBayTowerState } from "./examples/marinaBayPreset";
-import { createTaipei101TowerState } from "./examples/taipei101Preset";
-import { createTokyoStationTowerState } from "./examples/tokyoStationPreset";
+import { createBurjKhalifaTowerState } from "./examples/burjKhalifaPreset";
+import { createHkIfc1MallTowerState } from "./examples/hkIfc1MallPreset";
+import { createMarinaBaySandsTowerState } from "./examples/marinaBaySandsPreset";
+import { createTaipei101TowerState } from "./examples/taipei101RebuildPreset";
 
 export interface PresetTowerState {
   funds: number;
@@ -72,40 +72,40 @@ export interface ExampleTowerMeta {
 
 export const EXAMPLE_TOWERS: ReadonlyArray<ExampleTowerMeta> = [
   {
-    id: "hk_ifc",
-    nameEn: "Hong Kong IFC Complex",
-    nameZh: "香港國際金融中心 (IFC)",
-    subtitleEn: "Twin Finance & Four Seasons Complex · 10F",
-    subtitleZh: "金融商辦＋四季飯店雙塔複合體 · 10層",
+    id: "hk_ifc1",
+    nameEn: "Hong Kong One IFC & ifc mall",
+    nameZh: "香港國際金融中心一期及商場",
+    subtitleEn: "Central Waterfront Mall Atrium, Oval Stage & One IFC Tower · 23 Levels",
+    subtitleZh: "中環海濱商場中庭、演藝廣場與國金一期摩天塔 · 23 層",
+    provider: "Grok 4.7",
+    floors: 23,
+  },
+  {
+    id: "burj_khalifa",
+    nameEn: "Burj Khalifa (Dubai)",
+    nameZh: "杜拜哈里發塔 (Burj Khalifa)",
+    subtitleEn: "Dubai Mall Atrium, Fountain Stage & Spiraling Stepped Spire · 24 Levels",
+    subtitleZh: "杜拜商場中庭、噴泉舞台與螺旋退縮尖塔 · 24 層",
     provider: "Codex",
-    floors: 10,
+    floors: 24,
   },
   {
-    id: "tokyo_station",
-    nameEn: "Tokyo Station Marunouchi",
-    nameZh: "東京車站丸之內複合體",
-    subtitleEn: "Metro Hub, Ramen Alley & Station Hotel · 10F",
-    subtitleZh: "地下捷運樞紐、拉麵一番街與車站飯店 · 10層",
-    provider: "Gemini",
-    floors: 10,
-  },
-  {
-    id: "marina_bay",
-    nameEn: "Marina Bay SkyPark Resort",
-    nameZh: "濱海灣金沙度假村",
-    subtitleEn: "Resort Mall, Twin Hotel & Rooftop Pool · 10F",
-    subtitleZh: "精品商場、飯店雙翼與頂樓無邊際泳池 · 10層",
+    id: "marina_bay_sands",
+    nameEn: "Marina Bay Sands (Singapore)",
+    nameZh: "新加坡濱海灣金沙酒店",
+    subtitleEn: "3 Freestanding Hotel Towers + Cantilevered SkyPark Boat Deck · 18 Levels",
+    subtitleZh: "三座獨立酒店高塔與頂樓空中花園無邊際泳池 · 18 層",
     provider: "Claude Code",
-    floors: 10,
+    floors: 18,
   },
   {
     id: "taipei_101",
-    nameEn: "Taipei 101 Sky Landmark",
+    nameEn: "Taipei 101 (Taipei)",
     nameZh: "台北 101 金融摩天大樓",
-    subtitleEn: "MRT Mall, Finance Offices & Sky Observatory · 10F",
-    subtitleZh: "捷運精品購物、金融總部與高空觀景台 · 10層",
-    provider: "Grok 4.7",
-    floors: 10,
+    subtitleEn: "4F Mall Atrium, Live Stage, Bamboo-Pagoda Tiers & Observatory · 22 Levels",
+    subtitleZh: "4層挑空商場中庭、演藝舞台、竹節高塔與觀景台 · 22 層",
+    provider: "Gemini",
+    floors: 22,
   },
 ];
 
@@ -454,12 +454,12 @@ export function createFreshTowerState(): PresetTowerState {
 
 export function createExampleTowerState(id: ExampleTowerId): PresetTowerState {
   switch (id) {
-    case "hk_ifc":
-      return createHkIfcTowerState();
-    case "tokyo_station":
-      return createTokyoStationTowerState();
-    case "marina_bay":
-      return createMarinaBayTowerState();
+    case "hk_ifc1":
+      return createHkIfc1MallTowerState();
+    case "burj_khalifa":
+      return createBurjKhalifaTowerState();
+    case "marina_bay_sands":
+      return createMarinaBaySandsTowerState();
     case "taipei_101":
       return createTaipei101TowerState();
   }

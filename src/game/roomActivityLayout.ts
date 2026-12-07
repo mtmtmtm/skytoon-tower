@@ -30,7 +30,8 @@ export type RoomActivityKind =
   | "toilet_sink"
   | "cathedral_pray"
   | "garden_stroll"
-  | "museum_admire";
+  | "museum_admire"
+  | "stage_watch";
 
 export interface RoomActivityPose {
   kind: RoomActivityKind;
@@ -252,6 +253,8 @@ function activity(
       return "cathedral_pray";
     case "museum":
       return "museum_admire";
+    case "stage":
+      return "stage_watch";
     default:
       return "garden_stroll";
   }
@@ -1142,6 +1145,48 @@ export function computeRoomActivityPose(
       }
       break;
     }
+
+    case "stage_watch": {
+      // Slot 0 & 1 perform live on the raised stage deck; all other slots form a lively crowd around the stage!
+      const longW = Math.max(w, d);
+      const shortD = Math.min(w, d);
+      const isRotated = d > w;
+      let sx: number;
+      let sz: number;
+      if (slot < 2) {
+        // Live performers on the elevated stage deck (-Z side) facing the cheering crowd (+Z)!
+        sx = (slot === 0 ? -0.95 : 0.95) + Math.sin(t * 1.4 + slot * 2) * 0.35;
+        sz = -shortD * 0.2;
+        y = 0.56;
+        yaw = 0;
+        const energy = Math.sin(t * 4.5 + phaseSeed);
+        la = -0.65 - Math.abs(energy) * 0.55;
+        ra = -0.55 - Math.abs(Math.cos(t * 4.5 + phaseSeed)) * 0.6;
+        roll = energy * 0.08;
+        hy = Math.sin(t * 2.2 + slot) * 0.25;
+      } else {
+        // Dense semicircular audience crowd gathered along the viewing plaza watching & cheering!
+        const fanIdx = slot - 2;
+        const rowBand = fanIdx % 2;
+        const colPos = Math.floor(fanIdx / 2);
+        const colsInBand = Math.max(4, Math.ceil((Math.max(8, totalInRoom) - 2) / 2));
+        const frac = colsInBand > 1 ? colPos / (colsInBand - 1) : 0.5;
+        sx = (frac - 0.5) * (longW * 0.86) + Math.sin(phaseSeed * 7) * 0.16;
+        sz = shortD * (0.16 + rowBand * 0.2) + Math.cos(phaseSeed * 5) * 0.08;
+        yaw = Math.atan2(0 - sx, -shortD * 0.24 - sz);
+        const cheer = intermittentPulse(phase + slot * 0.7, 5.2, 0.42);
+        la = -0.25 - cheer * 1.15;
+        ra = -0.25 - cheer * 1.15;
+        laz = cheer * 0.22;
+        raz = -cheer * 0.22;
+        y = 0.12 + cheer * Math.abs(Math.sin(t * 8 + phaseSeed)) * 0.04;
+        hy = Math.sin(t * 1.3 + phaseSeed) * 0.1;
+      }
+      x = isRotated ? sz : sx;
+      z = isRotated ? -sx : sz;
+      if (isRotated) yaw += Math.PI / 2;
+      break;
+    }
   }
 
   x = clamp(x, -w * 0.4, w * 0.4);
@@ -1199,6 +1244,7 @@ const LABELS: Record<RoomActivityKind, [string, string]> = {
   cathedral_pray: ["Praying", "祈禱靜思中"],
   garden_stroll: ["Enjoying the garden", "花園散步中"],
   museum_admire: ["Admiring exhibits", "欣賞博物館展品"],
+  stage_watch: ["Watching live show", "圍觀現場表演中"],
 };
 
 export function getRoomActivityLabel(

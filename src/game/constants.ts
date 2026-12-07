@@ -36,7 +36,7 @@ export const B1_CAR_IN_ROW = 5;
 export const B1_CAR_OUT_ROW = 6;
 export const B1_CAR_GATE_ROW = B1_CAR_IN_ROW; // West B1 garage portal row aligned with outdoor car ramp!
 export const MIN_FLOOR = -2; // B2
-export const MAX_FLOOR_CAP = 16; // 16F
+export const MAX_FLOOR_CAP = 40; // 40F — unrestricted sky-high landmark height!
 
 // 3D world dimensions (square 2D floor tiles)
 export const TILE_SIZE = 2.2;
@@ -112,7 +112,7 @@ export const STAR_REQUIREMENTS: StarRequirement[] = [
   },
   {
     star: 5,
-    maxFloor: 16,
+    maxFloor: 40,
     minPopulation: 125,
     minSatisfaction: 80,
     maxAvgWait: 13,
@@ -768,6 +768,46 @@ export const ROOM_DEFS: Record<RoomType, RoomDef> = {
     labelZh: "雲端大教堂 (4×3 · 5★)",
     descEn: "5★ Ultimate Crown (6F+, -8 kW). Unlocks the legendary 👑 TOWER Rating & hosts joyous Weekend Weddings!",
     descZh: "5★ 終極地標（6F以上、耗電8 kW）。解鎖傳奇 👑 TOWER 評級，週末舉辦盛大婚禮與鐘聲慶典！",
+  },
+  atrium: {
+    type: "atrium",
+    width: 1,
+    depth: 1,
+    walkable: false,
+    cost: 350,
+    dailyUpkeep: 10,
+    baseRentOrFee: 0,
+    capacity: 0,
+    powerDrawKw: 0,
+    minFloor: 0,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 1,
+    color: "#e0f2fe",
+    accentColor: "#38bdf8",
+    labelEn: "Mall Atrium Void (1×1)",
+    labelZh: "商場中庭挑空 (1×1)",
+    descEn: "Open hollow floor tile with sleek glass balcony railings — paint multi-tile, multi-story mall atriums looking down onto shops & live stages!",
+    descZh: "開放挑空的中庭空磚與玻璃護欄，可串聯出多層商場大中庭，俯瞰下方商店與演藝舞台！",
+  },
+  stage: {
+    type: "stage",
+    width: 6,
+    depth: 2,
+    walkable: false,
+    cost: 12000,
+    dailyUpkeep: 260,
+    baseRentOrFee: 45,
+    capacity: 56,
+    powerDrawKw: 6,
+    minFloor: 0,
+    maxFloor: MAX_FLOOR_CAP,
+    minStars: 1,
+    color: "#c084fc",
+    accentColor: "#9333ea",
+    labelEn: "Performing Area (6×2)",
+    labelZh: "演藝表演舞台 (6×2)",
+    descEn: "Live 6×2 concert & show stage! Draws large crowds to gather, cheer & watch shows around the stage while boosting mall & atrium footfall.",
+    descZh: "6×2 現場演藝舞台！舉辦精彩演出吸引大量群眾駐足圍觀歡呼，大幅帶動周圍商場與中庭人流！",
   },
 };
 

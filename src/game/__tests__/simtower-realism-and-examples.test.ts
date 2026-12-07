@@ -8,7 +8,7 @@ import {
   LAND_EXPANSION_COST,
   ROOM_DEFS,
 } from "../constants";
-import { createTaipei101TowerState } from "../examples/taipei101Preset";
+import { createTaipei101TowerState } from "../examples/taipei101RebuildPreset";
 import {
   cellKey,
   computeCarExitPath,
@@ -28,7 +28,7 @@ import { makePerson } from "../simulation";
 import type { ExampleTowerId, LiftShaft, PlotBounds, RoomInstance } from "../types";
 import { useGameStore } from "../../store/useGameStore";
 
-const EXAMPLE_IDS: ExampleTowerId[] = ["hk_ifc", "tokyo_station", "marina_bay", "taipei_101"];
+const EXAMPLE_IDS: ExampleTowerId[] = ["hk_ifc1", "burj_khalifa", "marina_bay_sands", "taipei_101"];
 
 function layoutKey(rooms: RoomInstance[], lifts: LiftShaft[]): string {
   const roomKey = rooms
@@ -437,6 +437,14 @@ describe("SimTower realism & iconic example towers", () => {
       const bounds = state.plotBounds;
       expect(state.rooms.length).toBeGreaterThan(0);
       expect(state.lifts.length).toBeGreaterThan(0);
+      // Opens in see-inside view (not sealed Full Tower)
+      expect(state.cutawayEnabled).toBe(true);
+      // Unrestricted real-life landmark height (15F+!)
+      const topFloor = Math.max(...state.rooms.map((r) => r.floor));
+      expect(topFloor).toBeGreaterThanOrEqual(15);
+      expect(state.rooms.some((r) => r.type === "atrium")).toBe(true);
+      expect(state.rooms.some((r) => r.type === "stage")).toBe(true);
+      expect(state.rooms.some((r) => r.type === "metro")).toBe(true);
 
       for (const room of state.rooms) expect(insidePlot(room, bounds)).toBe(true);
       for (const lift of state.lifts) {
@@ -490,13 +498,13 @@ describe("SimTower realism & iconic example towers", () => {
     }
 
     const taipei = createTaipei101TowerState();
-    expect(taipei.plotBounds).toEqual({ minCol: 0, maxCol: 11, minRow: 0, maxRow: 9 });
+    expect(taipei.plotBounds).toEqual({ minCol: 0, maxCol: 13, minRow: 0, maxRow: 9 });
     expect(taipei.stars).toBe(5);
-    expect(taipei.funds).toBe(190000);
+    expect(taipei.funds).toBe(260000);
     expect(taipei.notifications.some((n) => n.messageEn.includes("Taipei 101") && n.messageZh.includes("台北"))).toBe(
       true,
     );
-    for (let floor = -2; floor <= 9; floor++) {
+    for (let floor = -2; floor <= 19; floor++) {
       expect(taipei.rooms.some((r) => r.floor === floor)).toBe(true);
     }
     for (const type of [
@@ -506,42 +514,33 @@ describe("SimTower realism & iconic example towers", () => {
       "carpark",
       "lobby",
       "mall",
+      "atrium",
+      "stage",
       "foodcourt",
       "garden",
       "stairs",
-      "cinema",
       "toilet",
       "commercial",
       "medical",
       "security",
-      "hotel_counter",
-      "housekeeping",
       "conference",
       "gym",
-      "residential",
-      "hotel",
       "hotel_restaurant",
+      "museum",
       "cathedral",
-      "helipad",
     ]) {
       expect(taipei.rooms.some((r) => r.type === type)).toBe(true);
     }
-    expect(taipei.rooms.find((r) => r.type === "cinema")).toMatchObject({ floor: 1, heightFloors: 2 });
-    expect(new Set(taipei.rooms.filter((r) => r.type === "foodcourt").map((r) => r.variant))).toEqual(
-      new Set([0, 1, 2, 3]),
-    );
-    expect(new Set(taipei.rooms.filter((r) => r.type === "residential").map((r) => r.variant))).toEqual(
-      new Set([0, 1, 2, 3]),
-    );
     expect(taipei.rooms.filter((r) => r.floor === 0 && r.type === "lobby").length).toBeGreaterThan(0);
     expect(taipei.rooms.filter((r) => r.floor === 5 && r.type === "lobby").length).toBeGreaterThan(0);
-    for (const kind of ["standard", "express", "service"] as const) {
+    for (const kind of ["standard", "express"] as const) {
       const bank = taipei.lifts.filter((l) => l.type === kind);
       expect(bank.length).toBeGreaterThanOrEqual(2);
       expect(new Set(bank.map((l) => l.bankId)).size).toBe(1);
     }
+    expect(taipei.lifts.some((l) => l.type === "service")).toBe(true);
     const commuters = taipei.people.filter((p) => p.role === "worker" || p.role === "resident" || p.role === "shopper");
-    expect(commuters).toHaveLength(26);
+    expect(commuters).toHaveLength(36);
     expect(taipei.people.filter((p) => p.role === "security_guard")).toHaveLength(2);
     expect(taipei.people.filter((p) => p.role === "cleaner")).toHaveLength(2);
     expect(taipei.cars).toHaveLength(3);
@@ -549,6 +548,58 @@ describe("SimTower realism & iconic example towers", () => {
     expect(verticalClearanceViolations(taipei.rooms, taipei.lifts)).toEqual([]);
     expect(taipei.rooms.filter((r) => !r.connected).map((r) => `${r.type}@${r.floor}:${r.col},${r.row}`)).toEqual([]);
   }, 30000);
+
+  it("opens in see-inside mode, grants building-boundary window views on setbacks, and supports 1x1 Atrium + 6x2 Stage", () => {
+    useGameStore.getState().startFreshTower();
+    expect(useGameStore.getState().cutawayEnabled).toBe(true);
+
+    // Building-boundary window_view: an office placed in the interior of the 10x10 plot on floor 2
+    // with empty air beside it gets window_view even though it doesn't touch plotBounds!
+    const bounds = { ...INITIAL_PLOT_BOUNDS };
+    const lift = makeLiftShaft("standard", 4, 3, 0, 2);
+    lift.doorFacing = "s";
+    const spine = [
+      makeRoom("lobby", 0, 4, 4),
+      makeRoom("corridor", 2, 4, 4),
+      makeRoom("corridor", 2, 5, 4),
+    ];
+    const setbackOffice = makeRoom("commercial", 2, 4, 5); // cols 4..5, rows 5..6 (nowhere near plot edge 0 or 9!)
+    const evaluated = updateRoomConnectivity([...spine, setbackOffice], [lift], bounds);
+    const officeAfter = evaluated.find((r) => r.id === setbackOffice.id)!;
+    expect(officeAfter.connected).toBe(true);
+    expect(officeAfter.synergyTags).toContain("window_view");
+
+    // 1x1 Mall Atrium Void + 6x2 Live Performing Stage
+    expect(ROOM_DEFS.atrium.width).toBe(1);
+    expect(ROOM_DEFS.atrium.depth).toBe(1);
+    expect(ROOM_DEFS.stage.width).toBe(6);
+    expect(ROOM_DEFS.stage.depth).toBe(2);
+
+    useGameStore.setState({ funds: 300000, stars: 2, speed: 0 });
+    useGameStore.getState().setTool("atrium");
+    expect(useGameStore.getState().placeAt(1, 7, 6)).toBe(true);
+    const atrium = useGameStore.getState().rooms.find((r) => r.type === "atrium")!;
+    expect(atrium).toBeDefined();
+    expect(atrium.connected).toBe(true);
+
+    // Place 6x2 Stage on 0F at (0, 0) cols 0..5, rows 0..1 linked to the 0F lobby at (3, 4) via (3, 2..3)
+    useGameStore.getState().setTool("corridor");
+    useGameStore.getState().placeAt(0, 3, 2);
+    useGameStore.getState().placeAt(0, 3, 3);
+    useGameStore.getState().setTool("stage");
+    expect(useGameStore.getState().placeAt(0, 0, 0)).toBe(true);
+    const stage = useGameStore.getState().rooms.find((r) => r.type === "stage")!;
+    expect(stage).toBeDefined();
+    expect(stage.connected).toBe(true);
+    expect(stage.width).toBe(6);
+    expect(stage.depth).toBe(2);
+
+    // Stage attracts crowd watchers via makePerson!
+    const lobby = useGameStore.getState().rooms.find((r) => r.floor === 0 && r.type === "lobby" && r.connected)!;
+    const watcher = makePerson("shopper", lobby, stage, useGameStore.getState().rooms, useGameStore.getState().lifts);
+    expect(watcher).not.toBeNull();
+    expect(watcher!.destinationRoomId).toBe(stage.id);
+  });
 
   it("supports Arcade Shop (2x2), double-height Indoor Sport Center (3x2x2) & Kid Center (2x2) with +8% family_fun synergy", () => {
     useGameStore.getState().startFreshTower();

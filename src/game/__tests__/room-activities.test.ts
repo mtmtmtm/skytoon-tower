@@ -9,6 +9,7 @@ const types: RoomType[] = [
   "housekeeping", "security", "hotel_counter", "hotel_single", "hotel",
   "gym", "pool", "conference", "hotel_restaurant", "medical", "cinema",
   "ski", "arcade", "sport_center", "kid_center", "helipad", "metro", "cathedral",
+  "museum", "stage",
 ];
 
 const room = (type: RoomType): RoomInstance => ({

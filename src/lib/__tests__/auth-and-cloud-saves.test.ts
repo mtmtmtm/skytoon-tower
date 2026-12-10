@@ -20,9 +20,9 @@ import {
   listCloudSaves,
   putCloudSave,
 } from "@/lib/cloudSaves";
-import { getBuyMeACoffeeUrl } from "@/components/ui/BuyMeACoffeeModal";
 import { createDemoTowerState } from "@/game/presets";
 import { serializeTowerToJson } from "@/game/storage";
+import { getTipPriceId, isStripeConfigured, isTipTierId, TIP_TIERS } from "@/lib/stripe";
 
 describe("Google OAuth & signed session tokens", () => {
   const prevEnv = { ...process.env };
@@ -175,26 +175,30 @@ describe("Cross-platform cloud saves (user-isolated storage)", () => {
   });
 });
 
-describe("Buy Me a Coffee URL configuration", () => {
-  const prevBmc = process.env.NEXT_PUBLIC_BMC_URL;
+describe("Stripe tip tier configuration", () => {
+  const prevSecret = process.env.STRIPE_SECRET_KEY;
+  const prevEspresso = process.env.STRIPE_PRICE_ESPRESSO;
 
   afterEach(() => {
-    if (prevBmc === undefined) {
-      delete process.env.NEXT_PUBLIC_BMC_URL;
-    } else {
-      process.env.NEXT_PUBLIC_BMC_URL = prevBmc;
-    }
+    if (prevSecret === undefined) delete process.env.STRIPE_SECRET_KEY;
+    else process.env.STRIPE_SECRET_KEY = prevSecret;
+    if (prevEspresso === undefined) delete process.env.STRIPE_PRICE_ESPRESSO;
+    else process.env.STRIPE_PRICE_ESPRESSO = prevEspresso;
   });
 
-  it("uses default URL when unset and respects valid NEXT_PUBLIC_BMC_URL overrides", () => {
-    delete process.env.NEXT_PUBLIC_BMC_URL;
-    expect(getBuyMeACoffeeUrl()).toBe("https://buymeacoffee.com/skytoontower");
+  it("validates tip tiers and optional price IDs", () => {
+    expect(isTipTierId("espresso")).toBe(true);
+    expect(isTipTierId("nope")).toBe(false);
+    expect(TIP_TIERS.lattes.unitAmount).toBe(900);
 
-    process.env.NEXT_PUBLIC_BMC_URL = "https://buymeacoffee.com/myhandle";
-    expect(getBuyMeACoffeeUrl()).toBe("https://buymeacoffee.com/myhandle");
+    delete process.env.STRIPE_SECRET_KEY;
+    expect(isStripeConfigured()).toBe(false);
+    process.env.STRIPE_SECRET_KEY = "rk_test_example";
+    expect(isStripeConfigured()).toBe(true);
 
-    // Reject javascript: or non-http schemes
-    process.env.NEXT_PUBLIC_BMC_URL = "javascript:alert(1)";
-    expect(getBuyMeACoffeeUrl()).toBe("https://buymeacoffee.com/skytoontower");
+    delete process.env.STRIPE_PRICE_ESPRESSO;
+    expect(getTipPriceId("espresso")).toBeNull();
+    process.env.STRIPE_PRICE_ESPRESSO = "price_123";
+    expect(getTipPriceId("espresso")).toBe("price_123");
   });
 });

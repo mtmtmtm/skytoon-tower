@@ -18,6 +18,7 @@ import {
   Flame,
   FlaskConical,
   Frown,
+  Globe2,
   HelpCircle,
   Infinity as InfinityIcon,
   Languages,
@@ -86,6 +87,7 @@ const WEATHER_PILL_META: Record<
 
 export interface TopBarProps {
   onOpenShare?: () => void;
+  onOpenVisitGallery?: () => void;
   onOpenStrategyHub?: (tab?: "tech" | "museum" | "marketing" | "rating") => void;
 }
 
@@ -106,7 +108,7 @@ const RUSH_BADGE_STYLES: Record<RushPhase, string> = {
   nightlife: "bg-indigo-600 text-amber-200",
 };
 
-export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
+export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: TopBarProps = {}) {
   const funds = useGameStore((s) => s.funds);
   const day = useGameStore((s) => s.day);
   const timeMinutes = useGameStore((s) => s.timeMinutes);
@@ -149,6 +151,8 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
   const loadDemoTower = useGameStore((s) => s.loadDemoTower);
   const loadExampleTower = useGameStore((s) => s.loadExampleTower);
   const startFreshTower = useGameStore((s) => s.startFreshTower);
+  const visitSession = useGameStore((s) => s.visitSession);
+  const exitVisitTower = useGameStore((s) => s.exitVisitTower);
   const toggleMute = useGameStore((s) => s.toggleMute);
   const setMasterVolume = useGameStore((s) => s.setMasterVolume);
   const toggleAmbient = useGameStore((s) => s.toggleAmbient);
@@ -293,6 +297,30 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
 
   return (
     <header className="fixed top-1.5 md:top-2.5 left-1.5 md:left-2.5 right-1.5 md:right-2.5 z-30 pointer-events-none flex flex-col gap-1.5 md:gap-2 safe-top safe-x">
+      {visitSession && (
+        <div className="pointer-events-auto glass-panel rounded-2xl px-3 py-2 flex items-center justify-between gap-2 border border-cyan-500/40 bg-cyan-50/95">
+          <div className="min-w-0 text-[11px] md:text-xs font-extrabold text-cyan-950 truncate">
+            {t(language, "visitBannerLabel")}: {visitSession.title}
+            <span className="font-bold text-cyan-800/80"> · {visitSession.authorName}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              exitVisitTower();
+              try {
+                const url = new URL(window.location.href);
+                url.searchParams.delete("visit");
+                window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+              } catch {
+                // ignore
+              }
+            }}
+            className="toon-btn shrink-0 rounded-xl px-2.5 py-1 bg-white border border-cyan-700/30 text-cyan-950 text-[11px] font-black"
+          >
+            {t(language, "visitExitBtn")}
+          </button>
+        </div>
+      )}
       {/* === COMPACT SINGLE-ROW IPHONE / MOBILE TOPBAR (< md) — leaves 85%+ of 3D tower unobstructed! === */}
       <div className="relative flex h-11 md:hidden items-center justify-between gap-1 pointer-events-auto glass-panel rounded-full px-2" ref={mobileMenuRef}>
         <div className="flex items-center gap-1.5 min-w-0">
@@ -340,6 +368,14 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
             }`}
           >
             {speed === 0 ? "⏸" : `${speed}×`}
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenVisitGallery?.()}
+            aria-label={t(language, "galleryModalTitle")}
+            className="toon-btn rounded-xl p-1.5 bg-cyan-200 text-cyan-950"
+          >
+            <Globe2 className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
@@ -1332,6 +1368,19 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
           <Coffee className="w-3.5 h-3.5 text-amber-950" />
           <span className="hidden 2xl:inline">{t(language, "coffeeBtn")}</span>
         </button>
+
+        {/* Visit other players' towers */}
+        {onOpenVisitGallery && (
+          <button
+            type="button"
+            onClick={onOpenVisitGallery}
+            title={t(language, "galleryModalTitle")}
+            className="toon-btn rounded-xl px-2 py-1 text-xs font-extrabold bg-gradient-to-r from-cyan-200 to-sky-200 hover:brightness-95 text-slate-950 flex items-center gap-1 whitespace-nowrap"
+          >
+            <Globe2 className="w-3.5 h-3.5 text-cyan-800" />
+            <span className="hidden md:inline">{t(language, "galleryBtn")}</span>
+          </button>
+        )}
 
         {/* Social Media Postcard Share Button */}
         {onOpenShare && (

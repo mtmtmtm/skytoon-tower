@@ -91,6 +91,8 @@ interface UndoSnapshot {
 
 const MAX_UNDO_HISTORY = 15;
 let undoStack: UndoSnapshot[] = [];
+/** JSON snapshot of the player's tower before entering a gallery visit. */
+let preVisitSnapshotJson: string | null = null;
 
 function pushUndoSnapshot(state: GameStoreState, researchRefund = 0, upgrade?: UndoSnapshot["upgrade"]) {
   undoStack = [
@@ -766,6 +768,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   canUndo: false,
   copiedFloor: null,
   lastSoundEvent: null,
+  visitSession: null,
 
   tick: (dt) => {
     if (get().speed && Number.isFinite(dt) && dt > 0) {
@@ -1831,6 +1834,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   loadDemoTower: () => {
     undoStack = [];
+    preVisitSnapshotJson = null;
     const demo = createDemoTowerState();
     set((s) => ({
       ...demo,
@@ -1848,6 +1852,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       hoveredCell: null,
       canUndo: false,
       copiedFloor: null,
+      visitSession: null,
       cameraPreset: "iso_right",
       cameraPresetNonce: s.cameraPresetNonce + 1,
       lastSoundEvent: null,
@@ -1856,6 +1861,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   startFreshTower: () => {
     undoStack = [];
+    preVisitSnapshotJson = null;
     const fresh = createFreshTowerState();
     set((s) => ({
       ...fresh,
@@ -1869,6 +1875,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       cutawayEnabled: true,
       buildRotation: 0,
       activeTool: "select",
+      visitSession: null,
       selected: null,
       hoveredCell: null,
       canUndo: false,
@@ -1882,6 +1889,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   saveToLocalStorage: (slotId = "slot-1", name?: string) => {
     try {
       const s = get();
+      // Never overwrite the player's own slots while visiting someone else's tower.
+      if (s.visitSession) return false;
       const save = buildSavePayload(s, name);
       if (!saveTowerSlot(slotId, save)) return false;
       set({
@@ -1906,8 +1915,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const data = loadTowerSlot(slotId);
       if (!data) return false;
       undoStack = [];
+      preVisitSnapshotJson = null;
       set({
         ...hydrateTowerState(data),
+        visitSession: null,
         notifications: [
           createNotification(
             "success",
@@ -1945,8 +1956,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         return false;
       }
       undoStack = [];
+      preVisitSnapshotJson = null;
       set({
         ...hydrateTowerState(data),
+        visitSession: null,
         notifications: [
           createNotification(
             "success",
@@ -1964,6 +1977,76 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     } catch {
       return false;
     }
+  },
+
+  enterVisitTower: ({ towerId, title, authorName, data }) => {
+    try {
+      // Preserve the player's own tower so Exit can restore it.
+      if (!get().visitSession) {
+        preVisitSnapshotJson = serializeTowerToJson(buildSavePayload(get()));
+      }
+      undoStack = [];
+      set({
+        ...hydrateTowerState({ ...data, sandboxMode: true }),
+        sandboxMode: true,
+        visitSession: { towerId, title, authorName },
+        activeTool: "select",
+        notifications: [
+          createNotification(
+            "star",
+            `Visiting "${title}" by ${authorName}`,
+            `正在參觀「${title}」（作者：${authorName}）`,
+          ),
+          ...get().notifications,
+        ].slice(0, 12),
+        lastSoundEvent: createSoundEvent("star_up"),
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  exitVisitTower: () => {
+    const session = get().visitSession;
+    if (!session) return false;
+    const snapshot = preVisitSnapshotJson;
+    preVisitSnapshotJson = null;
+    if (snapshot) {
+      const data = parseAndMigrateTowerJson(snapshot);
+      if (data) {
+        undoStack = [];
+        set({
+          ...hydrateTowerState(data),
+          visitSession: null,
+          notifications: [
+            createNotification(
+              "success",
+              "Returned to your tower.",
+              "已返回你的大樓。",
+            ),
+            ...get().notifications,
+          ].slice(0, 12),
+          lastSoundEvent: createSoundEvent("click"),
+        });
+        return true;
+      }
+    }
+    // Fallback if snapshot missing
+    undoStack = [];
+    set({
+      ...createFreshTowerState(),
+      visitSession: null,
+      notifications: [
+        createNotification(
+          "warning",
+          "Visit ended. Started a fresh tower.",
+          "參觀結束，已開始新的大樓。",
+        ),
+      ],
+      lastSoundEvent: createSoundEvent("click"),
+    });
+    return true;
   },
 
   dismissNotification: (id) =>

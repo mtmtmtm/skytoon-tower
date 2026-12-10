@@ -705,6 +705,20 @@ export interface GameStoreState {
   exportTowerJson: () => string;
   importTowerJson: (raw: string) => boolean;
   dismissNotification: (id: string) => void;
+
+  /** Visiting another player's published gallery tower (temporary sandbox session). */
+  visitSession: null | {
+    towerId: string;
+    title: string;
+    authorName: string;
+  };
+  enterVisitTower: (payload: {
+    towerId: string;
+    title: string;
+    authorName: string;
+    data: SerializedTowerState;
+  }) => boolean;
+  exitVisitTower: () => boolean;
 }
 
 export type SoundEventKind = SoundEvent["type"];

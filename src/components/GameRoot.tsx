@@ -21,6 +21,7 @@ import { QuarterlyReportModal } from "@/components/ui/QuarterlyReportModal";
 import { SaveLoadModal } from "@/components/ui/SaveLoadModal";
 import { BuyMeACoffeeModal } from "@/components/ui/BuyMeACoffeeModal";
 import { ShareTowerModal } from "@/components/ui/ShareTowerModal";
+import { VisitTowersModal } from "@/components/ui/VisitTowersModal";
 import { useAuthStore } from "@/store/useAuthStore";
 import { StrategyHubModal } from "@/components/ui/StrategyHubModal";
 import { ToastFeed } from "@/components/ui/ToastFeed";
@@ -211,6 +212,7 @@ export function GameRoot() {
   const [showShareModal, setShowShareModal] = useState(false);
   const showShareModalRef = useRef(false);
   showShareModalRef.current = showShareModal;
+  const [showVisitModal, setShowVisitModal] = useState(false);
   const [strategyHubTab, setStrategyHubTab] = useState<
     "tech" | "museum" | "marketing" | "rating" | null
   >(null);
@@ -221,7 +223,7 @@ export function GameRoot() {
     document.documentElement.lang = language === "zh" ? "zh-Hant" : "en";
   }, [language]);
 
-  // Hydrate Google account session & handle OAuth callback query params
+  // Hydrate Google account session & handle OAuth / visit deep-link query params
   useEffect(() => {
     void useAuthStore.getState().fetchSession();
     try {
@@ -234,6 +236,35 @@ export function GameRoot() {
           useAuthStore.getState().setPreferredSaveTab("cloud");
           useGameStore.getState().setShowSaveModal(true);
         }
+      }
+
+      const visitId = url.searchParams.get("visit");
+      if (visitId && /^g_[a-f0-9]{16}$/.test(visitId)) {
+        void (async () => {
+          try {
+            const res = await fetch(`/api/gallery/${encodeURIComponent(visitId)}`, {
+              cache: "no-store",
+            });
+            if (!res.ok) return;
+            const data = (await res.json()) as {
+              tower?: {
+                id: string;
+                title: string;
+                authorName: string;
+                data: Parameters<ReturnType<typeof useGameStore.getState>["enterVisitTower"]>[0]["data"];
+              };
+            };
+            if (!data.tower) return;
+            useGameStore.getState().enterVisitTower({
+              towerId: data.tower.id,
+              title: data.tower.title,
+              authorName: data.tower.authorName,
+              data: data.tower.data,
+            });
+          } catch {
+            // ignore deep-link failures
+          }
+        })();
       }
     } catch {
       // ignore URL parsing errors in non-browser environments
@@ -301,7 +332,7 @@ export function GameRoot() {
     if (!isRunning) return;
     const intervalId = window.setInterval(() => {
       const store = useGameStore.getState();
-      if (store.speed > 0) {
+      if (store.speed > 0 && !store.visitSession) {
         store.saveToLocalStorage("autosave", "Auto-Save");
       }
     }, AUTOSAVE_INTERVAL_MS);
@@ -579,6 +610,7 @@ export function GameRoot() {
       {/* HUD Overlays */}
       <TopBar
         onOpenShare={() => setShowShareModal(true)}
+        onOpenVisitGallery={() => setShowVisitModal(true)}
         onOpenStrategyHub={(tab = "tech") => setStrategyHubTab(tab)}
       />
       <TrafficDashboard />
@@ -592,6 +624,7 @@ export function GameRoot() {
       <SaveLoadModal />
       <BuyMeACoffeeModal />
       <ShareTowerModal open={showShareModal} onClose={() => setShowShareModal(false)} />
+      <VisitTowersModal open={showVisitModal} onClose={() => setShowVisitModal(false)} />
       <StrategyHubModal
         open={strategyHubTab !== null}
         initialTab={strategyHubTab ?? "tech"}

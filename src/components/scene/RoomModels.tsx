@@ -3498,7 +3498,9 @@ const RoomMesh = React.memo(function RoomMesh({
       {/* Enclosed 2D Room Shell (doorway on room.doorSide) + Procedural Cartoon Furniture (oriented toward room.facing!) */}
       {!isFlat && room.type !== "stairs" && room.type !== "escalator" && !isHelipad && (() => {
         // Map world-space building-boundary mask (N/E/S/W) into local shellRotY space (+Z = effectiveDoorSide):
-        const allowWindows = room.floor >= 0 && room.type !== "cinema";
+        // Full-tower view keeps ground-floor shells opaque (matches solid podium cladding outside).
+        const allowWindows =
+          room.floor >= 0 && room.type !== "cinema" && !(room.floor === 0 && !cutawayEnabled);
         const backBit =
           effectiveDoorSide === "s"
             ? MASK_N
@@ -6387,6 +6389,20 @@ function TowerStructureSlabs({
             // Open-air Sky Garden or Helipad boundary: sleek low glass terrace balustrade + champagne rail
             gl.push([ex, baseY + 0.28, ez, horiz ? TILE_SIZE - 0.04 : 0.04, 0.44, horiz ? 0.04 : TILE_SIZE - 0.04]);
             hr.push([ex, baseY + 0.52, ez, horiz ? span : 0.09, 0.05, horiz ? 0.09 : span]);
+          } else if (!cutawayEnabled && f === 0) {
+            // Full-tower exterior: opaque ground-floor podium cladding (no see-through curtain glass)
+            const solidH = Math.max(kneeH, wallH - 0.08);
+            kw.push([ex, baseY + solidH / 2, ez, horiz ? span : 0.16, solidH, horiz ? 0.16 : span]);
+            hr.push([ex, baseY + wallH - 0.03, ez, horiz ? span : 0.12, 0.07, horiz ? 0.12 : span]);
+            // Slim champagne reveal strips so the podium still reads as articulated masonry
+            rv.push([
+              ex,
+              baseY + solidH * 0.55,
+              ez,
+              horiz ? span - 0.1 : 0.04,
+              0.04,
+              horiz ? 0.04 : span - 0.1,
+            ]);
           } else {
             // TRUE BUILDING BOUNDARY FOR FLOOR f -> ALWAYS HAS PANORAMIC WINDOWS!
             kw.push([ex, baseY + kneeH / 2, ez, horiz ? span : 0.12, kneeH, horiz ? 0.12 : span]);

@@ -761,7 +761,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   language: "en",
   muted: false,
   masterVolume: 0.85,
-  ambientEnabled: false,
+  // On by default so diegetic beds (crowd / footsteps / typing / stage) actually play after unlock.
+  ambientEnabled: true,
   showDashboard: false,
   showHelp: false,
   showSaveModal: false,

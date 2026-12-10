@@ -3,15 +3,35 @@ import {
   playSound,
   resetAudioState,
   setAmbientAudio,
+  stopDiegeticSoundscape,
   unlockAudio,
+  updateDiegeticSoundscape,
   updateLiftMotorAudio,
 } from "../audio";
+import type { SoundscapeContext } from "../types";
+
+const BUSY_SOUNDSCAPE: SoundscapeContext = {
+  camDist: 36,
+  focusFloor: 0,
+  cutawayEnabled: true,
+  weather: "sunny",
+  hour: 12,
+  mallFootfall: 60,
+  hasActiveStage: true,
+  nearMetro: false,
+  hasCafe: true,
+  hasOffice: true,
+  hasHotel: true,
+  walkDensity: 0.7,
+  indoorCrowd: 0.8,
+};
 
 interface MockAudioParam {
   value: number;
   setValueAtTime: ReturnType<typeof vi.fn>;
   linearRampToValueAtTime: ReturnType<typeof vi.fn>;
   exponentialRampToValueAtTime: ReturnType<typeof vi.fn>;
+  setTargetAtTime: ReturnType<typeof vi.fn>;
   cancelScheduledValues: ReturnType<typeof vi.fn>;
 }
 
@@ -25,6 +45,9 @@ function createMockParam(initial = 0): MockAudioParam {
       param.value = v;
     }),
     exponentialRampToValueAtTime: vi.fn((v: number) => {
+      param.value = v;
+    }),
+    setTargetAtTime: vi.fn((v: number) => {
       param.value = v;
     }),
     cancelScheduledValues: vi.fn(),
@@ -254,6 +277,30 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
       expect(osc.stop).toHaveBeenCalledTimes(1);
       expect(osc.disconnect).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it("starts diegetic beds and stage notes when atmosphere is enabled", () => {
+    installMockAudioContext();
+
+    updateDiegeticSoundscape(BUSY_SOUNDSCAPE, true, false, 0.9);
+    expect(activeCtx).not.toBeNull();
+    // wind/crowd/voice/foot/type/rain buffer loops + metro + foot/type LFOs
+    expect(activeCtx!.bufferSources.length).toBeGreaterThanOrEqual(5);
+    expect(activeCtx!.oscillators.length).toBeGreaterThanOrEqual(3);
+    expect(activeCtx!.bufferSources.every((s) => s.start.mock.calls.length === 1)).toBe(true);
+
+    const beforePlucks = activeCtx!.oscillators.length;
+    vi.advanceTimersByTime(2000);
+    updateDiegeticSoundscape(BUSY_SOUNDSCAPE, true, false, 0.9);
+    // Stage piano shimmer adds fundamental + octave tones
+    expect(activeCtx!.oscillators.length).toBeGreaterThan(beforePlucks);
+
+    stopDiegeticSoundscape();
+    updateDiegeticSoundscape(BUSY_SOUNDSCAPE, false, false, 0.9);
+    // Disabled path must not recreate the graph
+    const afterStopBufs = activeCtx!.bufferSources.length;
+    updateDiegeticSoundscape(BUSY_SOUNDSCAPE, false, true, 0.9);
+    expect(activeCtx!.bufferSources.length).toBe(afterStopBufs);
   });
 
   it("ticks a relay click on lift start and stop and never starts a motor drone", () => {

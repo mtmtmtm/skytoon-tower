@@ -292,16 +292,52 @@ function SceneAtmosphere() {
       soundscapeAccumRef.current = 0;
       const focusFloor = state.cutawayEnabled ? state.activeFloor : 0;
       const footfallMap = state.metrics.floorFootfall ?? {};
-      const mallFootfall = footfallMap[focusFloor] ?? footfallMap[0] ?? 0;
+      let mallFootfall = footfallMap[focusFloor] ?? 0;
+      if (!state.cutawayEnabled) {
+        // Full-tower view: blend nearby floors so ground-floor lobby life still drives the bed
+        mallFootfall = Math.max(
+          mallFootfall,
+          footfallMap[0] ?? 0,
+          footfallMap[1] ?? 0,
+          footfallMap[-1] ?? 0,
+        );
+      }
       let hasActiveStage = false;
       let hasCafe = false;
       let nearMetro = false;
+      let hasOffice = false;
+      let hasHotel = false;
       for (let i = 0; i < state.rooms.length; i++) {
         const r = state.rooms[i];
         if (!r.connected) continue;
-        if (r.type === "stage" && Math.abs(r.floor - focusFloor) <= 1) hasActiveStage = true;
-        if ((r.type === "foodcourt" || r.type === "hotel_restaurant") && Math.abs(r.floor - focusFloor) <= 1) hasCafe = true;
+        const floorDelta = Math.abs(r.floor - focusFloor);
+        const nearFocus = state.cutawayEnabled ? floorDelta <= 1 : floorDelta <= 3 || r.floor <= 2;
+        if (r.type === "stage" && nearFocus) hasActiveStage = true;
+        if ((r.type === "foodcourt" || r.type === "hotel_restaurant" || r.type === "mall") && nearFocus) {
+          hasCafe = true;
+        }
         if (r.type === "metro" && focusFloor <= 0) nearMetro = true;
+        if ((r.type === "commercial" || r.type === "conference") && nearFocus) hasOffice = true;
+        if (
+          (r.type === "hotel" ||
+            r.type === "hotel_single" ||
+            r.type === "hotel_counter" ||
+            r.type === "lobby") &&
+          nearFocus
+        ) {
+          hasHotel = true;
+        }
+      }
+      let walkers = 0;
+      let indoors = 0;
+      const people = state.people;
+      const sample = Math.min(people.length, 220);
+      for (let i = 0; i < sample; i++) {
+        const p = people[i];
+        const df = Math.abs(p.floor - focusFloor);
+        if (state.cutawayEnabled ? df > 1.25 : df > 4 && p.floor > 2) continue;
+        if (p.state === "walking" || p.state === "using_stairs" || p.state === "waiting_lift") walkers++;
+        if (p.state === "inside_room" || p.state === "walking" || p.state === "waiting_lift") indoors++;
       }
       updateDiegeticSoundscape(
         {
@@ -314,6 +350,10 @@ function SceneAtmosphere() {
           hasActiveStage,
           nearMetro,
           hasCafe,
+          hasOffice,
+          hasHotel,
+          walkDensity: Math.min(1, walkers / 36),
+          indoorCrowd: Math.min(1, indoors / 48),
         },
         state.ambientEnabled && state.speed > 0,
         state.muted,

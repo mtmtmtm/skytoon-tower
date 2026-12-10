@@ -358,7 +358,7 @@ const DICT = {
     // v3.0 TopBar Audio Popover, VIP & Dashboard
     audioSettings: "Audio Controls",
     masterVolumeLabel: "Master Volume",
-    ambientHumLabel: "Ambient Tower Hum",
+    ambientHumLabel: "Tower Atmosphere (crowd / music)",
     callVipBtn: "Call VIP Inspector",
     vipInspectingPill: "VIP Inspecting!",
     vipInspectingHint: "Click to inspect the VIP Inspector",
@@ -599,6 +599,8 @@ const DICT = {
     cloudSignedInAs: "Signed in as",
     cloudEmptySlot: "Empty cloud slot",
     cloudSyncing: "Syncing…",
+    cloudAutoRestoredToast: "Restored your tower from Google Cloud Sync.",
+    cloudAutoSavingHint: "Signed in — your tower auto-syncs across devices.",
 
     // Buy Me a Coffee Support
     coffeeBtn: "Coffee",
@@ -997,7 +999,7 @@ const DICT = {
     // v3.0 TopBar Audio Popover, VIP & Dashboard
     audioSettings: "音效控制",
     masterVolumeLabel: "主音量",
-    ambientHumLabel: "大樓環境音效",
+    ambientHumLabel: "大樓氛圍音效（人聲／音樂）",
     callVipBtn: "邀請 VIP 評審",
     vipInspectingPill: "VIP 評鑑中！",
     vipInspectingHint: "點擊追蹤並檢視 VIP 評審員",
@@ -1238,6 +1240,8 @@ const DICT = {
     cloudSignedInAs: "已登入帳號",
     cloudEmptySlot: "空白雲端格位",
     cloudSyncing: "同步中…",
+    cloudAutoRestoredToast: "已從 Google 雲端同步還原你的大樓。",
+    cloudAutoSavingHint: "已登入 — 大樓會自動同步到其他裝置。",
 
     // Buy Me a Coffee Support
     coffeeBtn: "贊助",

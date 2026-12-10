@@ -161,7 +161,7 @@ function applyAmbientAudio(): void {
   const ctx = getAudioContext();
   if (!ctx || ctx.state !== "running") return;
 
-  const targetGain = Math.max(0.0002, safeVol * 0.026);
+  const targetGain = Math.max(0.0002, safeVol * 0.07);
   const now = ctx.currentTime ?? 0;
 
   if (ambientNodes && ambientNodes.ctx === ctx) {
@@ -362,6 +362,7 @@ export function unlockAudio(): void {
  */
 export function resetAudioState(): void {
   teardownAmbientNow();
+  stopDiegeticSoundscape();
   audioCtx = null;
   audioCtxCtorUsed = null;
   lastLiftDingMs = -Infinity;
@@ -373,6 +374,10 @@ export function resetAudioState(): void {
   lastMetroMs = -Infinity;
   lastCleanMs = -Infinity;
   lastSantaBellsMs = -Infinity;
+  lastStagePluckMs = 0;
+  lastCrowdChirpMs = 0;
+  lastTypeClickMs = 0;
+  stageNoteIdx = 0;
   currentVolume = 0.85;
   desiredAmbient = { enabled: false, muted: true, volume: 0.85 };
   desiredLiftMotor = { movingCount: 0, avgNormSpeed: 0, muted: true, volume: 0.85 };
@@ -1581,15 +1586,33 @@ interface DiegeticSoundscapeNodes {
   crowdSource: AudioBufferSourceNode;
   crowdFilter: BiquadFilterNode;
   crowdGain: GainNode;
+  /** Second crowd layer: softer mid-band “voices” murmur. */
+  voiceSource: AudioBufferSourceNode;
+  voiceFilter: BiquadFilterNode;
+  voiceGain: GainNode;
+  /** Soft corridor/lobby footstep shuffle (gated pink noise). */
+  footSource: AudioBufferSourceNode;
+  footFilter: BiquadFilterNode;
+  footGain: GainNode;
+  footLfo: OscillatorNode;
+  footLfoGain: GainNode;
   rainSource: AudioBufferSourceNode;
   rainFilter: BiquadFilterNode;
   rainGain: GainNode;
   metroOsc: OscillatorNode;
   metroGain: GainNode;
+  /** Office typing bed (very quiet high ticks via noise + gate). */
+  typeSource: AudioBufferSourceNode;
+  typeFilter: BiquadFilterNode;
+  typeGain: GainNode;
+  typeLfo: OscillatorNode;
+  typeLfoGain: GainNode;
 }
 
 let diegeticNodes: DiegeticSoundscapeNodes | null = null;
 let lastStagePluckMs = 0;
+let lastCrowdChirpMs = 0;
+let lastTypeClickMs = 0;
 let stageNoteIdx = 0;
 const STAGE_PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5] as const;
 
@@ -1621,21 +1644,34 @@ export function stopDiegeticSoundscape(): void {
   };
   stopSafe(nodes.windSource);
   stopSafe(nodes.crowdSource);
+  stopSafe(nodes.voiceSource);
+  stopSafe(nodes.footSource);
+  stopSafe(nodes.footLfo);
+  stopSafe(nodes.typeSource);
+  stopSafe(nodes.typeLfo);
   stopSafe(nodes.rainSource);
   stopSafe(nodes.metroOsc);
   stopSafe(nodes.windFilter);
   stopSafe(nodes.crowdFilter);
+  stopSafe(nodes.voiceFilter);
+  stopSafe(nodes.footFilter);
+  stopSafe(nodes.typeFilter);
   stopSafe(nodes.rainFilter);
   stopSafe(nodes.windGain);
   stopSafe(nodes.crowdGain);
+  stopSafe(nodes.voiceGain);
+  stopSafe(nodes.footGain);
+  stopSafe(nodes.footLfoGain);
+  stopSafe(nodes.typeGain);
+  stopSafe(nodes.typeLfoGain);
   stopSafe(nodes.rainGain);
   stopSafe(nodes.metroGain);
   stopSafe(nodes.masterGain);
 }
 
 /**
- * Smoothly adapts the ambient soundscape to camera zoom, viewed floor, footfall, metro proximity,
- * active live stages, and indoor-vs-outdoor rain acoustics. Called at ~4 Hz from TowerScene.
+ * Smoothly adapts the ambient soundscape to camera zoom, viewed floor, footfall,
+ * crowd voices, footsteps, office typing, metro, stages, and rain. Called at ~4 Hz.
  */
 export function updateDiegeticSoundscape(
   sc: SoundscapeContext,
@@ -1655,21 +1691,23 @@ export function updateDiegeticSoundscape(
   if (!diegeticNodes || diegeticNodes.ctx !== ctx) {
     stopDiegeticSoundscape();
     try {
+      const t0 = ctx.currentTime ?? 0;
       const masterGain = ctx.createGain();
-      masterGain.gain.setValueAtTime(0.0001, ctx.currentTime ?? 0);
+      masterGain.gain.setValueAtTime(0.0001, t0);
       masterGain.connect(ctx.destination);
 
       const pinkBuf = createLoopedNoiseBuffer(ctx, 2.2, true);
       const whiteBuf = createLoopedNoiseBuffer(ctx, 1.8, false);
+      const voiceBuf = createLoopedNoiseBuffer(ctx, 2.6, true);
 
       const windSource = ctx.createBufferSource();
       windSource.buffer = pinkBuf;
       windSource.loop = true;
       const windFilter = ctx.createBiquadFilter();
       windFilter.type = "lowpass";
-      windFilter.frequency.setValueAtTime(340, ctx.currentTime ?? 0);
+      windFilter.frequency.setValueAtTime(340, t0);
       const windGain = ctx.createGain();
-      windGain.gain.setValueAtTime(0.0001, ctx.currentTime ?? 0);
+      windGain.gain.setValueAtTime(0.0001, t0);
       windSource.connect(windFilter);
       windFilter.connect(windGain);
       windGain.connect(masterGain);
@@ -1680,24 +1718,80 @@ export function updateDiegeticSoundscape(
       crowdSource.loop = true;
       const crowdFilter = ctx.createBiquadFilter();
       crowdFilter.type = "bandpass";
-      crowdFilter.frequency.setValueAtTime(920, ctx.currentTime ?? 0);
-      crowdFilter.Q.setValueAtTime(1.5, ctx.currentTime ?? 0);
+      crowdFilter.frequency.setValueAtTime(920, t0);
+      crowdFilter.Q.setValueAtTime(1.5, t0);
       const crowdGain = ctx.createGain();
-      crowdGain.gain.setValueAtTime(0.0001, ctx.currentTime ?? 0);
+      crowdGain.gain.setValueAtTime(0.0001, t0);
       crowdSource.connect(crowdFilter);
       crowdFilter.connect(crowdGain);
       crowdGain.connect(masterGain);
       crowdSource.start();
+
+      const voiceSource = ctx.createBufferSource();
+      voiceSource.buffer = voiceBuf;
+      voiceSource.loop = true;
+      const voiceFilter = ctx.createBiquadFilter();
+      voiceFilter.type = "bandpass";
+      voiceFilter.frequency.setValueAtTime(480, t0);
+      voiceFilter.Q.setValueAtTime(2.4, t0);
+      const voiceGain = ctx.createGain();
+      voiceGain.gain.setValueAtTime(0.0001, t0);
+      voiceSource.connect(voiceFilter);
+      voiceFilter.connect(voiceGain);
+      voiceGain.connect(masterGain);
+      voiceSource.start();
+
+      const footSource = ctx.createBufferSource();
+      footSource.buffer = pinkBuf;
+      footSource.loop = true;
+      const footFilter = ctx.createBiquadFilter();
+      footFilter.type = "lowpass";
+      footFilter.frequency.setValueAtTime(420, t0);
+      const footGain = ctx.createGain();
+      footGain.gain.setValueAtTime(0.0001, t0);
+      const footLfo = ctx.createOscillator();
+      footLfo.type = "square";
+      footLfo.frequency.setValueAtTime(2.15, t0);
+      const footLfoGain = ctx.createGain();
+      footLfoGain.gain.setValueAtTime(0.0001, t0);
+      footSource.connect(footFilter);
+      footFilter.connect(footGain);
+      footGain.connect(masterGain);
+      footLfo.connect(footLfoGain);
+      footLfoGain.connect(footGain.gain);
+      footSource.start();
+      footLfo.start();
+
+      const typeSource = ctx.createBufferSource();
+      typeSource.buffer = whiteBuf;
+      typeSource.loop = true;
+      const typeFilter = ctx.createBiquadFilter();
+      typeFilter.type = "highpass";
+      typeFilter.frequency.setValueAtTime(2800, t0);
+      const typeGain = ctx.createGain();
+      typeGain.gain.setValueAtTime(0.0001, t0);
+      const typeLfo = ctx.createOscillator();
+      typeLfo.type = "square";
+      typeLfo.frequency.setValueAtTime(8.5, t0);
+      const typeLfoGain = ctx.createGain();
+      typeLfoGain.gain.setValueAtTime(0.0001, t0);
+      typeSource.connect(typeFilter);
+      typeFilter.connect(typeGain);
+      typeGain.connect(masterGain);
+      typeLfo.connect(typeLfoGain);
+      typeLfoGain.connect(typeGain.gain);
+      typeSource.start();
+      typeLfo.start();
 
       const rainSource = ctx.createBufferSource();
       rainSource.buffer = whiteBuf;
       rainSource.loop = true;
       const rainFilter = ctx.createBiquadFilter();
       rainFilter.type = "bandpass";
-      rainFilter.frequency.setValueAtTime(2200, ctx.currentTime ?? 0);
-      rainFilter.Q.setValueAtTime(0.85, ctx.currentTime ?? 0);
+      rainFilter.frequency.setValueAtTime(2200, t0);
+      rainFilter.Q.setValueAtTime(0.85, t0);
       const rainGain = ctx.createGain();
-      rainGain.gain.setValueAtTime(0.0001, ctx.currentTime ?? 0);
+      rainGain.gain.setValueAtTime(0.0001, t0);
       rainSource.connect(rainFilter);
       rainFilter.connect(rainGain);
       rainGain.connect(masterGain);
@@ -1705,9 +1799,9 @@ export function updateDiegeticSoundscape(
 
       const metroOsc = ctx.createOscillator();
       metroOsc.type = "triangle";
-      metroOsc.frequency.setValueAtTime(58, ctx.currentTime ?? 0);
+      metroOsc.frequency.setValueAtTime(58, t0);
       const metroGain = ctx.createGain();
-      metroGain.gain.setValueAtTime(0.0001, ctx.currentTime ?? 0);
+      metroGain.gain.setValueAtTime(0.0001, t0);
       metroOsc.connect(metroGain);
       metroGain.connect(masterGain);
       metroOsc.start();
@@ -1721,11 +1815,24 @@ export function updateDiegeticSoundscape(
         crowdSource,
         crowdFilter,
         crowdGain,
+        voiceSource,
+        voiceFilter,
+        voiceGain,
+        footSource,
+        footFilter,
+        footGain,
+        footLfo,
+        footLfoGain,
         rainSource,
         rainFilter,
         rainGain,
         metroOsc,
         metroGain,
+        typeSource,
+        typeFilter,
+        typeGain,
+        typeLfo,
+        typeLfoGain,
       };
     } catch {
       stopDiegeticSoundscape();
@@ -1736,6 +1843,7 @@ export function updateDiegeticSoundscape(
   const n = diegeticNodes;
   if (!n) return;
   const now = ctx.currentTime ?? 0;
+  currentVolume = safeVol;
   const ramp = (param: AudioParam, value: number) => {
     try {
       if (typeof param.setTargetAtTime === "function") {
@@ -1748,37 +1856,128 @@ export function updateDiegeticSoundscape(
     }
   };
 
-  // Zoom factor: 0 = intimate close-up (<=24), 1 = wide skyline view (>=95)
-  const zoomOut = Math.max(0, Math.min(1, (sc.camDist - 24) / 72));
-  const closeUp = 1 - zoomOut;
-  const nightDuck = sc.hour >= 23 || sc.hour < 6 ? 0.35 : 1.0;
+  // Keep beds audible from typical iso / full-tower camera distances (~40–70).
+  const zoomOut = Math.max(0, Math.min(1, (sc.camDist - 18) / 90));
+  const closeUp = Math.max(0.28, 1 - zoomOut);
+  const nightDuck = sc.hour >= 23 || sc.hour < 6 ? 0.45 : 1.0;
+  const workHours = sc.hour >= 8.5 && sc.hour <= 18.5 ? 1 : sc.hour >= 7 && sc.hour < 21 ? 0.55 : 0.2;
+  const footNorm = Math.max(0, Math.min(1, sc.mallFootfall / 70));
+  const walk = Math.max(0.12, Math.min(1, sc.walkDensity ?? footNorm * 0.75));
+  const indoor = Math.max(0.12, Math.min(1, sc.indoorCrowd ?? footNorm));
+  const isIndoors = sc.cutawayEnabled && closeUp > 0.3;
 
-  // 1. High-altitude city wind swells when zoomed out
-  const windLevel = (0.006 + zoomOut * 0.024) * (sc.weather === "rainy" ? 1.25 : 1);
+  // 1. City wind when zoomed out
+  const windLevel = (0.018 + zoomOut * 0.055) * (sc.weather === "rainy" ? 1.25 : 1);
   ramp(n.windGain.gain, windLevel);
   ramp(n.windFilter.frequency, 260 + zoomOut * 280);
 
-  // 2. Warm mall crowd murmur & café ambience rises when zoomed into busy daytime floors
-  const footNorm = Math.max(0, Math.min(1, sc.mallFootfall / 85));
-  const crowdLevel = closeUp * footNorm * (sc.hasCafe ? 0.024 : 0.017) * nightDuck;
-  ramp(n.crowdGain.gain, crowdLevel);
-  ramp(n.crowdFilter.frequency, sc.hasCafe ? 1120 : 880);
+  // 2. Mall / lobby crowd murmur (louder when busy + close)
+  const crowdBed =
+    closeUp *
+    Math.max(footNorm, indoor * 0.9, 0.22) *
+    (sc.hasCafe ? 0.09 : 0.065) *
+    nightDuck;
+  ramp(n.crowdGain.gain, crowdBed);
+  ramp(n.crowdFilter.frequency, sc.hasCafe ? 1180 : 900);
 
-  // 3. Rain patter outdoors -> warm low-passed rain-on-glass when zoomed inside cutaway
-  const isIndoors = sc.cutawayEnabled && closeUp > 0.35;
-  const rainLevel = sc.weather === "rainy" ? (isIndoors ? 0.014 : 0.026) : 0.0001;
+  // 2b. Softer “voice” layer for human chatter texture
+  const voiceBed =
+    closeUp *
+    Math.max(footNorm * 0.85, indoor, 0.18) *
+    (sc.hasCafe || sc.hasHotel ? 0.055 : 0.04) *
+    nightDuck;
+  ramp(n.voiceGain.gain, voiceBed);
+  ramp(n.voiceFilter.frequency, sc.hasHotel ? 420 : 520);
+
+  // 3. Footstep shuffle in corridors / lobbies
+  const footBed = closeUp * walk * (isIndoors ? 0.075 : 0.04) * nightDuck;
+  ramp(n.footGain.gain, Math.max(0.0001, footBed * 0.55));
+  ramp(n.footLfoGain.gain, Math.max(0.0001, footBed * 0.45));
+  ramp(n.footFilter.frequency, isIndoors ? 380 : 520);
+  try {
+    n.footLfo.frequency.setTargetAtTime(1.7 + walk * 1.4, now, 0.4);
+  } catch {
+    // ignore
+  }
+
+  // 4. Office typing bed during work hours near commercial floors
+  const typingOn = Boolean(sc.hasOffice) && workHours > 0.15 && closeUp > 0.28;
+  const typeBed = typingOn ? closeUp * workHours * (0.03 + indoor * 0.03) : 0.0001;
+  ramp(n.typeGain.gain, Math.max(0.0001, typeBed * 0.45));
+  ramp(n.typeLfoGain.gain, Math.max(0.0001, typeBed * 0.55));
+  try {
+    n.typeLfo.frequency.setTargetAtTime(6.5 + Math.random() * 0.01 + indoor * 4, now, 0.5);
+  } catch {
+    // ignore
+  }
+
+  // 5. Rain outdoors / rain-on-glass indoors
+  const rainLevel = sc.weather === "rainy" ? (isIndoors ? 0.04 : 0.07) : 0.0001;
   ramp(n.rainGain.gain, rainLevel);
   ramp(n.rainFilter.frequency, isIndoors ? 680 : 2350);
 
-  // 4. Subterranean B1/B2 metro hum
-  const metroLevel = sc.nearMetro && closeUp > 0.2 ? 0.018 * closeUp : 0.0001;
+  // 6. Metro hum on B1/B2
+  const metroLevel = sc.nearMetro && closeUp > 0.15 ? 0.045 * closeUp : 0.0001;
   ramp(n.metroGain.gain, metroLevel);
 
-  ramp(n.masterGain.gain, safeVol * 0.9);
+  ramp(n.masterGain.gain, safeVol);
 
-  // 5. Occasional gentle pentatonic piano shimmer near an active 6x2 Live Stage
   const perfNow = typeof performance !== "undefined" ? performance.now() : Date.now();
-  if (sc.hasActiveStage && closeUp > 0.42 && nightDuck > 0.5 && perfNow - lastStagePluckMs > 2800) {
+
+  // 7. Occasional soft crowd “voice” chirps (laugh / murmur syllables)
+  if (
+    closeUp > 0.3 &&
+    nightDuck > 0.4 &&
+    Math.max(footNorm, indoor) > 0.15 &&
+    perfNow - lastCrowdChirpMs > 1200 + Math.random() * 1800
+  ) {
+    lastCrowdChirpMs = perfNow;
+    try {
+      const base = 180 + Math.random() * 220;
+      playTone(ctx, {
+        type: "sine",
+        freqStart: base,
+        freqEnd: base * (0.92 + Math.random() * 0.2),
+        startTime: now + 0.01,
+        duration: 0.12 + Math.random() * 0.16,
+        peakGain: 0.045 * closeUp * nightDuck,
+        attack: 0.02,
+        filterFreq: 1400,
+      });
+      playTone(ctx, {
+        type: "triangle",
+        freqStart: base * 1.5,
+        startTime: now + 0.03,
+        duration: 0.09,
+        peakGain: 0.028 * closeUp,
+        attack: 0.015,
+        filterFreq: 1800,
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  // 8. Occasional discrete keyboard taps on top of the typing bed
+  if (typingOn && perfNow - lastTypeClickMs > 80 + Math.random() * 160) {
+    lastTypeClickMs = perfNow;
+    try {
+      playTone(ctx, {
+        type: "triangle",
+        freqStart: 2400 + Math.random() * 1800,
+        startTime: now,
+        duration: 0.028,
+        peakGain: 0.032 * closeUp * workHours,
+        attack: 0.001,
+        filterFreq: 5200,
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  // 9. Stage piano shimmer
+  if (sc.hasActiveStage && closeUp > 0.28 && nightDuck > 0.4 && perfNow - lastStagePluckMs > 1800) {
     lastStagePluckMs = perfNow;
     const freq = STAGE_PENTATONIC[stageNoteIdx % STAGE_PENTATONIC.length];
     stageNoteIdx++;
@@ -1787,10 +1986,19 @@ export function updateDiegeticSoundscape(
         type: "triangle",
         freqStart: freq,
         startTime: now + 0.02,
-        duration: 0.45,
-        peakGain: 0.018 * safeVol * closeUp,
+        duration: 0.5,
+        peakGain: 0.06 * closeUp,
         attack: 0.012,
         filterFreq: 1800,
+      });
+      playTone(ctx, {
+        type: "sine",
+        freqStart: freq * 2,
+        startTime: now + 0.03,
+        duration: 0.28,
+        peakGain: 0.025 * closeUp,
+        attack: 0.01,
+        filterFreq: 3200,
       });
     } catch {
       // Ignore on minimal mocks

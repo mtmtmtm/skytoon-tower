@@ -26,9 +26,14 @@ interface AuthStoreState {
   saveToCloud: (slotId: string, json: string, name?: string) => Promise<boolean>;
   loadFromCloud: (slotId: string) => Promise<string | null>;
   deleteFromCloud: (slotId: string) => Promise<boolean>;
+  /** Load the newest cloud slot for this Google account (cross-device sync). */
+  restoreLatestCloudTower: () => Promise<boolean>;
   logout: () => Promise<void>;
   setShowCoffeeModal: (open: boolean) => void;
   setPreferredSaveTab: (tab: "slots" | "cloud" | "share") => void;
+  /** True after a successful auto-restore this session (avoids reload loops). */
+  didAutoRestore: boolean;
+  setDidAutoRestore: (value: boolean) => void;
 }
 
 export const useAuthStore = create<AuthStoreState>((set, get) => ({
@@ -41,6 +46,8 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
   cloudError: null,
   showCoffeeModal: false,
   preferredSaveTab: "slots",
+  didAutoRestore: false,
+  setDidAutoRestore: (value) => set({ didAutoRestore: value }),
 
   fetchSession: async () => {
     set({ loading: true });
@@ -151,13 +158,38 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
     }
   },
 
+  restoreLatestCloudTower: async () => {
+    const state = get();
+    if (!state.user) return false;
+    if (state.storageBackend !== "upstash_kv") return false;
+
+    await get().refreshCloudSlots();
+    const slots = get().cloudSlots;
+    if (!slots.length) return false;
+
+    const preferred =
+      slots.find((s) => s.slotId === "autosave") ??
+      [...slots].sort((a, b) => b.savedAt - a.savedAt)[0];
+    if (!preferred) return false;
+
+    const json = await get().loadFromCloud(preferred.slotId);
+    if (!json) return false;
+
+    const { useGameStore } = await import("@/store/useGameStore");
+    const game = useGameStore.getState();
+    if (game.visitSession) return false;
+    const ok = game.importTowerJson(json);
+    if (ok) set({ didAutoRestore: true });
+    return ok;
+  },
+
   logout: async () => {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } catch {
       // ignore
     }
-    set({ user: null, cloudSlots: [], cloudError: null });
+    set({ user: null, cloudSlots: [], cloudError: null, didAutoRestore: false });
   },
 
   setShowCoffeeModal: (open) => set({ showCoffeeModal: open }),

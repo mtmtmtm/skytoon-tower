@@ -304,6 +304,14 @@ export interface SoundscapeContext {
   hasActiveStage: boolean;
   nearMetro: boolean;
   hasCafe: boolean;
+  /** Commercial / office desks on or next to the focused floor. */
+  hasOffice: boolean;
+  /** Hotel rooms / lobby nearby. */
+  hasHotel: boolean;
+  /** 0..1 density of walking people near the camera focus. */
+  walkDensity: number;
+  /** 0..1 people currently indoors on the focused floor. */
+  indoorCrowd: number;
 }
 
 export interface PersonAgent {

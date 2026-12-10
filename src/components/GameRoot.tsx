@@ -225,27 +225,28 @@ export function GameRoot() {
 
   // Hydrate Google account session & handle OAuth / visit deep-link query params
   useEffect(() => {
-    void useAuthStore.getState().fetchSession();
-    try {
-      const url = new URL(window.location.href);
-      const authStatus = url.searchParams.get("auth");
-      if (authStatus) {
-        url.searchParams.delete("auth");
-        window.history.replaceState({}, "", url.pathname + url.search + url.hash);
-        if (authStatus === "success" || authStatus === "unconfigured") {
-          useAuthStore.getState().setPreferredSaveTab("cloud");
-          useGameStore.getState().setShowSaveModal(true);
-        }
-      }
+    let cancelled = false;
+    void (async () => {
+      await useAuthStore.getState().fetchSession();
+      if (cancelled) return;
 
-      const visitId = url.searchParams.get("visit");
-      if (visitId && /^g_[a-f0-9]{16}$/.test(visitId)) {
-        void (async () => {
+      try {
+        const url = new URL(window.location.href);
+        const authStatus = url.searchParams.get("auth");
+        const visitId = url.searchParams.get("visit");
+
+        if (authStatus) {
+          url.searchParams.delete("auth");
+          window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+        }
+
+        // Prefer visit deep-links over auto cloud restore
+        if (visitId && /^g_[a-f0-9]{16}$/.test(visitId)) {
           try {
             const res = await fetch(`/api/gallery/${encodeURIComponent(visitId)}`, {
               cache: "no-store",
             });
-            if (!res.ok) return;
+            if (!res.ok || cancelled) return;
             const data = (await res.json()) as {
               tower?: {
                 id: string;
@@ -254,21 +255,66 @@ export function GameRoot() {
                 data: Parameters<ReturnType<typeof useGameStore.getState>["enterVisitTower"]>[0]["data"];
               };
             };
-            if (!data.tower) return;
+            if (!data.tower || cancelled) return;
             useGameStore.getState().enterVisitTower({
               towerId: data.tower.id,
               title: data.tower.title,
               authorName: data.tower.authorName,
               data: data.tower.data,
             });
+            return;
           } catch {
-            // ignore deep-link failures
+            // fall through to cloud restore
           }
-        })();
+        }
+
+        const auth = useAuthStore.getState();
+        if (
+          auth.user &&
+          auth.storageBackend === "upstash_kv" &&
+          !auth.didAutoRestore &&
+          !useGameStore.getState().visitSession
+        ) {
+          const restored = await auth.restoreLatestCloudTower();
+          if (!restored && (authStatus === "success" || authStatus === "unconfigured")) {
+            auth.setPreferredSaveTab("cloud");
+            // First login with empty cloud — keep playing; cloud autosave will create the slot
+          }
+        } else if (authStatus === "unconfigured") {
+          auth.setPreferredSaveTab("cloud");
+          useGameStore.getState().setShowSaveModal(true);
+        }
+      } catch {
+        // ignore URL parsing errors in non-browser environments
       }
-    } catch {
-      // ignore URL parsing errors in non-browser environments
-    }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // While signed in with durable KV, keep the Google account tower synced across devices
+  useEffect(() => {
+    const CLOUD_AUTOSAVE_MS = 45_000;
+    const tick = () => {
+      const auth = useAuthStore.getState();
+      const game = useGameStore.getState();
+      if (!auth.user || auth.storageBackend !== "upstash_kv") return;
+      if (game.visitSession || auth.cloudBusy) return;
+      void auth.saveToCloud("autosave", game.exportTowerJson(), "Cloud Auto-Save");
+    };
+
+    const intervalId = window.setInterval(tick, CLOUD_AUTOSAVE_MS);
+    const onHide = () => {
+      if (document.visibilityState === "hidden") tick();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", tick);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", tick);
+    };
   }, []);
 
   // Unlock Web Audio on first user interaction

@@ -317,7 +317,14 @@ function SceneAtmosphere() {
           hasCafe = true;
         }
         if (r.type === "metro" && focusFloor <= 0) nearMetro = true;
-        if ((r.type === "commercial" || r.type === "conference") && nearFocus) hasOffice = true;
+        // Offices: nearby commercial desks, or any commercial tower when viewing full exterior
+        if (
+          r.type === "commercial" ||
+          r.type === "conference" ||
+          r.type === "security"
+        ) {
+          if (nearFocus || floorDelta <= 2 || !state.cutawayEnabled) hasOffice = true;
+        }
         if (
           (r.type === "hotel" ||
             r.type === "hotel_single" ||

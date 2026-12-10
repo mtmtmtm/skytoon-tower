@@ -34,6 +34,20 @@ let desiredAmbient = { enabled: false, muted: true, volume: 0.85 };
 let desiredLiftMotor = { movingCount: 0, avgNormSpeed: 0, muted: true, volume: 0.85 };
 let wasLiftMotorActive = false;
 
+interface LiftMotorNodes {
+  ctx: AudioContext;
+  masterGain: GainNode;
+  filter: BiquadFilterNode;
+  humA: OscillatorNode;
+  humB: OscillatorNode;
+  tremolo: OscillatorNode;
+  tremoloGain: GainNode;
+  airNoise?: AudioBufferSourceNode;
+  airGain?: GainNode;
+}
+let liftMotorNodes: LiftMotorNodes | null = null;
+let liftMotorStopTimer: ReturnType<typeof setTimeout> | null = null;
+
 const LIFT_DING_COOLDOWN_MS = 1200;
 const LIFT_FULL_COOLDOWN_MS = 1800;
 const ANGRY_COOLDOWN_MS = 1400;
@@ -59,6 +73,7 @@ function getAudioContext(): AudioContext | null {
 
   if (!audioCtx || audioCtxCtorUsed !== Ctor) {
     teardownAmbientNow();
+    teardownLiftMotorNow();
     wasLiftMotorActive = false;
     try {
       audioCtx = new Ctor();
@@ -161,7 +176,8 @@ function applyAmbientAudio(): void {
   const ctx = getAudioContext();
   if (!ctx || ctx.state !== "running") return;
 
-  const targetGain = Math.max(0.0002, safeVol * 0.07);
+  // Classic SimTower has no BGM — keep the HVAC bed barely-there under room loops.
+  const targetGain = Math.max(0.0002, safeVol * 0.016);
   const now = ctx.currentTime ?? 0;
 
   if (ambientNodes && ambientNodes.ctx === ctx) {
@@ -280,7 +296,11 @@ export function setAmbientAudio(
   applyAmbientAudio();
 }
 
-function playLiftRelayClick(ctx: AudioContext, now: number, engaging: boolean, volume: number): void {
+/**
+ * Soft door/contactor blip inspired by classic SimTower ElevatorOpen cues
+ * (procedural — not ripped samples).
+ */
+function playLiftDoorBlip(ctx: AudioContext, now: number, engaging: boolean, volume: number): void {
   const perfNow = typeof performance !== "undefined" ? performance.now() : Date.now();
   const lastMs = engaging ? lastRelayEngageMs : lastRelayReleaseMs;
   if (perfNow - lastMs < RELAY_CLICK_COOLDOWN_MS) return;
@@ -289,39 +309,229 @@ function playLiftRelayClick(ctx: AudioContext, now: number, engaging: boolean, v
 
   const prevVol = currentVolume;
   currentVolume = volume;
-  // Quiet mechanical brake relay. Classic SimTower never drones while a car is moving.
   playTone(ctx, {
     type: "sine",
-    freqStart: engaging ? 190 : 145,
-    freqEnd: engaging ? 115 : 90,
+    freqStart: engaging ? 420 : 360,
+    freqEnd: engaging ? 240 : 190,
     startTime: now,
-    duration: 0.036,
-    peakGain: 0.018,
-    attack: 0.003,
-    filterFreq: 340,
+    duration: 0.07,
+    peakGain: 0.034,
+    attack: 0.004,
+    filterFreq: 900,
+  });
+  playTone(ctx, {
+    type: "triangle",
+    freqStart: engaging ? 180 : 150,
+    freqEnd: engaging ? 110 : 90,
+    startTime: now + 0.02,
+    duration: 0.09,
+    peakGain: 0.022,
+    attack: 0.006,
+    filterFreq: 500,
   });
   currentVolume = prevVol;
 }
 
+function teardownLiftMotorNow(): void {
+  if (liftMotorStopTimer !== null) {
+    clearTimeout(liftMotorStopTimer);
+    liftMotorStopTimer = null;
+  }
+  const nodes = liftMotorNodes;
+  liftMotorNodes = null;
+  if (!nodes) return;
+
+  const stopSafely = (node?: { stop?: () => void; disconnect?: () => void }) => {
+    if (!node) return;
+    try {
+      node.stop?.();
+    } catch {
+      // Ignore already-stopped nodes
+    }
+    try {
+      node.disconnect?.();
+    } catch {
+      // Ignore disconnect errors
+    }
+  };
+
+  stopSafely(nodes.humA);
+  stopSafely(nodes.humB);
+  stopSafely(nodes.tremolo);
+  stopSafely(nodes.tremoloGain);
+  stopSafely(nodes.airNoise);
+  stopSafely(nodes.airGain);
+  stopSafely(nodes.filter);
+  stopSafely(nodes.masterGain);
+}
+
 function applyLiftMotorAudio(): void {
-  const { movingCount, muted, volume } = desiredLiftMotor;
+  const { movingCount, avgNormSpeed, muted, volume } = desiredLiftMotor;
   const safeVol = Math.max(0, Math.min(1, volume));
   const active = movingCount > 0 && !muted && safeVol > 0.01;
-  if (active === wasLiftMotorActive) return;
+
+  // Avoid allocating Web Audio when lifts are silent and no motor graph exists.
+  if (!active && !liftMotorNodes && !wasLiftMotorActive) return;
 
   const ctx = getAudioContext();
   if (!ctx || ctx.state !== "running") return;
-  try {
-    playLiftRelayClick(ctx, ctx.currentTime ?? 0, active, safeVol);
-  } catch {
-    // Ignore one-shot click failures on minimal Web Audio mocks
+
+  const now = ctx.currentTime ?? 0;
+  if (active !== wasLiftMotorActive) {
+    try {
+      playLiftDoorBlip(ctx, now, active, safeVol);
+    } catch {
+      // Ignore one-shot click failures on minimal Web Audio mocks
+    }
+    wasLiftMotorActive = active;
   }
-  wasLiftMotorActive = active;
+
+  if (!active) {
+    if (!liftMotorNodes) return;
+    const nodes = liftMotorNodes;
+    try {
+      nodes.masterGain.gain.cancelScheduledValues?.(now);
+      nodes.masterGain.gain.setValueAtTime(
+        Math.max(0.0001, nodes.masterGain.gain.value || 0.0001),
+        now,
+      );
+      nodes.masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.16);
+    } catch {
+      // Fall through to teardown
+    }
+    if (liftMotorStopTimer !== null) clearTimeout(liftMotorStopTimer);
+    liftMotorStopTimer = setTimeout(() => {
+      liftMotorStopTimer = null;
+      teardownLiftMotorNow();
+    }, 200);
+    return;
+  }
+
+  if (liftMotorStopTimer !== null) {
+    clearTimeout(liftMotorStopTimer);
+    liftMotorStopTimer = null;
+  }
+
+  // Classic ElevatorMove feel: polite mid whir, gentle tremolo, almost no grit.
+  const speed = Math.max(0.12, Math.min(1, avgNormSpeed || 0.45));
+  const countBoost = Math.min(1.25, 0.7 + movingCount * 0.14);
+  const targetGain = Math.max(0.0002, safeVol * (0.038 + speed * 0.028) * countBoost);
+  const humFreq = 210 + speed * 70;
+  const airLevel = 0.08 + speed * 0.1;
+
+  if (liftMotorNodes && liftMotorNodes.ctx === ctx) {
+    try {
+      const n = liftMotorNodes;
+      n.masterGain.gain.cancelScheduledValues?.(now);
+      n.masterGain.gain.setValueAtTime(Math.max(0.0001, n.masterGain.gain.value || 0.0001), now);
+      n.masterGain.gain.linearRampToValueAtTime(targetGain, now + 0.12);
+      if (typeof n.humA.frequency.setTargetAtTime === "function") {
+        n.humA.frequency.setTargetAtTime(humFreq, now, 0.25);
+        n.humB.frequency.setTargetAtTime(humFreq * 2, now, 0.25);
+        n.filter.frequency.setTargetAtTime(900 + speed * 500, now, 0.3);
+        n.tremolo.frequency.setTargetAtTime(7.5 + speed * 3.5, now, 0.3);
+        n.tremoloGain.gain.setTargetAtTime(targetGain * 0.35, now, 0.25);
+        if (n.airGain) n.airGain.gain.setTargetAtTime(airLevel, now, 0.25);
+      } else {
+        n.humA.frequency.setValueAtTime(humFreq, now);
+        n.humB.frequency.setValueAtTime(humFreq * 2, now);
+        n.filter.frequency.setValueAtTime(900 + speed * 500, now);
+        n.tremolo.frequency.setValueAtTime(7.5 + speed * 3.5, now);
+        n.tremoloGain.gain.setValueAtTime(targetGain * 0.35, now);
+        if (n.airGain) n.airGain.gain.setValueAtTime(airLevel, now);
+      }
+    } catch {
+      // Ignore automation errors on minimal mocks
+    }
+    return;
+  }
+
+  teardownLiftMotorNow();
+  try {
+    const masterGain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(1100, now);
+    if (filter.Q?.setValueAtTime) filter.Q.setValueAtTime(0.7, now);
+
+    masterGain.gain.setValueAtTime(0.0001, now);
+    masterGain.gain.linearRampToValueAtTime(targetGain, now + 0.22);
+
+    // Soft sine + octave triangle (classic ElevatorMove-like polite shaft whir)
+    const humA = ctx.createOscillator();
+    humA.type = "sine";
+    humA.frequency.setValueAtTime(humFreq, now);
+    const humB = ctx.createOscillator();
+    humB.type = "triangle";
+    humB.frequency.setValueAtTime(humFreq * 2, now);
+    const humBGain = ctx.createGain();
+    humBGain.gain.setValueAtTime(0.22, now);
+
+    // Gentle amplitude shimmer ~ classic short looping whir
+    const tremolo = ctx.createOscillator();
+    tremolo.type = "sine";
+    tremolo.frequency.setValueAtTime(8.5, now);
+    const tremoloGain = ctx.createGain();
+    tremoloGain.gain.setValueAtTime(targetGain * 0.35, now);
+    tremolo.connect(tremoloGain);
+    tremoloGain.connect(masterGain.gain);
+
+    humA.connect(filter);
+    humB.connect(humBGain);
+    humBGain.connect(filter);
+
+    let airNoise: AudioBufferSourceNode | undefined;
+    let airGain: GainNode | undefined;
+    if (typeof ctx.createBuffer === "function" && typeof ctx.createBufferSource === "function") {
+      const sampleRate = ctx.sampleRate || 44100;
+      const length = Math.max(1024, Math.floor(sampleRate * 1.6));
+      const buffer = ctx.createBuffer(1, length, sampleRate);
+      const channel = buffer.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < length; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.015 * white) / 1.015;
+        channel[i] = last * 1.2;
+      }
+      airNoise = ctx.createBufferSource();
+      airNoise.buffer = buffer;
+      airNoise.loop = true;
+      airGain = ctx.createGain();
+      airGain.gain.setValueAtTime(airLevel, now);
+      const airFilter = ctx.createBiquadFilter();
+      airFilter.type = "bandpass";
+      airFilter.frequency.setValueAtTime(700, now);
+      if (airFilter.Q?.setValueAtTime) airFilter.Q.setValueAtTime(0.8, now);
+      airNoise.connect(airFilter);
+      airFilter.connect(airGain);
+      airGain.connect(filter);
+      airNoise.start(now);
+    }
+
+    filter.connect(masterGain);
+    masterGain.connect(ctx.destination);
+    humA.start(now);
+    humB.start(now);
+    tremolo.start(now);
+
+    liftMotorNodes = {
+      ctx,
+      masterGain,
+      filter,
+      humA,
+      humB,
+      tremolo,
+      tremoloGain,
+      airNoise,
+      airGain,
+    };
+  } catch {
+    teardownLiftMotorNow();
+  }
 }
 
 /**
- * Classic 1994 SimTower has no traction-motor drone. This only ticks a relay
- * click when the first car starts and when the last car stops.
+ * Classic SimTower-style elevator move whir while cars travel (procedural ElevatorMove feel).
  */
 export function updateLiftMotorAudio(
   movingCount: number,
@@ -362,6 +572,7 @@ export function unlockAudio(): void {
  */
 export function resetAudioState(): void {
   teardownAmbientNow();
+  teardownLiftMotorNow();
   stopDiegeticSoundscape();
   audioCtx = null;
   audioCtxCtorUsed = null;
@@ -377,6 +588,7 @@ export function resetAudioState(): void {
   lastStagePluckMs = 0;
   lastCrowdChirpMs = 0;
   lastTypeClickMs = 0;
+  lastFootstepMs = 0;
   stageNoteIdx = 0;
   currentVolume = 0.85;
   desiredAmbient = { enabled: false, muted: true, volume: 0.85 };
@@ -1613,6 +1825,7 @@ let diegeticNodes: DiegeticSoundscapeNodes | null = null;
 let lastStagePluckMs = 0;
 let lastCrowdChirpMs = 0;
 let lastTypeClickMs = 0;
+let lastFootstepMs = 0;
 let stageNoteIdx = 0;
 const STAGE_PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5] as const;
 
@@ -1670,8 +1883,8 @@ export function stopDiegeticSoundscape(): void {
 }
 
 /**
- * Smoothly adapts the ambient soundscape to camera zoom, viewed floor, footfall,
- * crowd voices, footsteps, office typing, metro, stages, and rain. Called at ~4 Hz.
+ * Classic SimTower-style room ambience (procedural Crowd / Office / footsteps / rain),
+ * adapted to camera zoom & viewed floor. No BGM — called at ~4 Hz.
  */
 export function updateDiegeticSoundscape(
   sc: SoundscapeContext,
@@ -1856,121 +2069,138 @@ export function updateDiegeticSoundscape(
     }
   };
 
-  // Keep beds audible from typical iso / full-tower camera distances (~40–70).
+  // Classic SimTower: room loops by viewed floor — no BGM, soft Crowd / Office beds.
   const zoomOut = Math.max(0, Math.min(1, (sc.camDist - 18) / 90));
-  const closeUp = Math.max(0.28, 1 - zoomOut);
-  const nightDuck = sc.hour >= 23 || sc.hour < 6 ? 0.45 : 1.0;
-  const workHours = sc.hour >= 8.5 && sc.hour <= 18.5 ? 1 : sc.hour >= 7 && sc.hour < 21 ? 0.55 : 0.2;
-  const footNorm = Math.max(0, Math.min(1, sc.mallFootfall / 70));
-  const walk = Math.max(0.12, Math.min(1, sc.walkDensity ?? footNorm * 0.75));
-  const indoor = Math.max(0.12, Math.min(1, sc.indoorCrowd ?? footNorm));
-  const isIndoors = sc.cutawayEnabled && closeUp > 0.3;
+  const closeUp = Math.max(0.48, 1 - zoomOut);
+  const nightDuck = sc.hour >= 23 || sc.hour < 6 ? 0.4 : 1.0;
+  const workHours = sc.hour >= 8.5 && sc.hour <= 18.5 ? 1 : sc.hour >= 7 && sc.hour < 21 ? 0.65 : 0.2;
+  const footNorm = Math.max(0.15, Math.min(1, sc.mallFootfall / 60));
+  const walk = Math.max(0.18, Math.min(1, sc.walkDensity ?? footNorm * 0.8));
+  const indoor = Math.max(0.18, Math.min(1, sc.indoorCrowd ?? footNorm));
+  const isIndoors = sc.cutawayEnabled || closeUp > 0.35;
+  const lobbyFocus = Boolean(sc.hasCafe || sc.hasHotel || footNorm > 0.35);
 
-  // 1. City wind when zoomed out
-  const windLevel = (0.018 + zoomOut * 0.055) * (sc.weather === "rainy" ? 1.25 : 1);
+  // 1. Soft exterior hush when zoomed out (classic has almost no outdoor bed)
+  const windLevel = (0.006 + zoomOut * 0.02) * (sc.weather === "rainy" ? 1.3 : 1);
   ramp(n.windGain.gain, windLevel);
-  ramp(n.windFilter.frequency, 260 + zoomOut * 280);
+  ramp(n.windFilter.frequency, 240 + zoomOut * 220);
 
-  // 2. Mall / lobby crowd murmur (louder when busy + close)
+  // 2. Crowd1/Crowd2-style lobby murmur (filtered wash, not chatty voices)
+  const crowdPresence = lobbyFocus ? 1 : 0.55;
   const crowdBed =
     closeUp *
-    Math.max(footNorm, indoor * 0.9, 0.22) *
-    (sc.hasCafe ? 0.09 : 0.065) *
+    Math.max(footNorm, indoor * 0.75, lobbyFocus ? 0.45 : 0.22) *
+    (sc.hasCafe ? 0.13 : 0.1) *
+    crowdPresence *
     nightDuck;
   ramp(n.crowdGain.gain, crowdBed);
-  ramp(n.crowdFilter.frequency, sc.hasCafe ? 1180 : 900);
+  ramp(n.crowdFilter.frequency, sc.hasCafe ? 980 : 780);
 
-  // 2b. Softer “voice” layer for human chatter texture
+  // 2b. Deeper Crowd2 layer — soft mid murmur under the wash
   const voiceBed =
     closeUp *
-    Math.max(footNorm * 0.85, indoor, 0.18) *
-    (sc.hasCafe || sc.hasHotel ? 0.055 : 0.04) *
+    Math.max(footNorm * 0.7, indoor * 0.85, lobbyFocus ? 0.32 : 0.15) *
+    (sc.hasCafe || sc.hasHotel ? 0.07 : 0.05) *
     nightDuck;
   ramp(n.voiceGain.gain, voiceBed);
-  ramp(n.voiceFilter.frequency, sc.hasHotel ? 420 : 520);
+  ramp(n.voiceFilter.frequency, 460);
 
-  // 3. Footstep shuffle in corridors / lobbies
-  const footBed = closeUp * walk * (isIndoors ? 0.075 : 0.04) * nightDuck;
-  ramp(n.footGain.gain, Math.max(0.0001, footBed * 0.55));
+  // 3. Light corridor shuffle (supporting texture; classic focuses on room loops)
+  const footBed = closeUp * walk * (isIndoors ? 0.07 : 0.035) * nightDuck * 0.85;
+  ramp(n.footGain.gain, Math.max(0.0001, footBed * 0.5));
   ramp(n.footLfoGain.gain, Math.max(0.0001, footBed * 0.45));
-  ramp(n.footFilter.frequency, isIndoors ? 380 : 520);
+  ramp(n.footFilter.frequency, isIndoors ? 340 : 480);
   try {
-    n.footLfo.frequency.setTargetAtTime(1.7 + walk * 1.4, now, 0.4);
+    n.footLfo.frequency.setTargetAtTime(1.6 + walk * 1.2, now, 0.35);
   } catch {
     // ignore
   }
 
-  // 4. Office typing bed during work hours near commercial floors
-  const typingOn = Boolean(sc.hasOffice) && workHours > 0.15 && closeUp > 0.28;
-  const typeBed = typingOn ? closeUp * workHours * (0.03 + indoor * 0.03) : 0.0001;
-  ramp(n.typeGain.gain, Math.max(0.0001, typeBed * 0.45));
-  ramp(n.typeLfoGain.gain, Math.max(0.0001, typeBed * 0.55));
+  // 4. Office1-style typing bed — irregular key chatter on commercial floors
+  const typingOn = Boolean(sc.hasOffice) && workHours > 0.25;
+  const typeBed = typingOn ? closeUp * workHours * (0.055 + indoor * 0.04) : 0.0001;
+  ramp(n.typeGain.gain, Math.max(0.0001, typeBed * 0.35));
+  ramp(n.typeLfoGain.gain, Math.max(0.0001, typeBed * 0.7));
   try {
-    n.typeLfo.frequency.setTargetAtTime(6.5 + Math.random() * 0.01 + indoor * 4, now, 0.5);
+    n.typeLfo.frequency.setTargetAtTime(5.5 + indoor * 4.5 + Math.random() * 0.4, now, 0.4);
   } catch {
     // ignore
   }
 
   // 5. Rain outdoors / rain-on-glass indoors
-  const rainLevel = sc.weather === "rainy" ? (isIndoors ? 0.04 : 0.07) : 0.0001;
+  const rainLevel = sc.weather === "rainy" ? (isIndoors ? 0.035 : 0.06) : 0.0001;
   ramp(n.rainGain.gain, rainLevel);
   ramp(n.rainFilter.frequency, isIndoors ? 680 : 2350);
 
   // 6. Metro hum on B1/B2
-  const metroLevel = sc.nearMetro && closeUp > 0.15 ? 0.045 * closeUp : 0.0001;
+  const metroLevel = sc.nearMetro && closeUp > 0.15 ? 0.04 * closeUp : 0.0001;
   ramp(n.metroGain.gain, metroLevel);
 
   ramp(n.masterGain.gain, safeVol);
 
   const perfNow = typeof performance !== "undefined" ? performance.now() : Date.now();
 
-  // 7. Occasional soft crowd “voice” chirps (laugh / murmur syllables)
+  // 7. Sparse Crowd murmur syllables (classic loops are mostly wash, not chatter)
   if (
-    closeUp > 0.3 &&
-    nightDuck > 0.4 &&
-    Math.max(footNorm, indoor) > 0.15 &&
-    perfNow - lastCrowdChirpMs > 1200 + Math.random() * 1800
+    lobbyFocus &&
+    nightDuck > 0.45 &&
+    Math.max(footNorm, indoor) > 0.25 &&
+    perfNow - lastCrowdChirpMs > 1800 + Math.random() * 2400
   ) {
     lastCrowdChirpMs = perfNow;
     try {
-      const base = 180 + Math.random() * 220;
+      const base = 190 + Math.random() * 160;
       playTone(ctx, {
         type: "sine",
         freqStart: base,
-        freqEnd: base * (0.92 + Math.random() * 0.2),
+        freqEnd: base * (0.94 + Math.random() * 0.12),
         startTime: now + 0.01,
-        duration: 0.12 + Math.random() * 0.16,
-        peakGain: 0.045 * closeUp * nightDuck,
+        duration: 0.1 + Math.random() * 0.1,
+        peakGain: 0.04 * closeUp * nightDuck,
         attack: 0.02,
-        filterFreq: 1400,
-      });
-      playTone(ctx, {
-        type: "triangle",
-        freqStart: base * 1.5,
-        startTime: now + 0.03,
-        duration: 0.09,
-        peakGain: 0.028 * closeUp,
-        attack: 0.015,
-        filterFreq: 1800,
+        filterFreq: 1200,
       });
     } catch {
       // ignore
     }
   }
 
-  // 8. Occasional discrete keyboard taps on top of the typing bed
-  if (typingOn && perfNow - lastTypeClickMs > 80 + Math.random() * 160) {
+  // 7b. Soft heel taps while people walk corridors / lobbies
+  if (walk > 0.25 && nightDuck > 0.4 && perfNow - lastFootstepMs > 280 + (1 - walk) * 220) {
+    lastFootstepMs = perfNow;
+    try {
+      const thud = 110 + Math.random() * 40;
+      playTone(ctx, {
+        type: "sine",
+        freqStart: thud,
+        freqEnd: thud * 0.6,
+        startTime: now,
+        duration: 0.055,
+        peakGain: 0.038 * closeUp * walk,
+        attack: 0.002,
+        filterFreq: 320,
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  // 8. Office1-like irregular typewriter taps (burst clusters, then pauses)
+  if (typingOn && perfNow - lastTypeClickMs > 70 + Math.random() * 220) {
     lastTypeClickMs = perfNow;
     try {
-      playTone(ctx, {
-        type: "triangle",
-        freqStart: 2400 + Math.random() * 1800,
-        startTime: now,
-        duration: 0.028,
-        peakGain: 0.032 * closeUp * workHours,
-        attack: 0.001,
-        filterFreq: 5200,
-      });
+      const burst = 1 + (Math.random() > 0.55 ? 1 : 0) + (Math.random() > 0.8 ? 1 : 0);
+      for (let i = 0; i < burst; i++) {
+        playTone(ctx, {
+          type: "triangle",
+          freqStart: 1800 + Math.random() * 2400,
+          startTime: now + i * 0.028,
+          duration: 0.024,
+          peakGain: 0.048 * closeUp * workHours,
+          attack: 0.001,
+          filterFreq: 4800,
+        });
+      }
     } catch {
       // ignore
     }

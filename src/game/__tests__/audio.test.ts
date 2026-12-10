@@ -303,7 +303,7 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
     expect(activeCtx!.bufferSources.length).toBe(afterStopBufs);
   });
 
-  it("ticks a relay click on lift start and stop and never starts a motor drone", () => {
+  it("runs a classic ElevatorMove-style whir while cars move and door blips on start/stop", () => {
     installMockAudioContext();
 
     updateLiftMotorAudio(2, 0.8, true, 0.85);
@@ -312,25 +312,27 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
 
     updateLiftMotorAudio(1, 0.4, false, 0.85);
     expect(activeCtx).not.toBeNull();
-    expect(activeCtx!.oscillators.length).toBe(1);
-    expect(activeCtx!.oscillators[0].type).toBe("sine");
-    expect(activeCtx!.bufferSources.length).toBe(0);
-    expect(activeCtx!.oscillators[0].start).toHaveBeenCalledTimes(1);
-    expect(activeCtx!.oscillators[0].stop).toHaveBeenCalledTimes(1);
+    // Door blip (sine+triangle) + continuous sine/triangle whir + tremolo LFO
+    expect(activeCtx!.oscillators.length).toBeGreaterThanOrEqual(4);
+    expect(activeCtx!.oscillators.some((o) => o.type === "sine")).toBe(true);
+    expect(activeCtx!.oscillators.some((o) => o.type === "triangle")).toBe(true);
+    expect(activeCtx!.oscillators.every((o) => o.type !== "sawtooth")).toBe(true);
+    expect(activeCtx!.bufferSources.length).toBeGreaterThanOrEqual(1);
 
-    // Speed changes while cars are already moving must not add a hum, buzz, or loop
+    const motorOscCount = activeCtx!.oscillators.length;
+    const motorBufCount = activeCtx!.bufferSources.length;
+    // Speed / car-count updates keep the same ElevatorMove graph alive
     updateLiftMotorAudio(2, 0.95, false, 0.85);
     updateLiftMotorAudio(3, 0.2, false, 0.85);
-    expect(activeCtx!.oscillators.length).toBe(1);
-    expect(activeCtx!.bufferSources.length).toBe(0);
+    expect(activeCtx!.oscillators.length).toBe(motorOscCount);
+    expect(activeCtx!.bufferSources.length).toBe(motorBufCount);
 
     updateLiftMotorAudio(0, 0, false, 0.85);
-    expect(activeCtx!.oscillators.length).toBe(2);
-    expect(activeCtx!.bufferSources.length).toBe(0);
-    for (const osc of activeCtx!.oscillators) {
-      expect(osc.stop).toHaveBeenCalledTimes(1);
-      expect(osc.type).not.toBe("sawtooth");
-    }
+    // Stop door blip adds one-shots; motor nodes tear down after fade
+    expect(activeCtx!.oscillators.length).toBeGreaterThan(motorOscCount);
+    vi.advanceTimersByTime(250);
+    const continuous = activeCtx!.oscillators.filter((o) => o.start.mock.calls.length === 1 && o.stop.mock.calls.length >= 1);
+    expect(continuous.length).toBeGreaterThan(0);
   });
 
   it("plays all 5 classic SimTower SFX cleanly and handles missing createBuffer in extinguish", () => {

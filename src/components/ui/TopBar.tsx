@@ -55,17 +55,10 @@ import {
   getSeasonLabel,
   t,
 } from "@/game/i18n";
-import { EXAMPLE_TOWERS, type ExampleTowerMeta } from "@/game/presets";
+import { EXAMPLE_TOWERS } from "@/game/presets";
 import type { RushPhase, Season, WeatherType } from "@/game/types";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useGameStore } from "@/store/useGameStore";
-
-const PROVIDER_BADGE_STYLES: Record<ExampleTowerMeta["provider"], string> = {
-  Codex: "bg-emerald-200 text-emerald-950 border-emerald-700",
-  Gemini: "bg-sky-200 text-sky-950 border-sky-700",
-  "Claude Code": "bg-orange-200 text-orange-950 border-orange-700",
-  "Grok 4.7": "bg-violet-200 text-violet-950 border-violet-700",
-};
 
 const WEATHER_PILL_META: Record<
   WeatherType,
@@ -601,7 +594,7 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
                       loadExampleTower(ex.id);
                       setMobileMenuOpen(false);
                     }}
-                    className="toon-btn w-full rounded-xl px-2.5 py-1.5 bg-white hover:bg-amber-50 text-left flex items-center justify-between gap-2"
+                    className="toon-btn w-full rounded-xl px-2.5 py-1.5 bg-white hover:bg-amber-50 text-left"
                   >
                     <div className="min-w-0">
                       <div className="font-extrabold text-[11px] text-slate-900 truncate">
@@ -611,11 +604,6 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
                         {language === "zh" ? ex.subtitleZh : ex.subtitleEn}
                       </div>
                     </div>
-                    <span
-                      className={`px-1.5 py-0.5 rounded-md text-[9px] font-black border shrink-0 ${PROVIDER_BADGE_STYLES[ex.provider]}`}
-                    >
-                      {ex.provider}
-                    </span>
                   </button>
                 ))}
               </div>
@@ -1415,15 +1403,8 @@ export function TopBar({ onOpenShare, onOpenStrategyHub }: TopBarProps = {}) {
                     }}
                     className="w-full text-left px-2.5 py-2 rounded-xl border border-slate-200/90 hover:border-slate-800 hover:bg-amber-50 transition-colors cursor-pointer space-y-0.5"
                   >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="text-xs font-black text-slate-900 truncate">
-                        {language === "zh" ? entry.nameZh : entry.nameEn}
-                      </span>
-                      <span
-                        className={`shrink-0 px-1.5 py-0.5 rounded-md border text-[9px] font-black leading-none ${PROVIDER_BADGE_STYLES[entry.provider]}`}
-                      >
-                        {entry.provider}
-                      </span>
+                    <div className="text-xs font-black text-slate-900 truncate">
+                      {language === "zh" ? entry.nameZh : entry.nameEn}
                     </div>
                     <div className="text-[10px] font-bold text-slate-600 leading-snug">
                       {language === "zh" ? entry.subtitleZh : entry.subtitleEn}

@@ -738,8 +738,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ? [
             createNotification(
               "star",
-              `Loaded 10F Landmark: ${meta.nameEn} (designed by ${meta.provider})!`,
-              `已載入 10 層經典地標：${meta.nameZh}（由 ${meta.provider} 設計）！`,
+              `Loaded landmark: ${meta.nameEn}!`,
+              `已載入經典地標：${meta.nameZh}！`,
             ),
             ...preset.notifications,
           ].slice(0, 12)

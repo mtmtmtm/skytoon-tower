@@ -347,26 +347,63 @@ const ENTRANCE_GLASS_MAT = new THREE.MeshStandardMaterial({
   metalness: 0.3,
   depthWrite: false,
 });
+/** Near-opaque frosted lobby doors for full-tower exterior (ground floor must not read hollow). */
+const ENTRANCE_OPAQUE_MAT = new THREE.MeshStandardMaterial({
+  color: "#d7eef8",
+  emissive: "#93c5fd",
+  emissiveIntensity: 0.08,
+  transparent: true,
+  opacity: 0.92,
+  roughness: 0.28,
+  metalness: 0.18,
+  depthWrite: true,
+});
 /** Brushed titanium & champagne metal finishes (satin, low metalness so they read without an env map). */
 const TITANIUM_MAT = new THREE.MeshStandardMaterial({ color: "#4b5565", metalness: 0.32, roughness: 0.38 });
 const CHAMPAGNE_MAT = new THREE.MeshStandardMaterial({ color: "#d8c49c", metalness: 0.38, roughness: 0.32 });
-for (const m of [BALUSTRADE_GLASS_MAT, TRANSOM_GLASS_MAT, ENTRANCE_GLASS_MAT, TITANIUM_MAT, CHAMPAGNE_MAT]) m.userData.shared = true;
+for (const m of [
+  BALUSTRADE_GLASS_MAT,
+  TRANSOM_GLASS_MAT,
+  ENTRANCE_GLASS_MAT,
+  ENTRANCE_OPAQUE_MAT,
+  TITANIUM_MAT,
+  CHAMPAGNE_MAT,
+])
+  m.userData.shared = true;
 
 const WALL_CAP_COLOR = "#e8dcc0";
 
 /**
  * Slim glass-and-slate balustrade wall for corridor / lobby edges bordering open space:
  * stone plinth, frameless glass panel and a champagne handrail (3 draw calls, no outlines).
+ * Pass `solid` for opaque podium walls (full-tower ground floor must not read as glass).
  */
-function HallBalustrade({ len, alongX, h, lobby }: { len: number; alongX: boolean; h: number; lobby: boolean }) {
-  const plinthH = Math.min(0.38, h * 0.3);
-  const glassH = Math.max(0.05, h - plinthH - 0.06);
-  const t = 0.13;
+function HallBalustrade({
+  len,
+  alongX,
+  h,
+  lobby,
+  solid = false,
+}: {
+  len: number;
+  alongX: boolean;
+  h: number;
+  lobby: boolean;
+  solid?: boolean;
+}) {
+  const plinthH = solid ? Math.min(0.5, h * 0.22) : Math.min(0.38, h * 0.3);
+  const panelH = Math.max(0.05, h - plinthH - (solid ? 0.08 : 0.06));
+  const t = solid ? 0.18 : 0.13;
   const sx = (a: number, b: number): V3 => (alongX ? [a, 0, b] : [b, 0, a]);
   const sc = (along: number, height: number, thick: number): V3 => (alongX ? [along, height, thick] : [thick, height, along]);
   const plinthMat = lobby
     ? getTexturedSurfaceMaterial(CARTOON_PALETTE.travertineDeep, "travertine")
     : getTexturedSurfaceMaterial("#3d4756", "concrete");
+  const panelMat = solid
+    ? lobby
+      ? getTexturedSurfaceMaterial(CARTOON_PALETTE.travertine, "travertine")
+      : getTexturedSurfaceMaterial("#4b5563", "concrete")
+    : BALUSTRADE_GLASS_MAT;
   return (
     <group>
       <mesh
@@ -375,18 +412,21 @@ function HallBalustrade({ len, alongX, h, lobby }: { len: number; alongX: boolea
         position={[sx(0, 0)[0], plinthH / 2, sx(0, 0)[2]]}
         scale={sc(len, plinthH, t)}
         receiveShadow
+        castShadow={solid}
       />
       <mesh
         geometry={UNIT_BOX_GEOM}
-        material={BALUSTRADE_GLASS_MAT}
-        position={[0, plinthH + glassH / 2, 0]}
-        scale={sc(len - 0.04, glassH, 0.035)}
+        material={panelMat}
+        position={[0, plinthH + panelH / 2, 0]}
+        scale={sc(len - (solid ? 0.02 : 0.04), panelH, solid ? t * 0.85 : 0.035)}
+        receiveShadow={solid}
+        castShadow={solid}
       />
       <mesh
         geometry={UNIT_BOX_GEOM}
         material={CHAMPAGNE_MAT}
-        position={[0, plinthH + glassH + 0.03, 0]}
-        scale={sc(len, 0.06, 0.08)}
+        position={[0, plinthH + panelH + 0.03, 0]}
+        scale={sc(len, solid ? 0.08 : 0.06, solid ? 0.12 : 0.08)}
       />
     </group>
   );
@@ -2326,6 +2366,8 @@ const RoomMesh = React.memo(function RoomMesh({
 
   // Low diorama cutaway walls when viewing active slice so bird's-eye interior is unobstructed;
   // 3×2×2 double-height halls rise a full 2 floors in tower & cutaway views.
+  // Full-tower ground floor uses full-height walls so the podium does not read as a glass box.
+  const opaquePodium = room.floor === 0 && !cutawayEnabled;
   const wallH = isHelipad
     ? 0.45
     : isDouble
@@ -2334,12 +2376,16 @@ const RoomMesh = React.memo(function RoomMesh({
         : FLOOR_HEIGHT * 2 - 0.16
       : isActiveSlice
         ? FLOOR_HEIGHT * 0.56
-        : cutawayEnabled
-          ? FLOOR_HEIGHT * 0.88
-          : FLOOR_HEIGHT * 0.78;
+        : opaquePodium
+          ? FLOOR_HEIGHT - 0.05
+          : cutawayEnabled
+            ? FLOOR_HEIGHT * 0.88
+            : FLOOR_HEIGHT * 0.78;
   const backWallH = isActiveSlice ? (isDouble ? FLOOR_HEIGHT * 1.45 : FLOOR_HEIGHT * 0.72) : wallH;
   // Front (doorway) partitions stay one storey tall so double-height interiors remain visible
-  const frontWallH = (isDouble ? Math.min(wallH, FLOOR_HEIGHT * 0.9) : wallH) * 0.84;
+  const frontWallH = opaquePodium
+    ? wallH * 0.96
+    : (isDouble ? Math.min(wallH, FLOOR_HEIGHT * 0.9) : wallH) * 0.84;
 
   useFrame(({ clock }, delta) => {
     const t = clock.getElapsedTime();
@@ -2696,11 +2742,14 @@ const RoomMesh = React.memo(function RoomMesh({
   const wallE = (wallMask & MASK_E) !== 0;
   const wallS = (wallMask & MASK_S) !== 0;
   const wallW = (wallMask & MASK_W) !== 0;
+  const opaquePodiumHall = room.floor === 0 && !cutawayEnabled;
   const hallwayWallH = isActiveSlice
     ? FLOOR_HEIGHT * 0.46
-    : cutawayEnabled
-      ? FLOOR_HEIGHT * 0.72
-      : FLOOR_HEIGHT * 0.68;
+    : opaquePodiumHall
+      ? FLOOR_HEIGHT - 0.08
+      : cutawayEnabled
+        ? FLOOR_HEIGHT * 0.72
+        : FLOOR_HEIGHT * 0.68;
 
   const runnerW = TILE_SIZE * 0.52;
   const runnerTrimW = runnerW + 0.16;
@@ -3094,30 +3143,30 @@ const RoomMesh = React.memo(function RoomMesh({
         );
       })()}
 
-      {/* Slim glass-and-slate balustrades on hallway & lobby edges bordering empty space (open next to rooms/lifts/stairs!) */}
+      {/* Hallway / lobby edge walls — solid podium in full-tower ground floor, glass balustrades otherwise */}
       {isFlat && room.type !== "atrium" && room.type !== "stage" && (wallN || wallE || wallS || wallW) && (() => {
         const lobbyLike = room.type === "lobby";
-        const inset = 0.075;
+        const inset = opaquePodiumHall ? 0.1 : 0.075;
         return (
           <group>
             {wallN && (
               <group position={[0, 0.12, -d / 2 + inset]}>
-                <HallBalustrade len={w} alongX h={hallwayWallH} lobby={lobbyLike} />
+                <HallBalustrade len={w} alongX h={hallwayWallH} lobby={lobbyLike} solid={opaquePodiumHall} />
               </group>
             )}
             {wallS && (
               <group position={[0, 0.12, d / 2 - inset]}>
-                <HallBalustrade len={w} alongX h={hallwayWallH} lobby={lobbyLike} />
+                <HallBalustrade len={w} alongX h={hallwayWallH} lobby={lobbyLike} solid={opaquePodiumHall} />
               </group>
             )}
             {wallW && (
               <group position={[-w / 2 + inset, 0.12, 0]}>
-                <HallBalustrade len={d} alongX={false} h={hallwayWallH} lobby={lobbyLike} />
+                <HallBalustrade len={d} alongX={false} h={hallwayWallH} lobby={lobbyLike} solid={opaquePodiumHall} />
               </group>
             )}
             {wallE && (
               <group position={[w / 2 - inset, 0.12, 0]}>
-                <HallBalustrade len={d} alongX={false} h={hallwayWallH} lobby={lobbyLike} />
+                <HallBalustrade len={d} alongX={false} h={hallwayWallH} lobby={lobbyLike} solid={opaquePodiumHall} />
               </group>
             )}
           </group>
@@ -3149,18 +3198,14 @@ const RoomMesh = React.memo(function RoomMesh({
           <mesh position={[0, FLOOR_HEIGHT * 0.92, d * 0.72]} material={getToonMaterial("#f59e0b")}>
             <boxGeometry args={[w * 1.06, 0.14, 0.62]} />
           </mesh>
-          {/* Open sliding glass entrance door wings */}
+          {/* Sliding entrance door wings — frosted/opaque in full-tower view so G0 does not look hollow */}
           {[-w * 0.3, w * 0.3].map((dx, idx) => (
-            <mesh key={`bdoor-wing-${idx}`} position={[dx, FLOOR_HEIGHT * 0.4, d * 0.46]}>
+            <mesh
+              key={`bdoor-wing-${idx}`}
+              position={[dx, FLOOR_HEIGHT * 0.4, d * 0.46]}
+              material={cutawayEnabled ? ENTRANCE_GLASS_MAT : ENTRANCE_OPAQUE_MAT}
+            >
               <boxGeometry args={[0.32, FLOOR_HEIGHT * 0.74, 0.06]} />
-              <meshStandardMaterial
-                color="#7dd3fc"
-                emissive="#38bdf8"
-                emissiveIntensity={0.28 + nightGlow * 0.6}
-                transparent
-                opacity={0.55}
-                depthWrite={false}
-              />
             </mesh>
           ))}
           {/* Illuminated green/gold entrance header strip */}
@@ -6390,19 +6435,28 @@ function TowerStructureSlabs({
             gl.push([ex, baseY + 0.28, ez, horiz ? TILE_SIZE - 0.04 : 0.04, 0.44, horiz ? 0.04 : TILE_SIZE - 0.04]);
             hr.push([ex, baseY + 0.52, ez, horiz ? span : 0.09, 0.05, horiz ? 0.09 : span]);
           } else if (!cutawayEnabled && f === 0) {
-            // Full-tower exterior: opaque ground-floor podium cladding (no see-through curtain glass)
-            const solidH = Math.max(kneeH, wallH - 0.08);
-            kw.push([ex, baseY + solidH / 2, ez, horiz ? span : 0.16, solidH, horiz ? 0.16 : span]);
-            hr.push([ex, baseY + wallH - 0.03, ez, horiz ? span : 0.12, 0.07, horiz ? 0.12 : span]);
-            // Slim champagne reveal strips so the podium still reads as articulated masonry
+            // Full-tower exterior: full-height opaque ground-floor podium (no see-through curtain glass)
+            const solidH = Math.max(kneeH, FLOOR_HEIGHT - 0.04);
+            kw.push([ex, baseY + solidH / 2, ez, horiz ? span : 0.22, solidH, horiz ? 0.22 : span]);
+            // Mid-band limestone belt so the solid podium still reads as articulated masonry
+            sp.push([
+              ex,
+              baseY + solidH * 0.52,
+              ez,
+              horiz ? span + 0.02 : 0.26,
+              0.28,
+              horiz ? 0.26 : span + 0.02,
+            ]);
+            hr.push([ex, baseY + solidH - 0.03, ez, horiz ? span : 0.14, 0.08, horiz ? 0.14 : span]);
             rv.push([
               ex,
-              baseY + solidH * 0.55,
+              baseY + solidH * 0.28,
               ez,
-              horiz ? span - 0.1 : 0.04,
-              0.04,
-              horiz ? 0.04 : span - 0.1,
+              horiz ? span - 0.08 : 0.05,
+              0.05,
+              horiz ? 0.05 : span - 0.08,
             ]);
+            ml.push([ex, baseY + solidH * 0.55, ez, 0.07, solidH * 0.7, 0.07]);
           } else {
             // TRUE BUILDING BOUNDARY FOR FLOOR f -> ALWAYS HAS PANORAMIC WINDOWS!
             kw.push([ex, baseY + kneeH / 2, ez, horiz ? span : 0.12, kneeH, horiz ? 0.12 : span]);
@@ -6574,7 +6628,11 @@ function TowerStructureSlabs({
           <boxGeometry args={[TILE_SIZE * 1.16, 0.12, 0.22]} />
         </mesh>
         {[-TILE_SIZE * 0.26, TILE_SIZE * 0.26].map((dx, i) => (
-          <mesh key={`mdoor-${i}`} position={[dx, FLOOR_HEIGHT * 0.4, 0.02]} material={ENTRANCE_GLASS_MAT}>
+          <mesh
+            key={`mdoor-${i}`}
+            position={[dx, FLOOR_HEIGHT * 0.4, 0.02]}
+            material={cutawayEnabled ? ENTRANCE_GLASS_MAT : ENTRANCE_OPAQUE_MAT}
+          >
             <boxGeometry args={[TILE_SIZE * 0.48, FLOOR_HEIGHT * 0.78, 0.04]} />
           </mesh>
         ))}

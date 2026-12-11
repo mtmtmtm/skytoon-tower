@@ -6,6 +6,7 @@ import {
   playAwardFanfare,
   playPaChime,
   playSound,
+  preloadAmbienceSamples,
   setAmbientAudio,
   stopDiegeticSoundscape,
   unlockAudio,
@@ -317,10 +318,11 @@ export function GameRoot() {
     };
   }, []);
 
-  // Unlock Web Audio on first user interaction
+  // Unlock Web Audio + preload Mixkit ambience samples on first user interaction
   useEffect(() => {
     const handleUnlock = () => {
       unlockAudio();
+      preloadAmbienceSamples();
     };
     window.addEventListener("pointerdown", handleUnlock, { passive: true });
     window.addEventListener("keydown", handleUnlock, { passive: true });

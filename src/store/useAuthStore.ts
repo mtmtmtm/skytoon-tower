@@ -14,11 +14,14 @@ interface AuthStoreState {
   user: ClientAuthUser | null;
   authConfigured: boolean;
   storageBackend: "upstash_kv" | "local_fs";
+  /** Server-side tip record for the signed-in Google account. */
+  hasTipped: boolean;
   loading: boolean;
   cloudSlots: SaveSlotMeta[];
   cloudBusy: boolean;
   cloudError: string | null;
   showCoffeeModal: boolean;
+  showEngagementPrompt: boolean;
   preferredSaveTab: "slots" | "cloud" | "share";
 
   fetchSession: () => Promise<void>;
@@ -30,6 +33,8 @@ interface AuthStoreState {
   restoreLatestCloudTower: () => Promise<boolean>;
   logout: () => Promise<void>;
   setShowCoffeeModal: (open: boolean) => void;
+  setShowEngagementPrompt: (open: boolean) => void;
+  setHasTipped: (value: boolean) => void;
   setPreferredSaveTab: (tab: "slots" | "cloud" | "share") => void;
   /** True after a successful auto-restore this session (avoids reload loops). */
   didAutoRestore: boolean;
@@ -40,11 +45,13 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
   user: null,
   authConfigured: false,
   storageBackend: "local_fs",
+  hasTipped: false,
   loading: true,
   cloudSlots: [],
   cloudBusy: false,
   cloudError: null,
   showCoffeeModal: false,
+  showEngagementPrompt: false,
   preferredSaveTab: "slots",
   didAutoRestore: false,
   setDidAutoRestore: (value) => set({ didAutoRestore: value }),
@@ -54,27 +61,37 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
     try {
       const res = await fetch("/api/auth/me", { cache: "no-store" });
       if (!res.ok) {
-        set({ user: null, loading: false });
+        set({ user: null, hasTipped: false, loading: false });
         return;
       }
       const data = (await res.json()) as {
         user: ClientAuthUser | null;
         authConfigured?: boolean;
         storageBackend?: "upstash_kv" | "local_fs";
+        hasTipped?: boolean;
       };
+      const tipped = Boolean(data.hasTipped);
       set({
         user: data.user ?? null,
         authConfigured: Boolean(data.authConfigured),
         storageBackend: data.storageBackend ?? "local_fs",
+        hasTipped: tipped,
         loading: false,
       });
+      if (tipped && typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem("skytoon:hasTipped", "1");
+        } catch {
+          // ignore
+        }
+      }
       if (data.user) {
         void get().refreshCloudSlots();
       } else {
         set({ cloudSlots: [] });
       }
     } catch {
-      set({ user: null, loading: false });
+      set({ user: null, hasTipped: false, loading: false });
     }
   },
 
@@ -189,9 +206,17 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
     } catch {
       // ignore
     }
-    set({ user: null, cloudSlots: [], cloudError: null, didAutoRestore: false });
+    set({
+      user: null,
+      hasTipped: false,
+      cloudSlots: [],
+      cloudError: null,
+      didAutoRestore: false,
+    });
   },
 
   setShowCoffeeModal: (open) => set({ showCoffeeModal: open }),
+  setShowEngagementPrompt: (open) => set({ showEngagementPrompt: open }),
+  setHasTipped: (value) => set({ hasTipped: value }),
   setPreferredSaveTab: (tab) => set({ preferredSaveTab: tab }),
 }));

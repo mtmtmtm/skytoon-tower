@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { getStripe, isStripeConfigured } from "@/lib/stripe";
+import { isTrackableTipUser, markUserTipped } from "@/lib/tipSupporters";
 
 export const runtime = "nodejs";
 
@@ -24,8 +25,14 @@ async function fulfillCheckoutSession(session: Stripe.Checkout.Session) {
   const userSub = fresh.metadata?.user_sub || fresh.client_reference_id || "anon";
   const amountTotal = fresh.amount_total ?? 0;
 
-  // Soft fulfillment log for now (tips don't unlock inventory).
-  // Hook cloud thank-you / supporter badge here later if needed.
+  if (isTrackableTipUser(userSub)) {
+    await markUserTipped(userSub, {
+      sessionId: fresh.id,
+      tier: tipTier,
+      amountTotal,
+    });
+  }
+
   console.info("[stripe-webhook] tip fulfilled", {
     sessionId: fresh.id,
     tipTier,

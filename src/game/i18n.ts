@@ -618,6 +618,19 @@ const DICT = {
     coffeeThankYou: "Thank you so much for supporting indie building games!",
     coffeeFooterPrompt: "Enjoying SkyToon Tower?",
 
+    // Post-playtime engagement nudge
+    engagementTitle: "Having fun in the skyline?",
+    engagementSubtitle: "A quick tip to keep your tower safe — and keep SkyToon growing.",
+    engagementLoginHeadline: "Save progress with Google",
+    engagementLoginBody:
+      "Sign in so your tower syncs across devices and you never lose a busy lobby.",
+    engagementLoginUnavailable: "Google sign-in is not configured on this deploy yet.",
+    engagementTipHeadline: "Buy the developer a coffee",
+    engagementTipBody:
+      "Tips help fund cloud saves, new landmarks, and smoother 3D. Supporters won’t see this nudge again.",
+    engagementTipCta: "Support with a tip",
+    engagementLater: "Maybe later",
+
     // Public gallery / visit other towers
     galleryBtn: "Visit",
     galleryModalTitle: "Tower Gallery",
@@ -1258,6 +1271,17 @@ const DICT = {
     coffeeOpenBtn: "前往 Buy Me a Coffee 贊助",
     coffeeThankYou: "非常感謝您支持獨立模擬遊戲開發！",
     coffeeFooterPrompt: "喜歡天空卡通大樓嗎？",
+
+    // Post-playtime engagement nudge
+    engagementTitle: "玩得開心嗎？",
+    engagementSubtitle: "花半分鐘保護進度，也順便支持 SkyToon 繼續開發。",
+    engagementLoginHeadline: "用 Google 雲端存檔",
+    engagementLoginBody: "登入後大樓會跨裝置同步，忙碌的大堂就不會白建。",
+    engagementLoginUnavailable: "此部署尚未設定 Google 登入。",
+    engagementTipHeadline: "請開發者喝杯咖啡",
+    engagementTipBody: "贊助用於雲端存檔、新地標與更順的 3D。已贊助的帳號不會再看到此提示。",
+    engagementTipCta: "前往贊助",
+    engagementLater: "稍後再說",
 
     // Public gallery / visit other towers
     galleryBtn: "參觀",

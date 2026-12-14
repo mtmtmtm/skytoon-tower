@@ -62,8 +62,9 @@ const SANTA_BELLS_COOLDOWN_MS = 2000;
 /** Real Mixkit recordings under /public/sfx (see CREDITS.md). Procedural noise remains the fallback. */
 type AmbienceSampleKey = "crowd" | "crowdAlt" | "office" | "typing" | "footsteps" | "elevator";
 const AMBIENCE_SAMPLE_URLS: Record<AmbienceSampleKey, readonly string[]> = {
-  crowd: ["/sfx/crowd-lobby.mp3"],
-  crowdAlt: ["/sfx/crowd-mall.mp3"],
+  // Talking / murmur beds only — avoid ovation / cheering Mixkit IDs.
+  crowd: ["/sfx/crowd-lobby.mp3?v=murmur2", "/sfx/crowd-talk.mp3?v=murmur2"],
+  crowdAlt: ["/sfx/crowd-mall.mp3?v=murmur2", "/sfx/crowd-talk.mp3?v=murmur2"],
   office: ["/sfx/office-ambience.mp3"],
   typing: ["/sfx/keyboard-typing.mp3"],
   footsteps: ["/sfx/footsteps-indoor.mp3"],
@@ -2070,8 +2071,9 @@ export function updateDiegeticSoundscape(
 
       const crowdFilter = ctx.createBiquadFilter();
       crowdFilter.type = usedRealBeds ? "lowpass" : "bandpass";
-      crowdFilter.frequency.setValueAtTime(usedRealBeds ? 5200 : 920, t0);
-      if (crowdFilter.Q?.setValueAtTime) crowdFilter.Q.setValueAtTime(usedRealBeds ? 0.7 : 1.5, t0);
+      // Keep murmur dull — brighter cutoffs make talking beds read as cheers.
+      crowdFilter.frequency.setValueAtTime(usedRealBeds ? 2800 : 920, t0);
+      if (crowdFilter.Q?.setValueAtTime) crowdFilter.Q.setValueAtTime(usedRealBeds ? 0.55 : 1.5, t0);
       const crowdGain = ctx.createGain();
       crowdGain.gain.setValueAtTime(0.0001, t0);
       const { source: crowdSource } = startLoopSource(
@@ -2085,8 +2087,8 @@ export function updateDiegeticSoundscape(
 
       const voiceFilter = ctx.createBiquadFilter();
       voiceFilter.type = usedRealBeds ? "lowpass" : "bandpass";
-      voiceFilter.frequency.setValueAtTime(usedRealBeds ? 4800 : 480, t0);
-      if (voiceFilter.Q?.setValueAtTime) voiceFilter.Q.setValueAtTime(usedRealBeds ? 0.7 : 2.4, t0);
+      voiceFilter.frequency.setValueAtTime(usedRealBeds ? 2400 : 480, t0);
+      if (voiceFilter.Q?.setValueAtTime) voiceFilter.Q.setValueAtTime(usedRealBeds ? 0.55 : 2.4, t0);
       const voiceGain = ctx.createGain();
       voiceGain.gain.setValueAtTime(0.0001, t0);
       const { source: voiceSource } = startLoopSource(
@@ -2239,27 +2241,27 @@ export function updateDiegeticSoundscape(
   ramp(n.windGain.gain, windLevel);
   ramp(n.windFilter.frequency, 240 + zoomOut * 220);
 
-  // 2. Lobby / mall crowd (real Mixkit lobby loop when available)
+  // 2. Lobby murmur (restaurant / talking loops — not ovation)
   const crowdPresence = lobbyFocus ? 1 : 0.55;
   const crowdBed =
     closeUp *
     Math.max(footNorm, indoor * 0.75, lobbyFocus ? 0.45 : 0.22) *
-    (sc.hasCafe ? 0.13 : 0.1) *
+    (sc.hasCafe ? 0.11 : 0.085) *
     crowdPresence *
     nightDuck *
     bedScale;
   ramp(n.crowdGain.gain, crowdBed);
-  ramp(n.crowdFilter.frequency, real ? (sc.hasCafe ? 5600 : 4800) : sc.hasCafe ? 980 : 780);
+  ramp(n.crowdFilter.frequency, real ? (sc.hasCafe ? 3000 : 2600) : sc.hasCafe ? 980 : 780);
 
-  // 2b. Secondary mall / office wash under the lobby bed
+  // 2b. Secondary talking wash under the lobby bed
   const voiceBed =
     closeUp *
     Math.max(footNorm * 0.7, indoor * 0.85, lobbyFocus ? 0.32 : 0.15) *
-    (sc.hasCafe || sc.hasHotel ? 0.07 : 0.05) *
+    (sc.hasCafe || sc.hasHotel ? 0.055 : 0.04) *
     nightDuck *
-    (real ? 2.1 : 1);
+    (real ? 1.7 : 1);
   ramp(n.voiceGain.gain, voiceBed);
-  ramp(n.voiceFilter.frequency, real ? 4200 : 460);
+  ramp(n.voiceFilter.frequency, real ? 2200 : 460);
 
   // 3. Indoor corridor footsteps
   const footBed = closeUp * walk * (isIndoors ? 0.07 : 0.035) * nightDuck * (real ? 3.2 : 0.85);

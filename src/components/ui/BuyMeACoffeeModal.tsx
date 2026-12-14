@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Coffee, ExternalLink, Heart, Loader2, Sparkles, X } from "lucide-react";
 import { t } from "@/game/i18n";
+import { writeLocalHasTipped } from "@/lib/engagementPrompt";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useGameStore } from "@/store/useGameStore";
 
@@ -59,10 +60,28 @@ export function BuyMeACoffeeModal() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("coffee") === "thanks") {
-      setClickedSupport(true);
-      setOpen(true);
+    if (params.get("coffee") !== "thanks") return;
+
+    setClickedSupport(true);
+    setOpen(true);
+    writeLocalHasTipped();
+    useAuthStore.getState().setHasTipped(true);
+
+    const sessionId = params.get("session_id");
+    if (sessionId) {
+      void fetch("/api/tips/ack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId }),
+      }).catch(() => {
+        // Local tip flag already set; server ack is best-effort.
+      });
     }
+
+    params.delete("coffee");
+    params.delete("session_id");
+    const next = `${window.location.pathname}${params.toString() ? `?${params}` : ""}${window.location.hash}`;
+    window.history.replaceState({}, "", next);
   }, [setOpen]);
 
   if (!open) return null;

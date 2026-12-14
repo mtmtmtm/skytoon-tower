@@ -21,8 +21,16 @@ import { PaRadioTicker } from "@/components/ui/PaRadioTicker";
 import { QuarterlyReportModal } from "@/components/ui/QuarterlyReportModal";
 import { SaveLoadModal } from "@/components/ui/SaveLoadModal";
 import { BuyMeACoffeeModal } from "@/components/ui/BuyMeACoffeeModal";
+import { EngagementPromptModal } from "@/components/ui/EngagementPromptModal";
 import { ShareTowerModal } from "@/components/ui/ShareTowerModal";
 import { VisitTowersModal } from "@/components/ui/VisitTowersModal";
+import {
+  ENGAGEMENT_PLAY_MS,
+  LS_ENGAGEMENT_DISMISSED,
+  LS_PLAY_MS,
+  decideEngagementPrompt,
+  readLocalHasTipped,
+} from "@/lib/engagementPrompt";
 import { useAuthStore } from "@/store/useAuthStore";
 import { StrategyHubModal } from "@/components/ui/StrategyHubModal";
 import { ToastFeed } from "@/components/ui/ToastFeed";
@@ -294,6 +302,90 @@ export function GameRoot() {
     };
   }, []);
 
+  // After ~5 minutes of active play, nudge Google login + tip (tip skipped if already tipped).
+  useEffect(() => {
+    let playMs = 0;
+    try {
+      playMs = Number(window.localStorage.getItem(LS_PLAY_MS) || "0") || 0;
+    } catch {
+      playMs = 0;
+    }
+
+    let lastTick = performance.now();
+    const TICK_MS = 1000;
+
+    const maybePrompt = () => {
+      const auth = useAuthStore.getState();
+      const game = useGameStore.getState();
+      if (auth.showEngagementPrompt || auth.showCoffeeModal) return;
+      if (game.showSaveModal || game.showHelp || game.quarterlyReport) return;
+
+      let dismissed = false;
+      try {
+        dismissed = window.localStorage.getItem(LS_ENGAGEMENT_DISMISSED) === "1";
+      } catch {
+        dismissed = false;
+      }
+
+      const decision = decideEngagementPrompt({
+        playMs,
+        dismissed,
+        signedIn: Boolean(auth.user),
+        hasTipped: auth.hasTipped || readLocalHasTipped(),
+      });
+      if (decision.show) auth.setShowEngagementPrompt(true);
+    };
+
+    const onTick = () => {
+      const now = performance.now();
+      const dt = Math.min(now - lastTick, 2000);
+      lastTick = now;
+
+      const game = useGameStore.getState();
+      const active =
+        document.visibilityState === "visible" &&
+        game.speed > 0 &&
+        !game.visitSession;
+
+      if (active) {
+        playMs += dt;
+        if (playMs >= ENGAGEMENT_PLAY_MS) {
+          try {
+            window.localStorage.setItem(LS_PLAY_MS, String(Math.floor(playMs)));
+          } catch {
+            // ignore
+          }
+          maybePrompt();
+        } else if (Math.floor(playMs / 15_000) !== Math.floor((playMs - dt) / 15_000)) {
+          try {
+            window.localStorage.setItem(LS_PLAY_MS, String(Math.floor(playMs)));
+          } catch {
+            // ignore
+          }
+        }
+      }
+    };
+
+    const intervalId = window.setInterval(onTick, TICK_MS);
+    const onVis = () => {
+      lastTick = performance.now();
+      maybePrompt();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    // Catch up if playtime already over threshold from a prior visit.
+    maybePrompt();
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVis);
+      try {
+        window.localStorage.setItem(LS_PLAY_MS, String(Math.floor(playMs)));
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
   // While signed in with durable KV, keep the Google account tower synced across devices
   useEffect(() => {
     const CLOUD_AUTOSAVE_MS = 45_000;
@@ -544,6 +636,18 @@ export function GameRoot() {
         return;
       }
 
+      if (useAuthStore.getState().showEngagementPrompt) {
+        if (e.key === "Escape") {
+          try {
+            window.localStorage.setItem(LS_ENGAGEMENT_DISMISSED, "1");
+          } catch {
+            // ignore
+          }
+          useAuthStore.getState().setShowEngagementPrompt(false);
+        }
+        return;
+      }
+
       if (store.showHelp) {
         if (e.key === "Escape") store.setShowHelp(false);
         return;
@@ -671,6 +775,7 @@ export function GameRoot() {
       <HelpModal />
       <SaveLoadModal />
       <BuyMeACoffeeModal />
+      <EngagementPromptModal />
       <ShareTowerModal open={showShareModal} onClose={() => setShowShareModal(false)} />
       <VisitTowersModal open={showVisitModal} onClose={() => setShowVisitModal(false)} />
       <StrategyHubModal

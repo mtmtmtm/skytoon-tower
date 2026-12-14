@@ -57,6 +57,8 @@ export async function POST(req: Request) {
   const cancelUrl = `${origin}/?coffee=cancel`;
 
   const priceId = getTipPriceId(tier.id);
+  // General - Electronically Supplied Services (covers tip / digital support).
+  const tipTaxCode = "txcd_10000000";
   const lineItems = priceId
     ? [{ price: priceId, quantity: 1 }]
     : [
@@ -67,6 +69,7 @@ export async function POST(req: Request) {
             unit_amount: tier.unitAmount,
             product_data: {
               name: tier.name,
+              tax_code: tipTaxCode,
               metadata: { tip_tier: tier.id },
             },
           },
@@ -91,8 +94,11 @@ export async function POST(req: Request) {
         user_email: user?.email ?? "",
         site: siteUrl,
       },
+      // Tips are creator support, not Managed Payments MoR catalog sales.
+      // Account default enables Managed Payments → requires tax codes; opt out per tip session.
+      managed_payments: { enabled: false },
       // Omit payment_method_types → dynamic payment methods
-    });
+    } as Parameters<typeof stripe.checkout.sessions.create>[0]);
 
     if (!session.url) {
       return NextResponse.json(

@@ -326,6 +326,10 @@ export interface PersonAgent {
   targetRow: number;
   homeRoomId: string | null;
   destinationRoomId: string | null;
+  profileId?: string | null;
+  returnFlatId?: string;
+  shiftEndsAt?: number;
+  hasTakeaway?: boolean;
   pendingHotelRoomId?: string | null; // Assigned hotel room awaiting front-desk check-in
   carId: string | null; // if arrived by car
   state: PersonState;
@@ -567,7 +571,14 @@ export interface SaveSlotMeta {
   liftCount: number;
 }
 
-export interface SerializedTowerState {
+export interface ManagementState {
+  life: import("./life").LifeState;
+  transit: import("./transit").TransitState;
+  city: import("./city").CityState;
+  challenges: import("./challenges").ChallengesState;
+}
+
+export interface SerializedTowerState extends Partial<ManagementState> {
   earnedAwards?: TowerAwardId[];
   researchPoints?: number;
   unlockedTechs?: TechId[];
@@ -587,7 +598,8 @@ export interface SerializedTowerState {
   plotBounds?: PlotBounds;
 }
 
-export interface GameStoreState {
+export interface GameStoreState extends ManagementState {
+  applyManagementChange: (patch: Partial<GameStoreState>) => boolean;
   towerRatingScore: number;
   earnedAwards: TowerAwardId[];
   repairRoom: (roomId: string) => boolean;

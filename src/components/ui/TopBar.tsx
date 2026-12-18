@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  BriefcaseBusiness,
   AlertTriangle,
   BarChart3,
   Building2,
@@ -87,6 +88,7 @@ const WEATHER_PILL_META: Record<
 };
 
 export interface TopBarProps {
+  onOpenManagement?: () => void;
   onOpenShare?: () => void;
   onOpenVisitGallery?: () => void;
   onOpenStrategyHub?: (tab?: "tech" | "museum" | "marketing" | "rating") => void;
@@ -109,9 +111,10 @@ const RUSH_BADGE_STYLES: Record<RushPhase, string> = {
   nightlife: "bg-indigo-600 text-amber-200",
 };
 
-export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: TopBarProps = {}) {
+export function TopBar({ onOpenManagement, onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: TopBarProps = {}) {
   const funds = useGameStore((s) => s.funds);
   const day = useGameStore((s) => s.day);
+  const challenge = useGameStore(s => s.challenges.activeRun);
   const timeMinutes = useGameStore((s) => s.timeMinutes);
   const speed = useGameStore((s) => s.speed);
   const stars = useGameStore((s) => s.stars);
@@ -325,6 +328,8 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
+            aria-label={language === "zh" ? "大樓選單" : "Tower menu"}
+            aria-expanded={mobileMenuOpen}
             className="px-1.5 py-0.5 rounded-xl bg-amber-200 border border-slate-800 text-slate-950 text-[11px] font-black flex items-center gap-0.5 shrink-0"
           >
             {metrics.towerRating ? (
@@ -435,6 +440,12 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
               </div>
             </div>
 
+            {!visitSession && <button type="button" onClick={() => {
+              setMobileMenuOpen(false);
+              onOpenManagement?.();
+            }} className="toon-btn w-full rounded-xl bg-sky-700 p-2 text-xs font-extrabold text-white flex items-center justify-center gap-2">
+              <BriefcaseBusiness size={16}/>{language === "zh" ? "大樓管理" : "Tower Management"}
+            </button>}
             {/* Lab & Museum Strategy Hub CTA + RCT Tower Rating Pill */}
             <div className="flex items-stretch gap-1.5">
               <button
@@ -1212,6 +1223,16 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
 
       {/* Right Cluster: Utility Actions */}
       <div className="relative z-10 pointer-events-auto glass-panel rounded-2xl px-2 py-1.5 flex flex-wrap items-center gap-1.5 max-w-full">
+        {!visitSession && <button type="button" onClick={onOpenManagement}
+          title={language === "zh" ? "大樓管理 (M)" : "Tower Management (M)"}
+          className="toon-btn flex items-center gap-1 rounded-xl bg-sky-700 px-2 py-1 text-xs font-extrabold text-white hover:bg-sky-800">
+          {challenge ? <Trophy size={15}/> : <BriefcaseBusiness size={15}/>}
+          <span className="hidden lg:inline">{challenge
+            ? challenge.status === "active"
+              ? (language === "zh" ? "挑戰 " : "Day ") + (day - challenge.startedDay + 1) + "/" + challenge.timeLimitDays
+              : challenge.status === "won" ? language === "zh" ? "過關" : "Won" : language === "zh" ? "再試" : "Retry"
+            : language === "zh" ? "管理" : "Manage"}</span>
+        </button>}
         {/* Strategy Hub (R&D Lab, Sky Museum Expeditions & Marketing) */}
         <button
           type="button"

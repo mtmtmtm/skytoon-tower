@@ -54,6 +54,7 @@ export function HelpModal() {
   if (!showHelp) return null;
 
   const shortcuts = [
+    { keyLabel: "M", desc: language === "zh" ? "大樓管理、交通與挑戰" : "Manage tenants, transport and challenges" },
     { keyLabel: t(language, "keyQE"), desc: t(language, "keyQEDesc") },
     { keyLabel: t(language, "keyC"), desc: t(language, "keyCDesc") },
     { keyLabel: t(language, "keySpace"), desc: t(language, "keySpaceDesc") },

@@ -21,6 +21,8 @@ import {
   getToonMaterial,
   oppositeDir,
 } from "./CartoonMaterials";
+import { agentVisuals } from "./lifeVisualBridge";
+import { LifeAgentsFx } from "./LifeAgentsFx";
 
 const MAX_CROWD_INSTANCES = 1200;
 const MAX_SPEECH_BUBBLES = 20;
@@ -865,6 +867,8 @@ export function AgentsRenderer() {
 
   // Per-person smooth client-side interpolation + cached slot data (updated inside single useFrame!)
   const visualStateMapRef = useRef<Map<string, CrowdVisualState>>(new Map());
+  // Tower Life overlays and the follow camera read smoothed poses from this shared map.
+  agentVisuals.map = visualStateMapRef.current;
   const visibleIdsRef = useRef<string[]>([]);
   const downPosRef = useRef<{ x: number; y: number } | null>(null);
   const frameCounterRef = useRef(0);
@@ -1128,6 +1132,7 @@ export function AgentsRenderer() {
     const t = clock.getElapsedTime();
     const dt = Math.min(delta, 0.1);
     const frameId = ++frameCounterRef.current;
+    agentVisuals.frame = frameId;
     const visMap = visualStateMapRef.current;
     const visIds = visibleIdsRef.current;
     visIds.length = 0;
@@ -1925,6 +1930,8 @@ export function AgentsRenderer() {
           socialTextures={socialTextures}
         />
       ))}
+
+      <LifeAgentsFx />
 
       {visibleCars.map((car) => (
         <CarMesh key={car.id} car={car} carsByIdRef={carsByIdRef} nightGlow={nightGlow} />

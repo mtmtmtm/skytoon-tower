@@ -4,8 +4,6 @@ import {
   TREASURE_REWARD,
   supportsRentTier,
   CONDO_SALE_PRICE,
-  createInitialContracts,
-  createInitialVipInspection,
   formatFloorLabel,
   FIRE_HELICOPTER_COST,
   getMaxUnlockedFloor,
@@ -68,7 +66,6 @@ import type {
   LiftZoneMode,
   RoomInstance,
   RoomType,
-  SerializedTowerState,
   VisualEffectEvent,
 } from "@/game/types";
 
@@ -81,6 +78,10 @@ import {
   RELIC_CATALOG,
   TECH_TREE,
 } from "@/game/engagement";
+
+import { advanceManagement, createManagement } from "@/game/management";
+
+import { buildSavePayload, hydrateTowerState } from "@/game/towerSnapshot";
 
 interface UndoSnapshot {
   researchRefund: number;
@@ -349,101 +350,11 @@ function appendVisualEffect(
   return [...list, ev].slice(-12);
 }
 
-function buildSavePayload(
-  s: GameStoreState,
-  name?: string,
-): SerializedTowerState {
-  return {
-    version: 4,
-    ...(name ? { name } : {}),
-    savedAt: Date.now(),
-    funds: s.funds,
-    day: s.day,
-    timeMinutes: s.timeMinutes,
-    stars: s.stars,
-    sandboxMode: s.sandboxMode,
-    treasureFound: s.treasureFound,
-    plotBounds: s.plotBounds,
-    rooms: s.rooms,
-    lifts: s.lifts,
-    contracts: s.contracts,
-    researchPoints: s.researchPoints,
-    unlockedTechs: s.unlockedTechs,
-    relicInventory: s.relicInventory,
-    earnedAwards: s.earnedAwards,
-  };
-}
-
-function hydrateTowerState(data: SerializedTowerState) {
-  const plotBounds = data.plotBounds ?? { ...INITIAL_PLOT_BOUNDS };
-  const lifts = assignLiftBanks(
-    data.lifts.map((l) => {
-      const upgraded = getLiftUpgradedStats(l.type, l.upgradeLevel, data.unlockedTechs);
-      return {
-        ...l,
-        upgradeLevel: l.upgradeLevel ?? 1,
-        speedFloorsPerSec: upgraded.speedFloorsPerSec,
-        zoneMode: l.zoneMode ?? "all",
-        autoSchedule: l.autoSchedule ?? false,
-        utilizationPct: 0,
-        car: {
-          ...l.car,
-          capacity: upgraded.capacity,
-          boardingIds: [],
-          currentFloor: Math.round(l.car.currentFloor),
-          targetFloor: null,
-          direction: 0 as const,
-          doorTimer: 0,
-          passengerIds: [],
-          state: "idle" as const,
-          isFull: false,
-        },
-      };
-    }),
-  );
-  const rooms = updateRoomConnectivity(
-    data.rooms.map((r) => ({ ...r, occupants: 0 })),
-    lifts,
-    plotBounds,
-  );
-  const metrics = computeMetrics(rooms, lifts, [], [], undefined, data.timeMinutes, data.day, data.stars, data.unlockedTechs);
-  return {
-    ...createEngagementState(),
-    researchPoints: data.researchPoints ?? 25,
-    unlockedTechs: data.unlockedTechs ?? [],
-    relicInventory: data.relicInventory ?? [],
-    earnedAwards: data.earnedAwards ?? [],
-    towerRatingScore: computeTowerRating(rooms, lifts, [], metrics).rating,
-    quarterlyReport: null,
-    treasureFound: data.treasureFound ?? false,
-    plotBounds,
-    funds: data.funds,
-    day: data.day,
-    timeMinutes: data.timeMinutes,
-    stars: data.stars,
-    sandboxMode: data.sandboxMode,
-    rooms,
-    lifts,
-    people: [],
-    cars: [],
-    contracts: data.contracts ?? createInitialContracts(),
-    telemetryHistory: [],
-    vipInspection: createInitialVipInspection(),
-    visualEffects: [],
-    metrics,
-    activeFloor: 0,
-    canUndo: false,
-    copiedFloor: null,
-    selected: null,
-    hoveredCell: null,
-    lastSoundEvent: createSoundEvent("click"),
-  };
-}
-
 const initial = createFreshTowerState();
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
   ...initial,
+  ...createManagement(),
   ...createEngagementState(),
   towerRatingScore: 700,
   earnedAwards: [],
@@ -665,6 +576,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
   expandPlot: (dir) => {
     const s = get();
+    const run = s.challenges.activeRun;
+    if (run?.status === "active" && run.lockedPlotBounds) {
+      set({
+        lastSoundEvent: createSoundEvent("error"),
+        notifications: [createNotification("warning", "Land expansion is locked for this challenge.",
+          "本次挑戰期間不能擴展基地。"), ...s.notifications].slice(0, 12),
+      });
+      return false;
+    }
     const b = s.plotBounds ?? INITIAL_PLOT_BOUNDS;
     const next = { ...b };
     if (dir === "e") {
@@ -720,6 +640,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const meta = EXAMPLE_TOWERS.find((e) => e.id === id);
     set((s) => ({
       ...preset,
+      ...createManagement(),
       towerRatingScore: 700,
       earnedAwards: [],
       ...createEngagementState(),
@@ -773,6 +694,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   lastSoundEvent: null,
   visitSession: null,
 
+  applyManagementChange: (patch) => {
+    if (get().visitSession) return false;
+    // Undo snapshots only contain the construction budget and floorplan.
+    // Never let an earlier snapshot refund a loan payment, lease or land purchase.
+    undoStack = [];
+    set({ ...patch, canUndo: false });
+    return true;
+  },
+
   tick: (dt) => {
     if (get().speed && Number.isFinite(dt) && dt > 0) {
       let remaining = Math.min(dt, 10);
@@ -792,8 +722,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               ? sum + award.reward : sum, 0);
           for (const snapshot of undoStack) snapshot.funds += reward;
         }
-        set(next);
+        const baseFunds = next.funds;
+        const updates = advanceManagement(current, next, step * current.speed);
+        const change = (updates.funds ?? baseFunds) - baseFunds;
+        if (change) for (const snapshot of undoStack) snapshot.funds += change;
+        set(updates);
         remaining -= step;
+        if (!get().speed) break;
       }
     }
   },
@@ -846,7 +781,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       muted: masterVolume <= 0.01,
     }),
   toggleAmbient: () => set((s) => ({ ambientEnabled: !s.ambientEnabled })),
-  toggleSandbox: () => set((s) => ({ sandboxMode: !s.sandboxMode })),
+  toggleSandbox: () => set((s) => {
+    if (!s.sandboxMode && s.challenges.activeRun?.status === "active") {
+      return {
+        lastSoundEvent: createSoundEvent("error"),
+        notifications: [createNotification("warning", "Exit the challenge before enabling sandbox mode.",
+          "請先退出挑戰，再開啟沙盒模式。"), ...s.notifications].slice(0, 12),
+      };
+    }
+    return { sandboxMode: !s.sandboxMode };
+  }),
   toggleDashboard: () => set((s) => ({ showDashboard: !s.showDashboard })),
   setShowHelp: (showHelp) => set({ showHelp }),
   setShowSaveModal: (showSaveModal) => set({ showSaveModal }),
@@ -988,6 +932,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     } else {
       if (tool !== "lift_standard" && tool !== "lift_express" && tool !== "lift_service")
         return fail("Unknown build tool.", "未知建造工具。");
+      const run = s.challenges.activeRun;
+      if (run?.status === "active" && run.maxLifts !== undefined && s.lifts.length >= run.maxLifts)
+        return fail(`This challenge allows up to ${run.maxLifts} lifts.`, `本次挑戰最多可建造 ${run.maxLifts} 座升降機。`);
       const d = LIFT_DEFS[tool === "lift_standard" ? "standard" : tool === "lift_service" ? "service" : "express"];
       if (!s.sandboxMode && s.stars < d.minStars)
         return fail(
@@ -1847,6 +1794,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const demo = createDemoTowerState();
     set((s) => ({
       ...demo,
+      ...createManagement(),
       towerRatingScore: 700,
       earnedAwards: [],
       ...createEngagementState(),
@@ -1874,6 +1822,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const fresh = createFreshTowerState();
     set((s) => ({
       ...fresh,
+      ...createManagement(Math.floor(Math.random() * 20)),
       towerRatingScore: 700,
       earnedAwards: [],
       ...createEngagementState(),
@@ -2045,6 +1994,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     undoStack = [];
     set({
       ...createFreshTowerState(),
+      ...createManagement(),
       visitSession: null,
       notifications: [
         createNotification(

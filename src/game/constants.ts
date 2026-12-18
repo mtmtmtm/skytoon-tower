@@ -37,7 +37,7 @@ export const B1_CAR_IN_ROW = 5;
 export const B1_CAR_OUT_ROW = 6;
 export const B1_CAR_GATE_ROW = B1_CAR_IN_ROW; // West B1 garage portal row aligned with outdoor car ramp!
 export const MIN_FLOOR = -2; // B2
-export const MAX_FLOOR_CAP = 40; // 40F — unrestricted sky-high landmark height!
+export const MAX_FLOOR_CAP = 50;
 
 // 3D world dimensions (square 2D floor tiles)
 export const TILE_SIZE = 2.2;
@@ -113,7 +113,7 @@ export const STAR_REQUIREMENTS: StarRequirement[] = [
   },
   {
     star: 5,
-    maxFloor: 40,
+    maxFloor: MAX_FLOOR_CAP,
     minPopulation: 125,
     minSatisfaction: 80,
     maxAvgWait: 13,

@@ -95,6 +95,7 @@ import type {
   SynergyTag,
 } from "@/game/types";
 import { useGameStore } from "@/store/useGameStore";
+import { LifePersonCard } from "./LifePersonCard";
 
 const LIFT_POLICIES: LiftPolicy[] = ["balanced", "up_peak", "down_peak", "express_mall"];
 const LIFT_ZONES: LiftZoneMode[] = ["all", "low", "high", "odd", "even"];
@@ -1555,6 +1556,11 @@ function InspectorPanelBody({ onOpenStrategyHub }: InspectorPanelProps) {
 
         {/* Commuter Card Body */}
         <div className="p-3.5 space-y-2.5 overflow-y-auto text-xs text-slate-800">
+          {/* Tower Life: persistent named profile + pedestrian follow camera */}
+          {!isVip && person.role !== "housekeeper" && person.role !== "firefighter" &&
+            person.role !== "security_guard" && person.role !== "cleaner" && (
+            <LifePersonCard person={person} />
+          )}
           {/* VIP Inspector Highlight Note */}
           {isVip && (
             <div className="bg-gradient-to-r from-amber-50/95 via-yellow-50/90 to-amber-50/95 border border-amber-500/30 rounded-2xl p-2.5 flex items-start gap-2 text-amber-950">

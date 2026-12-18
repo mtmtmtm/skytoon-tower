@@ -1,4 +1,10 @@
 import { contractProgress } from "./contracts";
+import { cityDemand, isTeaTime, parkingDemand } from "./city";
+import { parkingBayChoices } from "./transitParking";
+import { hkRates, hkSiteFromRooms, mtrHeadwayMultiplier } from "./transitHk";
+import { scheduledLiftPolicy, shouldHoldIdleCar, compareWaitingPassengers } from "./transitLifts";
+import { routingHintsFor } from "./transitRouting";
+import type { TransitState } from "./transit";
 import {
   DAYS_PER_QUARTER,
   getYearAndQuarter,
@@ -108,6 +114,7 @@ export type SimulationInputState = Pick<
   | "notifications"
   | "lastSoundEvent"
 > & Partial<Pick<GameStoreState,
+  "city" | "transit" |
   "researchPoints" | "unlockedTechs" | "relicInventory" | "activeExpedition" |
   "activeCampaign" | "paBroadcast" | "paElapsedSec" | "towerRatingScore" | "earnedAwards"
 >> & { quarterlyReport?: QuarterlyReport | null; plotBounds?: PlotBounds };
@@ -432,7 +439,7 @@ function showSocialBubble(person: PersonAgent, kind: SocialBubbleKind, seconds =
   person.socialBubbleTimer = seconds;
 }
 
-function pairWalkers(first: PersonAgent, second: PersonAgent) {
+export function pairWalkers(first: PersonAgent, second: PersonAgent) {
   first.pairId = second.id;
   second.pairId = first.id;
   first.pairOffset = -0.16;
@@ -677,6 +684,7 @@ export function makePerson(
   queuePressure?: Map<string, number>,
   timeMinutes = 480,
   pendingHotelRoomId?: string,
+  desk?: TransitState["lifts"],
 ): PersonAgent | null {
   const targetCol = getRoomCenterCol(room),
     targetRow = getRoomCenterRow(room);
@@ -692,6 +700,7 @@ export function makePerson(
     lifts,
     queuePressure,
     isStaff,
+    desk && routingHintsFor(desk, role, rooms, timeMinutes),
   );
   if (!route) return null;
   const id = nextEntityId("person");
@@ -715,6 +724,7 @@ export function makePerson(
     targetCol,
     targetRow,
     homeRoomId: role === "worker" || role === "resident" ? room.id : null,
+    profileId: null,
     destinationRoomId: room.id,
     carId,
     state: "walking",
@@ -1026,7 +1036,7 @@ function movePerson(
   return false;
 }
 
-function queueOrder(a: PersonAgent, b: PersonAgent) {
+function defaultQueueOrder(a: PersonAgent, b: PersonAgent) {
   return (
     a.queueTimestamp - b.queueTimestamp ||
     b.waitSeconds - a.waitSeconds ||
@@ -1175,9 +1185,8 @@ export function stepSimulation(
     const hasCounterForRent = rooms.some(
       (r) => r.type === "hotel_counter" && r.connected,
     );
-    const midnightPowerBill = Math.round(
-      computePowerDemandKw(rooms, lifts) * POWER_UTILITY_COST_PER_KW,
-    );
+    const midnightPowerBill = state.metrics.powerUtilityCost ??
+      Math.round(computePowerDemandKw(rooms, lifts) * POWER_UTILITY_COST_PER_KW);
     funds +=
       rooms.reduce((sum, r) => {
         const rent =
@@ -1233,7 +1242,8 @@ export function stepSimulation(
     notifications = [createNotification("info", "Ho Ho Ho! Santa's sleigh is flying over your tower!", "聖誕老人雪橇飛越天空卡通大樓，全棟住戶滿意度提升！"), ...notifications].slice(0, 12);
   }
 
-  const weather = getWeatherForDay(day, getSeasonForQuarter(calendar.quarter));
+  const storm = state.city?.event === "typhoon" || state.city?.event === "rain";
+  const weather = storm ? "rainy" : getWeatherForDay(day, getSeasonForQuarter(calendar.quarter));
   const phase = getRushPhase(timeMinutes),
     remove = new Set<string>();
   const roomMap = new Map(rooms.map((r) => [r.id, r])),
@@ -1313,9 +1323,20 @@ export function stepSimulation(
     }
   };
 
+  let transit = state.transit;
+  const desk = transit?.lifts;
+  const queueOrder = desk ? (a: PersonAgent, b: PersonAgent) => compareWaitingPassengers(a, b, desk) : defaultQueueOrder;
+  function spawnPerson(...args: Parameters<typeof makePerson>) {
+    args[7] ??= timeMinutes;
+    args[9] = desk;
+    return makePerson(...args);
+  }
+
   // Programmable Auto-Schedule for lifts
   for (const shaft of lifts) {
-    if (shaft.autoSchedule) {
+    const scheduled = desk && scheduledLiftPolicy(desk, shaft.id, timeMinutes);
+    if (scheduled) shaft.policy = scheduled;
+    else if (shaft.autoSchedule) {
       shaft.policy = autoPolicyForPhase(phase);
     }
   }
@@ -1373,9 +1394,12 @@ export function stepSimulation(
       lifts,
       queuePressure,
       p.role === "housekeeper" || p.role === "firefighter",
+      desk && routingHintsFor(desk, p.role, rooms, timeMinutes),
     );
     if (!route) return false;
     const prevDest = p.destinationRoomId;
+    p.hasTakeaway = p.state === "inside_room" && !!prevDest &&
+      roomMap.get(prevDest)?.type === "foodcourt" && !isStaffRole(p.role);
     p.targetFloor = destination.floor;
     p.targetCol = destination.col;
     p.targetRow = destination.row;
@@ -1464,7 +1488,7 @@ export function stepSimulation(
         const secStation = rooms.find((r) => r.type === "security" && r.connected);
         if (secStation) {
           const dest = patrolSpots[Math.floor(Math.random() * patrolSpots.length)];
-          const guard = makePerson(
+          const guard = spawnPerson(
             "security_guard",
             { floor: secStation.floor, col: getRoomCenterCol(secStation), row: getRoomCenterRow(secStation) },
             dest,
@@ -1481,7 +1505,7 @@ export function stepSimulation(
         const hkStation = rooms.find((r) => r.type === "housekeeping" && r.connected) ?? mainLobby;
         const dirtyHotel = rooms.find((r) => isHotelRoomType(r.type) && r.connected && (r.cleanliness === "dirty" || r.cleanliness === "infested"));
         const dest = dirtyHotel ?? patrolSpots[Math.floor(Math.random() * patrolSpots.length)];
-        const cleaner = makePerson(
+        const cleaner = spawnPerson(
           "cleaner",
           { floor: hkStation.floor, col: getRoomCenterCol(hkStation), row: getRoomCenterRow(hkStation) },
           dest,
@@ -1501,7 +1525,7 @@ export function stepSimulation(
     const role: PersonRole | null = target.onFire ? "firefighter" : isHotelRoomType(target.type) && (target.cleanliness === "dirty" || target.cleanliness === "infested") ? "housekeeper" : null;
     if (!role || people.some((p) => p.role === role && p.destinationRoomId === target.id)) continue;
     for (const station of rooms.filter((r) => r.connected && r.type === (role === "firefighter" ? "security" : "housekeeping"))) {
-      const staff = makePerson(role, { floor: station.floor, col: getRoomCenterCol(station), row: getRoomCenterRow(station) }, target, rooms, lifts, null, queuePressure);
+      const staff = spawnPerson(role, { floor: station.floor, col: getRoomCenterCol(station), row: getRoomCenterRow(station) }, target, rooms, lifts, null, queuePressure);
       if (staff) { people.push(staff); personMap.set(staff.id, staff); break; }
     }
   }
@@ -1531,7 +1555,7 @@ export function stepSimulation(
     } else {
       metro.metroPendingReleases = 0;
       metro.metroReleaseAccum = 0;
-      if (Math.random() >= metroArrivalRate * dt) continue;
+      if (state.city?.event === "strike" || Math.random() >= metroArrivalRate * mtrHeadwayMultiplier(transit?.hk) * dt) continue;
       metro.metroTrainTimer = 7.5;
       metro.metroPendingReleases = 23 + Math.floor(Math.random() * 8);
       const fare = Math.round(ROOM_DEFS.metro.baseRentOrFee * roomRevenueMultiplier(metro, techs));
@@ -1553,6 +1577,7 @@ export function stepSimulation(
     }
     const destinations = rooms.filter(
       (r) =>
+        !(state.city?.event === "typhoon" && r.type === "commercial") &&
         r.connected &&
         !r.vacant &&
         !r.onFire &&
@@ -1591,7 +1616,7 @@ export function stepSimulation(
         const dest = pool[(start + j) % pool.length];
         if ((destCountByRoom.get(dest.id) ?? 0) >= dest.capacity) continue;
         const role = dest.type === "commercial" ? "worker" : "shopper";
-        const guest = makePerson(role, { ...exitPoint, col: exitPoint.col + stagger }, dest, rooms, lifts, null, queuePressure, timeMinutes);
+        const guest = spawnPerson(role, { ...exitPoint, col: exitPoint.col + stagger }, dest, rooms, lifts, null, queuePressure, timeMinutes);
         if (!guest) continue;
         trackAddedPerson(guest);
         metro.metroPendingReleases = (metro.metroPendingReleases ?? 1) - 1;
@@ -1608,7 +1633,7 @@ export function stepSimulation(
       funds += offerings;
       cathedral.dailyRevenue += offerings;
       lastSoundEvent = createSoundEvent("wedding_bells"); pushVisualEffect("wedding", cathedral.floor, cathedral.col, cathedral.row, "WEDDING!");
-      for (let i = 0; i < 5; i++) { const guest = makePerson("shopper", lobby, cathedral, rooms, lifts, null, queuePressure); if (guest) { people.push(guest); personMap.set(guest.id, guest); } }
+      for (let i = 0; i < 5; i++) { const guest = spawnPerson("shopper", lobby, cathedral, rooms, lifts, null, queuePressure); if (guest) { people.push(guest); personMap.set(guest.id, guest); } }
     }
   }
 
@@ -1651,6 +1676,7 @@ export function stepSimulation(
   const openVenues = new Map<RoomType, RoomInstance[]>();
   const browseCells = new Set<string>();
   for (const room of rooms) {
+    if (state.city?.event === "typhoon" && room.type === "commercial") continue;
     if (!room.connected || room.vacant || room.onFire || room.brokenDown) continue;
     if (room.capacity > 0) {
       const pool = openVenues.get(room.type);
@@ -1733,6 +1759,15 @@ export function stepSimulation(
       // Office workers stagger lunch and evening departures around their shift.
       // - Hotel travelers rest overnight (19:00-08:00), head to breakfast at 08:00-09:00, and check out cleanly!
       const officeWorker = currentRoom?.type === "commercial" && p.role === "worker";
+      const shiftDone = p.shiftEndsAt !== undefined && day * 1440 + timeMinutes >= p.shiftEndsAt;
+      if ((officeWorker && state.city?.event === "typhoon") || shiftDone) {
+        const flat = p.returnFlatId && roomMap.get(p.returnFlatId);
+        const home = flat && flat.connected && !flat.vacant && !flat.onFire ? flat : null;
+        if (assignTrip(p, home) || (home && assignTrip(p, null))) {
+          p.shiftEndsAt = undefined;
+          continue;
+        }
+      }
       const leaveMin = officeWorker && inOfficeLeaveWindow ? 1040 + personHashUnit(p.id, 53) * 35 : 0;
       const dinnerMin = leaveMin && openVenues.has("hotel_restaurant") &&
         p.crossSectorDoneDay !== day && personHashUnit(p.id, day + 191) < 0.25
@@ -1900,7 +1935,18 @@ export function stepSimulation(
         }
         continue;
       }
+      if (p.shiftEndsAt && currentRoom?.id === p.homeRoomId &&
+          !(officeWorker && inOfficeLunchWindow && p.lunchDoneDay !== day)) continue;
       if (p.staySeconds <= 0) {
+        if (p.returnFlatId && !p.shiftEndsAt) {
+          if (p.returnFlatId === currentRoom?.id) {
+            remove.add(p.id);
+            continue;
+          }
+          const flat = roomMap.get(p.returnFlatId);
+          if (flat?.connected && !flat.vacant && !flat.onFire && assignTrip(p, flat)) continue;
+          p.returnFlatId = undefined;
+        }
         if (dinnerMin && timeMinutes < dinnerMin) continue;
         if (p.conferenceReturnId) {
           const hotel = roomMap.get(p.conferenceReturnId);
@@ -1967,7 +2013,7 @@ export function stepSimulation(
           timeMinutes < 960
         ) {
           const homeOffice = roomMap.get(p.homeRoomId);
-          if (homeOffice && homeOffice.connected && !homeOffice.vacant && !homeOffice.onFire) {
+          if (state.city?.event !== "typhoon" && homeOffice && homeOffice.connected && !homeOffice.vacant && !homeOffice.onFire) {
             if (assignTrip(p, homeOffice)) continue;
           }
         }
@@ -2214,7 +2260,8 @@ export function stepSimulation(
         ) {
           const fee = Math.round(
             ROOM_DEFS[room.type].baseRentOrFee * (room.vacant ? 0 : RENT_TIER_META[room.rentTier ?? "normal"].rentMult) *
-            (0.65 + 0.35 * powerRatio) * roomRevenueMultiplier(room, techs) * campaignRevenue(room.type),
+            (0.65 + 0.35 * powerRatio) * roomRevenueMultiplier(room, techs) * campaignRevenue(room.type) *
+            (room.type === "foodcourt" && room.id === state.city?.cafeId && isTeaTime(timeMinutes) ? 1.25 : 1),
           );
           room.dailyRevenue += fee;
           funds += fee;
@@ -2600,7 +2647,7 @@ export function stepSimulation(
       }
 
       if (!choices.length) {
-        if (shaft.policy === "balanced") return null;
+        if (shaft.policy === "balanced" || (shouldHoldIdleCar(desk) && (timeMinutes < 360 || timeMinutes >= 1320))) return null;
         const desired = shaft.policy === "down_peak" ? shaft.maxFloor : 0;
         const stops = getLiftServedFloors(shaft, skyLobbyFloors);
         const stage = stops.sort(
@@ -2926,7 +2973,7 @@ export function stepSimulation(
             for (let j = 0; j < destinations.length; j++) {
               const target = destinations[(start + j) % destinations.length];
               if ((destCountByRoom.get(target.id) ?? 0) >= target.capacity) continue;
-              const commuter = makePerson(target.type === "commercial" ? "worker" : "shopper",
+              const commuter = spawnPerson(target.type === "commercial" ? "worker" : "shopper",
                 { floor: 0, col: getRoomCenterCol(curbEntrance) + (i - 1.5) * 0.14, row: getRoomCenterRow(curbEntrance) },
                 target, rooms, lifts, null, queuePressure, timeMinutes);
               if (commuter) {
@@ -3021,6 +3068,7 @@ export function stepSimulation(
         // Balance driver destinations across all connected offices/malls/foodcourts!
         const destCandidates = rooms.filter(
           (r) =>
+            !(state.city?.event === "typhoon" && r.type === "commercial") &&
             r.connected && !r.vacant &&
             (r.type === "commercial" || r.type === "mall" || r.type === "foodcourt"),
         );
@@ -3028,7 +3076,7 @@ export function stepSimulation(
           ? destCandidates[Math.floor(Math.random() * destCandidates.length)]
           : undefined;
         const p = dest
-          ? makePerson(
+          ? spawnPerson(
               dest.type === "commercial" ? "worker" : "shopper",
               {
                 floor: room.floor,
@@ -3211,7 +3259,39 @@ export function stepSimulation(
             ? 0.12 // Rare late-night resident returning home (commercial/mall stay closed overnight)
             : 0.7;
 
-  const preferred: RoomType = inOfficeMorningPeak
+  // Additional street and pedestrian bridge passengers are budgeted by
+  // stepTransit. Consume each arrival once, including when the tower is full.
+  if (transit && transit.hk.spawnCredit >= 1) {
+    const hk = transit.hk;
+    const site = hkSiteFromRooms(rooms, hk.bridges, transit.district.skybridges);
+    const rates = hkRates(hk, timeMinutes, site, state.city?.event);
+    const total = rates.bus + rates.minibus + rates.taxi + rates.bridge;
+    const arrivals = Math.floor(hk.spawnCredit);
+    transit = { ...transit, hk: { ...hk, spawnCredit: hk.spawnCredit - arrivals } };
+    const destinations = ["commercial", "mall", "foodcourt", "residential"] as const;
+    const places = destinations.flatMap(type => openVenues.get(type) ?? []);
+    for (let i = 0; total > 0 && places.length && i < arrivals && people.length < MAX_ACTIVE_PEOPLE; i++) {
+      const bridge = Math.random() * total < rates.bridge;
+      const floor = site.bridgeFloors[Math.floor(Math.random() * site.bridgeFloors.length)];
+      const entrance = bridge ? rooms.find(r => r.floor === floor && r.connected &&
+        (r.type === "corridor" || r.type === "lobby" || r.type === "mall" || r.type === "commercial"))
+        : pickBuildingEntrance(rooms);
+      if (!entrance) continue;
+      const offset = Math.floor(Math.random() * places.length);
+      for (let j = 0; j < Math.min(6, places.length); j++) {
+        const dest = places[(offset + j) % places.length];
+        if (dest.id === entrance.id || (destCountByRoom.get(dest.id) ?? 0) >= dest.capacity) continue;
+        const rider = spawnPerson(dest.type === "commercial" ? "worker" : dest.type === "residential" ? "resident" : "shopper",
+          entrance, dest, rooms, lifts, null, queuePressure);
+        if (!rider) continue;
+        trackAddedPerson(rider);
+        break;
+      }
+    }
+  }
+  const teaRush = !!state.city?.cafeId && isTeaTime(timeMinutes) &&
+    openVenues.get("foodcourt")?.some(r => r.id === state.city?.cafeId) && Math.random() < 0.32;
+  const preferred: RoomType = teaRush ? "foodcourt" : state.city?.event === "celebrity" && Math.random() < 0.5 ? "mall" : inOfficeMorningPeak
     ? Math.random() < 0.86
       ? "commercial"
       : "mall"
@@ -3251,6 +3331,7 @@ export function stepSimulation(
     (isWeekendDay(day) ? 1.35 : 1) *
     (weather === "rainy" ? 0.9 : 1) *
     indoorDemand *
+    cityDemand(state.city, preferred, timeMinutes) *
     campaignFootfall(preferred) *
     dt;
   const spawnAttempts =
@@ -3262,6 +3343,7 @@ export function stepSimulation(
         !r.vacant &&
         !r.onFire &&
         r.type === preferred &&
+        (!teaRush || r.id === state.city?.cafeId) &&
         !(isWeekendDay(day) && r.type === "commercial" && Math.random() < 0.75) &&
         (destCountByRoom.get(r.id) ?? 0) < r.capacity,
     );
@@ -3282,12 +3364,12 @@ export function stepSimulation(
           : dest.type === "residential"
             ? "resident"
             : "shopper";
-      const p = makePerson(role, lobby, dest, rooms, lifts, null, queuePressure, timeMinutes);
+      const p = spawnPerson(role, lobby, dest, rooms, lifts, null, queuePressure, timeMinutes);
       if (!p) continue;
       trackAddedPerson(p);
       if (role === "shopper" && Math.random() < 0.18 && people.length < MAX_ACTIVE_PEOPLE &&
           (destCountByRoom.get(dest.id) ?? 0) < dest.capacity) {
-        const buddy = makePerson(role, lobby, dest, rooms, lifts, null, queuePressure, timeMinutes);
+        const buddy = spawnPerson(role, lobby, dest, rooms, lifts, null, queuePressure, timeMinutes);
         if (buddy) {
           pairWalkers(p, buddy);
           trackAddedPerson(buddy);
@@ -3301,7 +3383,7 @@ export function stepSimulation(
     const target = [...(openVenues.get("mall") ?? []), ...(openVenues.get("foodcourt") ?? [])]
       .find((room) => (destCountByRoom.get(room.id) ?? 0) < room.capacity);
     if (entrance && target) {
-      const courier = makePerson("shopper", entrance, target, rooms, lifts, null, queuePressure, timeMinutes);
+      const courier = spawnPerson("shopper", entrance, target, rooms, lifts, null, queuePressure, timeMinutes);
       if (courier) {
         courier.crossSectorDoneDay = day;
         trackAddedPerson(courier);
@@ -3329,7 +3411,7 @@ export function stepSimulation(
       if (Math.random() < visitorRate * dt) {
         const lobby = pickBuildingEntrance(rooms);
         if (lobby) {
-          const visitor = makePerson("shopper", lobby, dest, rooms, lifts, null, queuePressure);
+          const visitor = spawnPerson("shopper", lobby, dest, rooms, lifts, null, queuePressure);
           if (visitor) trackAddedPerson(visitor);
         }
       }
@@ -3384,7 +3466,7 @@ export function stepSimulation(
             Math.floor(Math.random() * connectedHotelCounters.length)
           ];
         // Guest arrives at Ground Lobby and walks/rides lift to the Hotel Reception Counter first!
-        const guest = makePerson(
+        const guest = spawnPerson(
           "resident",
           lobby,
           counter,
@@ -3423,7 +3505,7 @@ export function stepSimulation(
     if (lobby && openFacilities.length > 0) {
       let draw = Math.random() * openFacilities.reduce((sum, room) => sum + campaignFootfall(room.type), 0);
       const dest = openFacilities.find((room) => (draw -= campaignFootfall(room.type)) < 0) ?? openFacilities[openFacilities.length - 1];
-      const visitor = makePerson(
+      const visitor = spawnPerson(
         dest.type === "conference" ? "worker" : "shopper",
         lobby,
         dest,
@@ -3453,7 +3535,7 @@ export function stepSimulation(
     if (cinemaCandidates.length && lobby) {
       const dest =
         cinemaCandidates[Math.floor(Math.random() * cinemaCandidates.length)];
-      const moviegoer = makePerson(
+      const moviegoer = spawnPerson(
         "shopper",
         lobby,
         dest,
@@ -3467,7 +3549,7 @@ export function stepSimulation(
   }
 
   // Live 6×2 Performing Area (Stage): attracts lively crowds throughout daytime & evening to gather & watch the show!
-  if (timeMinutes >= 540 && timeMinutes < 1320 && people.length < MAX_ACTIVE_PEOPLE) {
+  if ((state.city?.event === "concert" || (timeMinutes >= 540 && timeMinutes < 1320)) && people.length < MAX_ACTIVE_PEOPLE) {
     const stages = rooms.filter(
       (r) =>
         r.type === "stage" &&
@@ -3476,11 +3558,11 @@ export function stepSimulation(
         !r.brokenDown &&
         (destCountByRoom.get(r.id) ?? 0) < r.capacity,
     );
-    if (stages.length > 0 && Math.random() < (isWeekendDay(day) ? 3.4 : 2.2) * capacityScale * dt) {
+    if (stages.length > 0 && Math.random() < (isWeekendDay(day) ? 3.4 : 2.2) * capacityScale * cityDemand(state.city, "stage", timeMinutes) * dt) {
       const lobby = pickBuildingEntrance(rooms);
       if (lobby) {
         const dest = stages[Math.floor(Math.random() * stages.length)];
-        const fan = makePerson("shopper", lobby, dest, rooms, lifts, null, queuePressure);
+        const fan = spawnPerson("shopper", lobby, dest, rooms, lifts, null, queuePressure);
         if (fan) trackAddedPerson(fan);
       }
     }
@@ -3501,7 +3583,7 @@ export function stepSimulation(
     );
     const lobby = pickBuildingEntrance(rooms);
     if (lobby && halls.length) {
-      const visitor = makePerson("shopper", lobby, halls[Math.floor(Math.random() * halls.length)], rooms, lifts, null, queuePressure);
+      const visitor = spawnPerson("shopper", lobby, halls[Math.floor(Math.random() * halls.length)], rooms, lifts, null, queuePressure);
       if (visitor) trackAddedPerson(visitor);
     }
   }
@@ -3543,7 +3625,7 @@ export function stepSimulation(
         );
     if (vipTargets.length > 0) {
       const dest = vipTargets[Math.floor(Math.random() * vipTargets.length)];
-      const vip = makePerson(
+      const vip = spawnPerson(
         "vip",
         {
           floor: pad.floor,
@@ -3599,15 +3681,16 @@ export function stepSimulation(
   }
 
   const carSpawnRate = phase === "late_night" ? 0.02 : phase === "morning_rush" ? 0.34 : 0.22;
+  const priceFactor = 1 / (1 + (transit?.parking.hourlyPrice ?? 0) / 40);
   if (people.length < MAX_ACTIVE_PEOPLE && cars.length < 24 &&
       !cars.some((car) => car.state === "curb_dropoff" && STREET_START_X - car.x < 2.45) &&
-      Math.random() < carSpawnRate * dt) {
+      Math.random() < carSpawnRate * parkingDemand(state.city) * priceFactor * dt) {
     const parking = rooms.filter((r) => r.type === "carpark" && r.connected);
+    const occupied = new Set(cars.flatMap(c => c.state !== "leaving" && c.parkedRoomId ? [c.parkedRoomId] : []));
+    const choices = parkingBayChoices(parking.map(r => r.id), occupied, transit?.parking.reservedBays ?? 0,
+      transit?.parking.passes.filter(p => p.reserved && p.hoursRemaining > 0).length ?? 0);
     for (const room of parking) {
-      const occupiedBay = cars.some(
-        (c) => c.parkedRoomId === room.id && c.state !== "leaving",
-      );
-      if (!occupiedBay) {
+      if (choices.includes(room.id)) {
         const roadPath = computeCarRoadPath(room, rooms, plotBounds);
         if (!roadPath) continue;
         const pos = getCarParkingSlotPos(room, 0);
@@ -3805,6 +3888,7 @@ export function stepSimulation(
     stars,
     techs,
   );
+  metrics.weather = weather;
   const rating = computeTowerRating(rooms, lifts, remaining, metrics);
   const existingAwards = state.earnedAwards ?? [];
   const newAwards = evaluateTowerAwards(rooms, lifts, remaining, metrics, existingAwards, rating);
@@ -3896,6 +3980,7 @@ export function stepSimulation(
   const paElapsedSec = (state.paElapsedSec ?? 0) + dt;
   const shouldBroadcast = paElapsedSec >= 26;
   return {
+    ...(transit && transit !== state.transit ? { transit } : {}),
     timeMinutes,
     researchPoints,
     activeExpedition,

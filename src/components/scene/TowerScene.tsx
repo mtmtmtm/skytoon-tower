@@ -16,12 +16,15 @@ import type { CameraPreset, PlotBounds, Season, WeatherType } from "@/game/types
 import { getMainEntranceLobby } from "@/game/simulation";
 import { stopDiegeticSoundscape, updateDiegeticSoundscape } from "@/game/audio";
 import { sampleTower } from "@/game/soundscape";
+import { TransitScene } from "./TransitScene";
+import { CityScene } from "./CityScene";
 import { useGameStore } from "@/store/useGameStore";
 import { getSkyPalette } from "./CartoonMaterials";
 import { EnvironmentBackdrop, getSunOrbPosition } from "./EnvironmentBackdrop";
 import { RoomModels, getPlotFrame } from "./RoomModels";
 import { LiftModels } from "./LiftModels";
 import { AgentsRenderer } from "./AgentsRenderer";
+import { stepFollowCamera } from "./lifeFollowCamera";
 import { BuildGhost } from "./BuildGhost";
 import { SceneEffects } from "./SceneEffects";
 
@@ -489,6 +492,13 @@ function CameraRig() {
         camera.fov = desiredFovRef.current;
         camera.updateProjectionMatrix();
       }
+    }
+
+    // Tower Life pedestrian follow camera takes priority over preset glides.
+    if (stepFollowCamera(camera, controls, step, Math.min(delta, 0.1))) {
+      isTransitioningRef.current = false;
+      floorShiftDeltaRef.current = 0;
+      return;
     }
 
     if (isTransitioningRef.current) {
@@ -1030,6 +1040,8 @@ export function TowerScene() {
         <CameraRig />
 
         <EnvironmentBackdrop />
+        <CityScene />
+        <TransitScene />
         <RoomModels />
         <LiftModels />
         <AgentsRenderer />

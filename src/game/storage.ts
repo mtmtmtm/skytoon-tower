@@ -10,6 +10,7 @@ import {
   SAVE_STORAGE_KEY,
 } from "./constants";
 import { cellKey } from "./pathfinding";
+import { managementSnapshot, readManagement } from "./management";
 import { INSPECTION_INTERVALS, TOWER_AWARDS } from "./rctMechanics";
 import { getRoomUpgradeCost, getRoomUpgradeMultiplier, RELIC_CATALOG, TECH_TREE } from "./engagement";
 import type {
@@ -96,6 +97,7 @@ function isValidContract(value: unknown): value is ManagementContract {
 export function serializeTowerToJson(payload: SerializedTowerState): string {
   const normalized: SerializedTowerState = {
     version: 4,
+    ...managementSnapshot(payload),
     name: payload.name,
     savedAt: Number.isFinite(payload.savedAt) ? payload.savedAt : Date.now(),
     funds: payload.funds,
@@ -433,6 +435,7 @@ export function parseAndMigrateTowerJson(
 
   return {
     version: 4,
+    ...readManagement(d),
     ...(typeof d.name === "string" && d.name.trim().length > 0
       ? { name: d.name.trim() }
       : {}),

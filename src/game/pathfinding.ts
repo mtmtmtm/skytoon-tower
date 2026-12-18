@@ -10,6 +10,7 @@ import {
   isHotelRoomType,
   ROOM_DEFS,
 } from "./constants";
+import { escalatorEdgeAllowed, liftEdgeMultiplier, type TransitRoutingHints } from "./transitRouting";
 import type {
   CardinalDir,
   LiftShaft,
@@ -722,6 +723,7 @@ function buildLiftEdges(
   lifts: LiftShaft[],
   queuePressure?: Map<string, number>,
   staffOnly = false,
+  hints?: TransitRoutingHints,
 ): Map<string, Edge[]> {
   const liftEdges = new Map<string, Edge[]>();
   for (const s of lifts) {
@@ -752,9 +754,10 @@ function buildLiftEdges(
         bucket.push({
           to,
           cost:
-            waitCost +
-            Math.abs(a.floor - b.floor) / s.speedFloorsPerSec +
-            boardOverhead,
+            (waitCost +
+              Math.abs(a.floor - b.floor) / s.speedFloorsPerSec +
+              boardOverhead) *
+            liftEdgeMultiplier(s.id, a.floor, b.floor, hints),
           step: {
             kind: "lift",
             fromFloor: a.floor,
@@ -957,12 +960,13 @@ export function computeRoute(
   lifts: LiftShaft[],
   queuePressure?: Map<string, number>,
   staffOnly = false,
+  hints?: TransitRoutingHints,
 ): RouteStep[] | null {
   const base = getBaseWalkableCache(rooms);
   const { cells, baseEdges, skyLobbyFloors } = base;
   const liftEdges =
     lifts.length > 0
-      ? buildLiftEdges(cells, skyLobbyFloors, lifts, queuePressure, staffOnly)
+      ? buildLiftEdges(cells, skyLobbyFloors, lifts, queuePressure, staffOnly, hints)
       : null;
 
   function resolve(f: number, c: number, r: number): Cell | null {
@@ -1065,6 +1069,7 @@ export function computeRoute(
     if (bList) {
       for (let i = 0; i < bList.length; i++) {
         const e = bList[i];
+        if (!escalatorEdgeAllowed(e.step, hints)) continue;
         const nextCost = best + e.cost;
         if (nextCost < (dist.get(e.to) ?? Infinity)) {
           dist.set(e.to, nextCost);

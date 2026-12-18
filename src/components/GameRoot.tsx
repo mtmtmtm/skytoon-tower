@@ -34,6 +34,7 @@ import {
 import { useAuthStore } from "@/store/useAuthStore";
 import { readGuestTower } from "@/lib/guestTower";
 import { StrategyHubModal } from "@/components/ui/StrategyHubModal";
+import { ManagementModal } from "@/components/ui/ManagementModal";
 import { ToastFeed } from "@/components/ui/ToastFeed";
 import { TopBar } from "@/components/ui/TopBar";
 import { TrafficDashboard } from "@/components/ui/TrafficDashboard";
@@ -224,6 +225,9 @@ export function GameRoot() {
   const lastPaIdRef = useRef<number | null>(null);
   const prevAwardCountRef = useRef<number>(earnedAwards?.length ?? 0);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [managementOpen, setManagementOpen] = useState(false);
+  const managementRef = useRef(false);
+  managementRef.current = managementOpen && !visiting;
   const showShareModalRef = useRef(false);
   showShareModalRef.current = showShareModal;
   const [showVisitModal, setShowVisitModal] = useState(false);
@@ -321,7 +325,7 @@ export function GameRoot() {
       const auth = useAuthStore.getState();
       const game = useGameStore.getState();
       if (auth.loading || !auth.supporterStatusKnown || auth.showEngagementPrompt || auth.showCoffeeModal) return;
-      if (game.showSaveModal || game.showHelp || game.quarterlyReport) return;
+      if (managementRef.current || game.showSaveModal || game.showHelp || game.quarterlyReport) return;
 
       let dismissed = false;
       try {
@@ -572,6 +576,7 @@ export function GameRoot() {
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (managementRef.current) return;
       if (isEditableElement(e.target)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -699,6 +704,11 @@ export function GameRoot() {
       }
 
       const lower = e.key.toLowerCase();
+      if (lower === "m" && !store.visitSession) {
+        e.preventDefault();
+        setManagementOpen(true);
+        return;
+      }
 
       if (lower === "e") {
         e.preventDefault();
@@ -772,6 +782,7 @@ export function GameRoot() {
 
       {/* HUD Overlays */}
       <TopBar
+        onOpenManagement={() => setManagementOpen(true)}
         onOpenShare={() => setShowShareModal(true)}
         onOpenVisitGallery={() => setShowVisitModal(true)}
         onOpenStrategyHub={(tab = "tech") => setStrategyHubTab(tab)}
@@ -807,6 +818,7 @@ export function GameRoot() {
         onClose={() => setStrategyHubTab(null)}
       />
       <QuarterlyReportModal />
+      {managementOpen && !visiting && <ManagementModal onClose={() => setManagementOpen(false)}/>}
     </div>
   );
 }

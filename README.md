@@ -46,10 +46,22 @@ Design, expand, and optimize a bustling miniature skyscraper from underground ba
 
 ---
 
+## Tower Management
+
+Press **M** or choose **Tower Management** in the mobile menu. The simulation keeps running while you plan. Use **Pause** in the header to inspect a queue or consider a lease without advancing the clock.
+
+- **People & leases** covers residents, commercial tenants, staff and finance.
+- **Transport** covers lift service, parking and connections to other buildings.
+- **Hong Kong** shows upcoming events and the Harbour Post. Protect basement parking before a black rainstorm, run a relief shuttle during a typhoon or strike, or host an event to fill your shops. A clear north view earns a connected, occupied apartment an extra $120 each midnight.
+- **Challenges** contains scenarios, weekly challenges, achievements and tower history. A five-star tower or a sandbox tower can reach floor 50.
+
+The extra management fields are optional in v4 saves. Older towers start with default settings. Management actions are unavailable during a gallery visit.
+
 ## Controls & Keyboard Shortcuts
 
 | Key | Action |
 | --- | --- |
+| `M` | Open Tower Management |
 | `E` / `PageUp` / `↑` | Step active floor **Up** 1 floor |
 | `Q` / `PageDown` / `↓` | Step active floor **Down** 1 floor |
 | `C` | Toggle **Floor Slice Cutaway** vs Full Tower Glass Facade |

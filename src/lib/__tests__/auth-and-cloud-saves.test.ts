@@ -162,6 +162,16 @@ describe("Cross-platform cloud saves (user-isolated storage)", () => {
     expect(loaded?.data.rooms.length).toBe(demo.rooms.length);
     expect(loaded?.data.lifts.length).toBe(demo.lifts.length);
 
+    // A stale tab cannot create over, or replace, a revision it didn't load.
+    const revision = loaded!.meta.savedAt;
+    const updated = await putCloudSave("user-alice", "slot-1", rawJson, "Newer", revision);
+    expect(updated.ok && updated.meta.savedAt > revision).toBe(true);
+    for (const stale of [null, revision]) {
+      expect(await putCloudSave("user-alice", "slot-1", rawJson, "Old", stale))
+        .toMatchObject({ ok: false, conflict: true });
+    }
+    expect((await getCloudSave("user-alice", "slot-1"))?.meta.name).toBe("Newer");
+
     // Reject invalid slot ID and corrupted payloads
     const badSlot = await putCloudSave("user-alice", "bad/slot", rawJson);
     expect(badSlot.ok).toBe(false);

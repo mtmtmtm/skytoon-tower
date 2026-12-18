@@ -1,4 +1,6 @@
 import {
+  createInitialContracts,
+  getLiftUpgradedStats,
   INITIAL_PLOT_BOUNDS,
   LIFT_DEFS,
   MAX_FLOOR_CAP,
@@ -117,7 +119,7 @@ export function serializeTowerToJson(payload: SerializedTowerState): string {
 /**
  * Parses, strictly validates, and migrates a v2 / v3 / v4 tower save JSON string.
  * Enforces room bounds, rotated dimensions, single-car lifts, non-overlapping cells,
- * and upgrades legacy lift capacities to LIFT_DEFS[l.type].carCapacity.
+ * and restores lift capacity and speed from the saved drive tier and research.
  */
 export function parseAndMigrateTowerJson(
   raw: string,
@@ -370,7 +372,6 @@ export function parseAndMigrateTowerJson(
       if (!takeCell(floor, l.col, l.row)) return null;
     }
 
-    const def = LIFT_DEFS[l.type];
     const zoneMode: LiftZoneMode =
       l.zoneMode && VALID_ZONES.has(l.zoneMode) ? l.zoneMode : "all";
     const clampedFloor = Math.max(
@@ -379,6 +380,7 @@ export function parseAndMigrateTowerJson(
     );
 
     const liftLevel = l.upgradeLevel === 2 || l.upgradeLevel === 3 ? l.upgradeLevel : 1;
+    const stats = getLiftUpgradedStats(l.type, liftLevel, unlockedTechs);
     migratedLifts.push({
       ...(l.reliability !== undefined && Number.isFinite(l.reliability) && l.reliability >= 0 && l.reliability <= 100 ? { reliability: l.reliability } : {}),
       ...(typeof l.brokenDown === "boolean" ? { brokenDown: l.brokenDown } : {}),
@@ -396,7 +398,7 @@ export function parseAndMigrateTowerJson(
       autoSchedule: Boolean(l.autoSchedule),
       bankId: typeof l.bankId === "string" ? l.bankId : undefined,
       utilizationPct: 0,
-      speedFloorsPerSec: def.speedFloorsPerSec,
+      speedFloorsPerSec: stats.speedFloorsPerSec,
       tripsToday: l.tripsToday,
       fullRejectionsToday: l.fullRejectionsToday,
       totalWaitSamples: l.totalWaitSamples,
@@ -410,7 +412,7 @@ export function parseAndMigrateTowerJson(
         direction: 0,
         doorTimer: 0,
         passengerIds: [],
-        capacity: def.carCapacity + (unlockedTechs?.includes("smart_dispatch") ? 2 : 0),
+        capacity: stats.capacity,
         state: "idle",
         isFull: false,
       },
@@ -419,7 +421,14 @@ export function parseAndMigrateTowerJson(
 
   let contracts: ManagementContract[] | undefined;
   if (Array.isArray(d.contracts) && d.contracts.every(isValidContract)) {
-    contracts = d.contracts.map((c) => ({ ...c }));
+    const definitions = createInitialContracts();
+    contracts = d.contracts.map((c) => {
+      const current = definitions.find(item => item.id === c.id);
+      // Old goals measured people or percentages. Preserve earned rewards,
+      // but never treat those old counts as minutes toward a new streak.
+      if (!current || c.completed) return { ...c };
+      return { ...current, progress: current.target === c.target ? Math.max(0, c.progress) : 0 };
+    });
   }
 
   return {

@@ -1,3 +1,4 @@
+import { contractProgress } from "./contracts";
 import {
   DAYS_PER_QUARTER,
   getYearAndQuarter,
@@ -21,7 +22,8 @@ import {
   isHotelFacilityType,
   isHotelRoomType,
   isWeekendDay,
-  LIFT_DEFS,
+  LIFT_DOOR_CYCLE_SEC,
+  LIFT_DOOR_SLIDE_SEC,
   getLiftUpgradedStats,
   POWER_UTILITY_COST_PER_KW,
   MAX_ACTIVE_PEOPLE,
@@ -45,6 +47,7 @@ import {
   computeCarExitPath,
   computeRoute,
   doesLiftServeFloor,
+  findFloorWalk,
   getLiftDoorCell,
   getLiftServedFloors,
   getMetroConcourseDoor,
@@ -442,6 +445,46 @@ function pairWalkers(first: PersonAgent, second: PersonAgent) {
   const bubble = Math.random() < 0.25 ? "laugh" : "chat";
   showSocialBubble(first, bubble);
   showSocialBubble(second, bubble);
+}
+
+/** Hermite interpolation with reduced speed through turns and a full stop at the bay. */
+export function sampleGarageLane(points: NonNullable<CarAgent["roadPath"]>, fraction: number, parking: boolean, fallbackYaw: number) {
+  const last = points.length - 1;
+  if (last === 0) {
+    const p = points[0];
+    return { x: colToWorldX(p.col), y: floorToWorldY(p.floor), z: rowToWorldZ(p.row), rotY: fallbackYaw };
+  }
+  const scaled = Math.max(0, Math.min(1, fraction)) * last;
+  const i = Math.min(last - 1, Math.floor(scaled));
+  const a = points[i], b = points[i + 1];
+  const isBend = (k: number) => k > 0 && k < last &&
+    points[k - 1].floor === points[k].floor && points[k + 1].floor === points[k].floor &&
+    points[k - 1].col !== points[k + 1].col && points[k - 1].row !== points[k + 1].row;
+  const speed = (k: number) => k === (parking ? last : 0) ? 0 : isBend(k) ? 0.52 : 1;
+  const t = scaled - i;
+  const s = t + t * (1 - t) * ((speed(i) - 1) * (1 - t) + (1 - speed(i + 1)) * t);
+  let dx = b.col - a.col;
+  let dz = b.row - a.row;
+  let col = a.col + dx * s;
+  let row = a.row + dz * s;
+  // Round the final quarter tile on either side of a corner inside the road footprint.
+  const k = s < 0.5 ? i : i + 1;
+  const offset = i + s - k;
+  const radius = 0.25;
+  if (Math.abs(offset) < radius && isBend(k)) {
+    const prev = points[k - 1], c = points[k], next = points[k + 1];
+    const v = (offset + radius) / (2 * radius), u = 1 - v;
+    col = c.col + radius * (u * u * (prev.col - c.col) + v * v * (next.col - c.col));
+    row = c.row + radius * (u * u * (prev.row - c.row) + v * v * (next.row - c.row));
+    dx = u * (c.col - prev.col) + v * (next.col - c.col);
+    dz = u * (c.row - prev.row) + v * (next.row - c.row);
+  }
+  return {
+    x: colToWorldX(col),
+    y: floorToWorldY(a.floor + (b.floor - a.floor) * s),
+    z: rowToWorldZ(row),
+    rotY: dx || dz ? Math.atan2(-dz, dx) : fallbackYaw,
+  };
 }
 
 export function getCarParkingSlotPos(room: RoomInstance, _slotIndex: number) {
@@ -1008,7 +1051,6 @@ export function stepSimulation(
 
   const dt = Math.min(dtSeconds, 0.25) * state.speed;
   const techs = state.unlockedTechs ?? [];
-  const dispatchBonus = techs.includes("smart_dispatch") ? 2 : 0;
   const luxuryHospitality = techs.includes("luxury_hospitality");
   const acousticDampening = techs.includes("acoustic_dampening");
   const architecturalPrestige = techs.includes("architectural_prestige");
@@ -1030,7 +1072,9 @@ export function stepSimulation(
       ...l,
       car: {
         ...l.car,
-        capacity: dispatchBonus ? LIFT_DEFS[l.type].carCapacity + dispatchBonus : l.car.capacity,
+        capacity: techs.includes("smart_dispatch")
+          ? getLiftUpgradedStats(l.type, l.upgradeLevel, techs).capacity
+          : l.car.capacity,
         passengerIds: [...l.car.passengerIds],
       },
     })),
@@ -1081,10 +1125,11 @@ export function stepSimulation(
     }
   }
 
+  const elapsedMinutes = dt * 4;
   let funds = state.funds,
     day = state.day,
     stars = state.stars,
-    timeMinutes = state.timeMinutes + dt * 4,
+    timeMinutes = state.timeMinutes + elapsedMinutes,
     lastSoundEvent = state.lastSoundEvent,
     notifications = state.notifications;
   let quarterlyReport = state.quarterlyReport ?? null;
@@ -1199,6 +1244,7 @@ export function stepSimulation(
   // Live tile crowd density for corridor throughput drag
   const tileCrowd = new Map<string, number>();
   const walkerDirections = new Map<string, number>();
+  const walkersByCell = new Map<string, PersonAgent[]>();
   const tightCells = new Set<string>();
   for (const room of rooms) {
     if (room.type !== "door" && room.type !== "stairs" && room.type !== "escalator") continue;
@@ -1217,7 +1263,8 @@ export function stepSimulation(
       lobbyCells.add(cellKey(r.floor, r.col, r.row));
     }
   }
-  for (const p of people) {
+  for (let i = 0; i < state.people.length; i++) {
+    const p: SimulationPerson = state.people[i];
     if (p.destinationRoomId) {
       destCountByRoom.set(p.destinationRoomId, (destCountByRoom.get(p.destinationRoomId) ?? 0) + 1);
     }
@@ -1237,6 +1284,9 @@ export function stepSimulation(
       tileCrowd.set(ck, (tileCrowd.get(ck) ?? 0) + 1);
       const step = p.route[0];
       if (step?.kind === "walk" && p.state !== "waiting_lift") {
+        const nearby = walkersByCell.get(ck);
+        if (nearby) nearby.push(p);
+        else walkersByCell.set(ck, [p]);
         const dx = step.col - (p.walkAnchor?.col ?? p.col);
         const dz = step.row - (p.walkAnchor?.row ?? p.row);
         if (Math.abs(dx) + Math.abs(dz) > 0.01) {
@@ -2325,6 +2375,30 @@ export function stepSimulation(
         ? abreast ? personalLane + 0.14 : Math.min(0.32, Math.max(0.12, personalLane + 0.19))
         : personalLane;
       let distance = dt * walkSpeed;
+      // Use start-of-tick positions so following distance is independent of update order.
+      // Side-by-side walkers can pass, while a faster walker queues behind a slower one.
+      if (incomingLength > 0.01 && !p.corner) {
+        const follow = (others: PersonAgent[] | undefined) => {
+          if (!others) return;
+          for (const other of others) {
+            if (other.id === p.id || other.id === p.pairId) continue;
+            const ahead = (other.col - p.col) * ix + (other.row - p.row) * iz;
+            if (ahead <= 0.001 || ahead >= distance + 0.23) continue;
+            const cross = (other.row - anchor.row) * ix - (other.col - anchor.col) * iz;
+            if (Math.abs(cross - lane) > 0.19) continue;
+            const next = other.route[0];
+            if ((next.col - other.col) * ix + (next.row - other.row) * iz <= 0) continue;
+            // Predict the leading walker's movement. Treating them as stationary
+            // freezes groups that enter the tower together on a single tile.
+            const travel = (other.microPauseTimer ?? 0) > 0 ? 0 : dt * baseSpeed * (other.walkSpeed ?? 1);
+            const clearance = ahead - 0.23;
+            const limit = clearance >= 0 ? travel + clearance : travel * (1 + clearance);
+            distance = Math.min(distance, limit);
+          }
+        };
+        follow(walkersByCell.get(ck));
+        if (targetCell !== ck) follow(walkersByCell.get(targetCell));
+      }
       const remaining = (step.col - p.col) * ix + (step.row - p.row) * iz;
       if (narrow && abreast && (p.pairOffset ?? 0) > 0 && remaining < 0.8) {
         const headway = (buddy.col - p.col) * ix + (buddy.row - p.row) * iz;
@@ -2423,13 +2497,15 @@ export function stepSimulation(
   }
 
   // Lift bank lookup & pre-indexed waiting queues (O(N) once instead of O(L*N) per shaft)
-  const bankShaftIds = new Map<string, Set<string>>();
-  const shaftToBank = new Map<string, string>();
+  const reserved = new Set<string>();
   for (const s of lifts) {
-    const bank = s.bankId ?? s.id;
-    shaftToBank.set(s.id, bank);
-    if (!bankShaftIds.has(bank)) bankShaftIds.set(bank, new Set());
-    bankShaftIds.get(bank)!.add(s.id);
+    if (s.car.state !== "doors_open" || s.brokenDown) {
+      s.car.boardingIds = [];
+      continue;
+    }
+    for (const id of s.car.boardingIds ?? []) {
+      if (personMap.get(id)?.waitingShaftId === s.id) reserved.add(id);
+    }
   }
   const waitersByShaft = new Map<string, PersonAgent[]>();
   const waitersByBank = new Map<string, PersonAgent[]>();
@@ -2442,7 +2518,7 @@ export function stepSimulation(
       waitersByShaft.set(p.waitingShaftId, sw);
     }
     sw.push(p);
-    const bank = shaftToBank.get(p.waitingShaftId) ?? p.waitingShaftId;
+    const bank = liftMap.get(p.waitingShaftId)?.bankId ?? p.waitingShaftId;
     let bw = waitersByBank.get(bank);
     if (!bw) {
       bw = [];
@@ -2460,20 +2536,29 @@ export function stepSimulation(
       (id) => personMap.has(id) && !remove.has(id),
     );
     if (shaft.brokenDown) continue;
+    // A sibling has to serve both stops and reconnect to the original onward route.
+    function landingLink(p: PersonAgent): RouteStep[] | null {
+      const trip = p.route[0];
+      const origin = p.waitingShaftId && liftMap.get(p.waitingShaftId);
+      if (!origin || trip?.kind !== "lift" || trip.shaftId !== origin.id ||
+          trip.fromFloor !== Math.round(p.floor) ||
+          !doesLiftServeFloor(shaft, trip.fromFloor, skyLobbyFloors) ||
+          !doesLiftServeFloor(shaft, trip.toFloor, skyLobbyFloors)) return null;
+      const entry = getLiftDoorCell(shaft, trip.fromFloor);
+      const exit = getLiftDoorCell(shaft, trip.toFloor);
+      if (!findFloorWalk(p, entry, rooms)) return null;
+      return findFloorWalk(exit, getLiftDoorCell(origin, trip.toFloor), rooms);
+    }
+
+    const available = (p: PersonAgent) =>
+      !remove.has(p.id) && !reserved.has(p.id) && p.state === "waiting_lift" && !!p.waitingShaftId;
     const ownWaiters = () =>
       (waitersByShaft.get(shaft.id) ?? []).filter(
-        (p) =>
-          !remove.has(p.id) &&
-          p.state === "waiting_lift" &&
-          p.waitingShaftId === shaft.id,
+        (p) => available(p) && p.waitingShaftId === shaft.id,
       );
-    const bankWaitersOnFloor = (floor: number) =>
+    const bankWaiters = () =>
       (waitersByBank.get(bankKey) ?? []).filter(
-        (p) =>
-          !remove.has(p.id) &&
-          p.state === "waiting_lift" &&
-          Math.round(p.floor) === floor &&
-          p.waitingShaftId !== null,
+        (p) => available(p) && p.waitingShaftId !== shaft.id,
       );
     const deliveries = () =>
       car.passengerIds
@@ -2482,38 +2567,10 @@ export function stepSimulation(
 
     function nextStop(): number | null {
       const destinations = deliveries();
-      const currentOwn = ownWaiters();
-      const ownReqs = currentOwn
-        .filter((p) =>
-          doesLiftServeFloor(shaft, Math.round(p.floor), skyLobbyFloors),
-        )
-        .map((p) => Math.round(p.floor));
-
-      // Also assist bank neighbors with waiting queues when our car is empty & idle
-      const bankReqs =
-        destinations.length === 0 && ownReqs.length === 0
-          ? (waitersByBank.get(bankKey) ?? [])
-              .filter(
-                (p) =>
-                  !remove.has(p.id) &&
-                  p.state === "waiting_lift" &&
-                  p.waitingShaftId !== null &&
-                  doesLiftServeFloor(
-                    shaft,
-                    Math.round(p.floor),
-                    skyLobbyFloors,
-                  ) &&
-                  p.route[0]?.toFloor !== undefined &&
-                  doesLiftServeFloor(
-                    shaft,
-                    p.route[0].toFloor,
-                    skyLobbyFloors,
-                  ),
-              )
-              .map((p) => Math.round(p.floor))
-          : [];
-
-      const requests = ownReqs.length ? ownReqs : bankReqs;
+      const currentOwn = ownWaiters().filter((p) => landingLink(p));
+      const requests = destinations.length === 0 && currentOwn.length === 0
+        ? bankWaiters().filter((p) => landingLink(p))
+        : currentOwn;
 
       // Full cars ONLY visit onboard passenger destinations; non-full cars do TRUE SCAN pickups!
       let choices: number[];
@@ -2539,7 +2596,7 @@ export function stepSimulation(
           .map((p) => Math.round(p.floor));
         choices = [...destinations, ...sameDirRequests];
       } else {
-        choices = requests;
+        choices = requests.map((p) => Math.round(p.floor));
       }
 
       if (!choices.length) {
@@ -2583,7 +2640,8 @@ export function stepSimulation(
       car.targetFloor = null;
       car.velocity = 0;
       car.state = "doors_open";
-      car.doorTimer = 1.2;
+      car.doorTimer = LIFT_DOOR_CYCLE_SEC;
+      car.boardingIds = [];
       shaft.tripsToday++;
       for (const id of [...car.passengerIds]) {
         const p = personMap.get(id)!;
@@ -2612,26 +2670,17 @@ export function stepSimulation(
       const ownQ = ownWaiters()
         .filter((p) => Math.round(p.floor) === floor)
         .sort(queueOrder);
-      const bankExtraQ = bankWaitersOnFloor(floor)
-        .filter((p) => p.waitingShaftId !== shaft.id)
+      const bankExtraQ = bankWaiters()
+        .filter((p) => Math.round(p.floor) === floor)
         .sort(queueOrder);
-      const combinedQueue = [...ownQ, ...bankExtraQ];
-
-      let direction = deliveries().length
-        ? Math.sign(deliveries()[0] - floor)
-        : combinedQueue.length
-          ? Math.sign(combinedQueue[0].route[0]?.toFloor - floor)
-          : 0;
-
+      const onboard = deliveries();
+      let direction = onboard.length ? Math.sign(onboard[0] - floor) : 0;
       let hadFullRejection = false;
-      for (const p of combinedQueue) {
-        const to = p.route[0]?.toFloor;
-        if (
-          to === undefined ||
-          !doesLiftServeFloor(shaft, to, skyLobbyFloors)
-        )
-          continue;
-        if (car.passengerIds.length >= car.capacity) {
+      for (const p of [...ownQ, ...bankExtraQ]) {
+        const link = landingLink(p);
+        if (!link) continue;
+        const to = p.route[0].toFloor;
+        if (car.passengerIds.length + car.boardingIds.length >= car.capacity) {
           if (p.waitingShaftId === shaft.id) {
             p.rejectedByFullTimer = 2.5;
             p.stress = Math.min(100, p.stress + 6);
@@ -2642,19 +2691,14 @@ export function stepSimulation(
         }
         if (direction && Math.sign(to - floor) !== direction) continue;
         direction = Math.sign(to - floor);
-        // Update route step shaftId if borrowed from a sibling bank well (clone step since route is shallow-copied)
-        if (p.route[0] && p.route[0].shaftId !== shaft.id) {
-          p.route[0] = { ...p.route[0], shaftId: shaft.id };
+        if (p.waitingShaftId !== shaft.id) {
+          const exit = getLiftDoorCell(shaft, to);
+          p.route.splice(0, 1, { ...p.route[0], shaftId: shaft.id, col: exit.col, row: exit.row }, ...link);
+          p.waitingShaftId = shaft.id;
         }
-        car.passengerIds.push(p.id);
-        p.state = "riding_lift";
-        p.ridingCarId = car.id;
-        p.waitingShaftId = null;
+        reserved.add(p.id);
+        car.boardingIds.push(p.id);
         p.queueIndex = -1;
-        shaft.totalWaitSamples++;
-        shaft.totalWaitTimeSec += p.waitSeconds;
-        shaft.avgWaitSec = shaft.totalWaitTimeSec / shaft.totalWaitSamples;
-        p.waitSeconds = 0;
       }
       car.direction = direction as -1 | 0 | 1;
       if (hadFullRejection) {
@@ -2684,42 +2728,66 @@ export function stepSimulation(
       const dist = Math.abs(diff);
       const travelSign = Math.sign(diff) as -1 | 0 | 1;
 
-      // Realistic elevator inertia: smooth acceleration ramp + kinematic braking curve into target floor
-      const accel = maxSpeed * 2.1; // ~0.48s smooth ramp up to cruise speed
-      const decel = maxSpeed * 1.95; // smooth deceleration over final ~0.75 floors
-      let vel =
-        car.velocity !== undefined
-          ? car.velocity
-          : (car.direction || travelSign) * maxSpeed;
-
-      // Desired speed respects stopping distance v = sqrt(2 * decel * dist)
-      const brakeSpeed = Math.sqrt(2 * decel * dist);
-      const desiredSpeed = Math.min(maxSpeed, Math.max(0.6, brakeSpeed));
-      const desiredVel = travelSign * desiredSpeed;
-
-      // Apply bounded acceleration/deceleration rate
-      const maxDv = (Math.sign(desiredVel) === Math.sign(vel) && Math.abs(desiredVel) < Math.abs(vel)
-        ? decel
-        : accel) * dt;
-      vel = moveToward(vel, desiredVel, maxDv);
-
-      const stepDist = vel * dt;
-      if (dist <= Math.abs(stepDist) && Math.sign(stepDist) === travelSign) {
+      // Solve for the fastest end velocity still able to stop at the landing:
+      // (v0 + v1) * dt / 2 + v1^2 / (2 * brake) <= remaining distance.
+      // Small steps keep acceleration consistent across the 1x, 2x and 4x modes.
+      const accel = maxSpeed * 2.1;
+      const brake = maxSpeed * 1.95;
+      let speed = Math.max(0, (car.velocity ?? travelSign * maxSpeed) * travelSign);
+      let remaining = dist;
+      for (let time = dt; time > 1e-8 && remaining > 1e-5;) {
+        const h = Math.min(time, 1 / 30);
+        const half = 0.5 * brake * h;
+        const limit = Math.sqrt(Math.max(0, half * half + brake * (2 * remaining - speed * h))) - half;
+        const nextSpeed = Math.max(0, speed - brake * h, Math.min(maxSpeed, speed + accel * h, limit));
+        remaining -= (speed + nextSpeed) * 0.5 * h;
+        speed = nextSpeed;
+        time -= h;
+      }
+      if (remaining <= 1e-5) {
         car.currentFloor = car.targetFloor;
-        car.velocity = 0;
         openDoors();
       } else {
-        car.currentFloor += stepDist;
-        car.velocity = vel;
-        if (Math.abs(car.targetFloor - car.currentFloor) < 0.015) {
-          car.currentFloor = car.targetFloor;
-          car.velocity = 0;
-          openDoors();
-        }
+        car.currentFloor = car.targetFloor - remaining * travelSign;
+        car.velocity = speed * travelSign;
       }
     } else if (car.state === "doors_open") {
       car.velocity = 0;
       car.doorTimer = Math.max(0, car.doorTimer - dt);
+      // Reserve seats in FIFO order but count a passenger only after they reach the door.
+      // Keep the cabin stopped until the last commuter has walked in from the landing.
+      if (car.boardingIds?.length && car.doorTimer <= LIFT_DOOR_CYCLE_SEC - LIFT_DOOR_SLIDE_SEC) {
+        const door = getLiftDoorCell(shaft, car.currentFloor);
+        const approaching: string[] = [];
+        for (const id of car.boardingIds) {
+          const p = personMap.get(id);
+          if (!p || remove.has(id) || p.state !== "waiting_lift" || p.waitingShaftId !== shaft.id ||
+              p.floor !== door.floor || !landingLink(p) || car.passengerIds.length >= car.capacity) {
+            reserved.delete(id);
+            continue;
+          }
+          if (Math.hypot(door.col - p.col, door.row - p.row) > 0.41) {
+            const next = getNextQueueStep(p.floor, p.col, p.row, door.col, door.row, rooms)!;
+            movePerson(p, next.col, next.row, dt * 2.35 * (p.walkSpeed ?? getPersonalWalkSpeed(p.role, id)));
+            approaching.push(id);
+            continue;
+          }
+          if (approaching.length) {
+            approaching.push(id);
+            continue;
+          }
+          car.passengerIds.push(id);
+          p.state = "riding_lift";
+          p.ridingCarId = car.id;
+          p.waitingShaftId = null;
+          shaft.totalWaitSamples++;
+          shaft.totalWaitTimeSec += p.waitSeconds;
+          shaft.avgWaitSec = shaft.totalWaitTimeSec / shaft.totalWaitSamples;
+          p.waitSeconds = 0;
+        }
+        car.boardingIds = approaching;
+        car.doorTimer = Math.max(0.9, car.doorTimer);
+      }
       if (car.doorTimer === 0) car.state = "idle";
     }
     if (car.state === "idle") {
@@ -2834,7 +2902,9 @@ export function stepSimulation(
   for (const car of cars) {
     if (car.state === "curb_dropoff") {
       const curbX = curbEntrance ? colToWorldX(getRoomCenterCol(curbEntrance)) : curbExitX;
-      const nextX = moveToward(car.x, car.curbDropped || !curbEntrance ? curbExitX : curbX, dt * streetSpeed);
+      const dropping = !car.curbDropped && curbEntrance;
+      const curbSpeed = dropping ? Math.min(streetSpeed, Math.sqrt(2 * streetSpeed * Math.abs(car.x - curbX))) : streetSpeed;
+      const nextX = moveToward(car.x, dropping ? curbX : curbExitX, dt * curbSpeed);
       const blocked = cars.some((other) =>
         other !== car && (other.state === "arriving" || other.state === "curb_dropoff") &&
         other.x < car.x && other.x - nextX > -2.45,
@@ -2884,39 +2954,6 @@ export function stepSimulation(
             { floor: room.floor, col: room.col, row: room.row },
           ];
 
-    const sampleRoadWaypoints = (
-      pts: Array<{ floor: number; col: number; row: number }>,
-      frac: number,
-    ) => {
-      if (pts.length === 1) {
-        return {
-          x: colToWorldX(pts[0].col),
-          y: floorToWorldY(pts[0].floor),
-          z: rowToWorldZ(pts[0].row),
-          rotY: slot.rotationY,
-        };
-      }
-      const scaled = Math.max(0, Math.min(1, frac)) * (pts.length - 1);
-      const idx = Math.min(pts.length - 2, Math.floor(scaled));
-      const localT = scaled - idx;
-      const a = pts[idx];
-      const b = pts[idx + 1];
-      const ax = colToWorldX(a.col),
-        ay = floorToWorldY(a.floor),
-        az = rowToWorldZ(a.row);
-      const bx = colToWorldX(b.col),
-        by = floorToWorldY(b.floor),
-        bz = rowToWorldZ(b.row);
-      const dx = bx - ax,
-        dz = bz - az;
-      return {
-        x: lerp(ax, bx, localT),
-        y: lerp(ay, by, localT),
-        z: lerp(az, bz, localT),
-        rotY: Math.hypot(dx, dz) > 0.01 ? Math.atan2(-dz, dx) : slot.rotationY,
-      };
-    };
-
     if (car.state === "arriving") {
       // Queue cleanly along the street behind any arriving car directly ahead (no stacking!)
       const streetBlocked = cars.some(
@@ -2939,7 +2976,9 @@ export function stepSimulation(
         return nearGate || leavingAcrossJunction;
       });
       if (!streetBlocked) {
-        car.progress = Math.min(entranceBusy ? 0.94 : 1, car.progress + dt / 4.2);
+        const limit = entranceBusy ? 0.94 : 1;
+        const approach = Math.min(1, Math.sqrt(Math.max(0, limit - car.progress) * 9));
+        car.progress = Math.max(car.progress, Math.min(limit, car.progress + approach * dt / 4.2));
       }
       car.x = lerp(STREET_START_X, rampInX, car.progress);
       car.z = STREET_IN_Z;
@@ -2959,7 +2998,7 @@ export function stepSimulation(
         const r = t / 0.35;
         car.x = rampInX;
         car.y = lerp(0, floorToWorldY(-1), r);
-        car.z = lerp(STREET_IN_Z - 1.2, gateWorldZ, r);
+        car.z = lerp(STREET_IN_Z, gateWorldZ, r);
         car.rotationY = Math.PI / 2;
       } else if (t < 0.45) {
         // Drive straight through the real open B1 West Car Entrance Portal (row 5)!
@@ -2970,7 +3009,7 @@ export function stepSimulation(
         car.rotationY = 0;
       } else {
         // Follow real 2D connected basement road tiles to the 1x1 car park bay!
-        const s = sampleRoadWaypoints(roadWaypoints, (t - 0.45) / 0.55);
+        const s = sampleGarageLane(roadWaypoints, (t - 0.45) / 0.55, true, slot.rotationY);
         car.x = s.x;
         car.y = s.y;
         car.z = s.z;
@@ -3042,7 +3081,7 @@ export function stepSimulation(
       const t = car.progress;
       if (t < 0.5) {
         // Drive out of 1x1 bay along connected basement road back to B1 West Exit (row 6)!
-        const s = sampleRoadWaypoints(revWaypoints, t / 0.5);
+        const s = sampleGarageLane(revWaypoints, t / 0.5, false, slot.rotationY);
         car.x = s.x;
         car.y = s.y;
         car.z = s.z;
@@ -3806,22 +3845,8 @@ export function stepSimulation(
   ).length;
   contracts = contracts.map((c) => {
     if (c.completed) return c;
-    let progress = c.progress;
-    let met = false;
-    if (c.id === "c-connected") {
-      progress = metrics.disconnectedRooms === 0 ? metrics.population : 0;
-      met = metrics.disconnectedRooms === 0 && metrics.population >= c.target;
-    } else if (c.id === "smooth_logistics") {
-      progress = metrics.efficiencyScore;
-      met = metrics.efficiencyScore >= c.target && metrics.population >= 15;
-    } else if (c.id === "throughput_master") {
-      progress = metrics.avgLiftWaitSec <= 12 ? metrics.servedToday : 0;
-      met = metrics.servedToday >= c.target && metrics.avgLiftWaitSec <= 12;
-    } else if (c.id === "synergy_architect") {
-      progress = tenantCount >= 8 ? Math.max(0, metrics.avgSynergyBonus) : 0;
-      met = tenantCount >= 8 && metrics.avgSynergyBonus >= c.target;
-    }
-    if (met) {
+    const progress = contractProgress(c, metrics, tenantCount, elapsedMinutes);
+    if (progress + 1e-9 >= c.target) {
       funds += c.reward;
       notifications = [
         createNotification(
@@ -3834,7 +3859,7 @@ export function stepSimulation(
       lastSoundEvent = createSoundEvent("contract");
       return { ...c, progress: c.target, completed: true };
     }
-    return { ...c, progress: Math.min(c.target, Math.round(progress)) };
+    return { ...c, progress };
   });
 
   // Star progression check (requires balanced Hotel / Office / Mall sector stars to raise Overall Star!)

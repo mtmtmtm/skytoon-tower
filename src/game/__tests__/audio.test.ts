@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  getAudioMix,
   playSound,
   resetAudioState,
   setAmbientAudio,
+  setAudioLevel,
   stopDiegeticSoundscape,
   unlockAudio,
   updateDiegeticSoundscape,
@@ -195,6 +197,49 @@ describe("Procedural Web Audio Engine (src/game/audio.ts)", () => {
     // Muted call after initialization still creates no new oscillators
     playSound("star_up", true, 0.9);
     expect(activeCtx!.oscillators.length).toBe(1);
+  });
+
+  it("allows a music-only mix and disconnects queued notes on mute", () => {
+    installMockAudioContext();
+    setAudioLevel("ambience", 0);
+    setAudioLevel("effects", 0);
+    setAudioLevel("music", 0.5);
+    playSound("click", false);
+    setAmbientAudio(true, false, 1);
+    updateLiftMotorAudio(1, 1, false, 1);
+    expect(activeCtx).toBeNull();
+    updateDiegeticSoundscape(BUSY_SOUNDSCAPE, false, false, 1, true);
+    const ctx = activeCtx!;
+    expect(ctx.oscillators.length).toBeGreaterThan(0);
+    expect(ctx.bufferSources).toHaveLength(0);
+    expect(ctx.gains[0].gain.value).toBe(0.5);
+    updateDiegeticSoundscape(BUSY_SOUNDSCAPE, false, true, 1, true);
+    expect(ctx.gains[0].disconnect).toHaveBeenCalledTimes(1);
+    updateDiegeticSoundscape(BUSY_SOUNDSCAPE, false, false, 1, true);
+    const resumed = ctx.oscillators.length;
+    stopDiegeticSoundscape();
+    updateDiegeticSoundscape(BUSY_SOUNDSCAPE, false, false, 1, true);
+    expect(ctx.oscillators.length).toBeGreaterThan(resumed);
+    const initial = ctx.oscillators.length;
+    setAudioLevel("music", 0);
+    updateDiegeticSoundscape(BUSY_SOUNDSCAPE, true, false, 1, true);
+    expect(ctx.oscillators).toHaveLength(initial);
+  });
+
+  it("persists the channel levels without trusting invalid storage values", () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal("window", { localStorage: {
+      getItem: (key: string) => saved.get(key),
+      setItem: (key: string, value: string) => saved.set(key, value),
+    } });
+    setAudioLevel("effects", 0.32);
+    setAudioLevel("music", -1);
+    resetAudioState();
+    expect(getAudioMix()).toMatchObject({ effects: 0.32, music: 0 });
+    saved.set("skytoon:audioMix", '{"effects":10,"ambience":-1,"music":"incorrect"}');
+    resetAudioState();
+    expect(getAudioMix()).toMatchObject({ effects: 1, ambience: 0 });
+    expect(getAudioMix().music).toBeGreaterThan(0);
   });
 
   it("scales peak gain linearly with the master volume argument", () => {

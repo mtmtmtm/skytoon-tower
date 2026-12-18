@@ -12,6 +12,7 @@ import type {
   RoomType,
   RushPhase,
   Season,
+  TechId,
   VipInspectionState,
 } from "./types";
 
@@ -852,6 +853,9 @@ export interface LiftDef {
   descZh: string;
 }
 
+export const LIFT_DOOR_CYCLE_SEC = 1.5;
+export const LIFT_DOOR_SLIDE_SEC = 0.25;
+
 export const LIFT_DEFS: Record<LiftType, LiftDef> = {
   standard: {
     type: "standard",
@@ -947,11 +951,11 @@ export const LIFT_UPGRADE_TIERS: Record<1 | 2 | 3, LiftUpgradeTier> = {
   },
 };
 
-export function getLiftUpgradedStats(type: LiftType, level: 1 | 2 | 3 = 1) {
+export function getLiftUpgradedStats(type: LiftType, level: 1 | 2 | 3 = 1, techs?: readonly TechId[]) {
   const base = LIFT_DEFS[type];
   const tier = LIFT_UPGRADE_TIERS[level] ?? LIFT_UPGRADE_TIERS[1];
   return {
-    capacity: base.carCapacity + tier.capacityBonus,
+    capacity: base.carCapacity + tier.capacityBonus + (techs?.includes("smart_dispatch") ? 2 : 0),
     speedFloorsPerSec: Math.round(base.speedFloorsPerSec * tier.speedMult * 10) / 10,
     dailyUpkeep: base.dailyUpkeep + tier.extraUpkeep,
     powerDrawKw: base.powerDrawKw + tier.extraPowerKw,
@@ -1132,23 +1136,23 @@ export function createInitialContracts(): ManagementContract[] {
     {
       id: "c-connected",
       titleEn: "Connected Tower Hub",
-      titleZh: "穩定電力網路",
-      descEn: "Reach 20+ active people with all rooms connected",
-      descZh: "在 20 人以上運作時維持 100% 供電滿足率",
+      titleZh: "暢通大樓",
+      descEn: "Keep all rooms connected with 20+ people for 2 game hours",
+      descZh: "連續 2 個遊戲小時維持所有房間連通，大樓內至少有 20 人",
       reward: 6000,
       progress: 0,
-      target: 20,
+      target: 120,
       completed: false,
     },
     {
       id: "smooth_logistics",
       titleEn: "Grade A Logistics",
       titleZh: "A 級垂直物流",
-      descEn: "Reach 82%+ Tower Efficiency Score (Grade A / S)",
-      descZh: "將大樓綜合效率評分提升至 82% 以上（A / S 級）",
+      descEn: "Serve 15 people today, then maintain 82% efficiency with 15+ people for 90 game minutes",
+      descZh: "當天疏運 15 人後，連續 90 個遊戲分鐘維持至少 82% 效率及 15 人在場",
       reward: 10000,
       progress: 0,
-      target: 82,
+      target: 90,
       completed: false,
     },
     {
@@ -1166,11 +1170,11 @@ export function createInitialContracts(): ManagementContract[] {
       id: "synergy_architect",
       titleEn: "2D Synergy Architect",
       titleZh: "平面動線大師",
-      descEn: "Achieve +10% avg room synergy bonus across 8+ tenant rooms",
-      descZh: "在 8 間以上租戶房間中達成平均 +10% 空間協同加成",
+      descEn: "Maintain +10% average synergy across 8+ tenant rooms for 1 game hour",
+      descZh: "讓至少 8 間租戶房間連續 1 個遊戲小時維持平均 10% 協同加成",
       reward: 18000,
       progress: 0,
-      target: 10,
+      target: 60,
       completed: false,
     },
   ];

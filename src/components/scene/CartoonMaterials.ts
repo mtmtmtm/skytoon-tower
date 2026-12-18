@@ -416,16 +416,16 @@ export function getCommercialWorkstations(innerW: number, innerD: number): Array
 
 export const CARTOON_PALETTE = {
   // Lush botanical lawn
-  grassLight: "#5fb873",
-  grassMid: "#4ea864",
-  grassDark: "#3b8c52",
+  grassLight: "#90ce8b",
+  grassMid: "#77c48a",
+  grassDark: "#4da481",
   // Sculpted diorama soil strata
   soilTop: "#b9825e",
   soilMid: "#8a6047",
   soilDeep: "#5a4a52",
   bedrock: "#334155",
   // Streetscape
-  asphalt: "#3a4150",
+  asphalt: "#64748b",
   sidewalk: "#e7e1d6",
   roadStripe: "#f5c542",
   crosswalk: "#f8f6f0",
@@ -450,8 +450,8 @@ export const CARTOON_PALETTE = {
   foliageA: "#4ea864",
   foliageB: "#3b8c52",
   foliageC: "#8cc79a",
-  // Sophisticated atmospheric city horizon tones (stone, mist-blue, warm limestone, slate)
-  cityPastel: ["#c9d3df", "#b4c4d6", "#d9d0c3", "#e6dccb", "#a7b9cc", "#cbd5e1"],
+  // A quieter, pastel version of the tower's teal, gold and berry accents.
+  cityPastel: ["#b8d5e5", "#b3d8cf", "#eed2bf", "#e9ddc0", "#ccc7e3", "#c7dfed"],
   // Sunlit architectural diorama additions
   travertine: "#f3ece0",
   travertineDeep: "#e2d6c2",
@@ -582,7 +582,7 @@ const SKY_KEYFRAMES: SkyKeyframe[] = [
     fog: "#cfe7f7",
     zenith: "#4f9fe6",
     horizon: "#d4ecfb",
-    ground: "#edf3f5",
+    ground: "#a8d9e8",
     cloud: "#ffffff",
     sunColor: "#fff6e0",
     sunIntensity: 2.0,
@@ -598,7 +598,7 @@ const SKY_KEYFRAMES: SkyKeyframe[] = [
     fog: "#c7e3f6",
     zenith: "#3b8be0",
     horizon: "#cbe8fb",
-    ground: "#f1f5f6",
+    ground: "#b0e2ef",
     cloud: "#ffffff",
     sunColor: "#fffdf5",
     sunIntensity: 2.2,

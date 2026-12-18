@@ -6,6 +6,8 @@ import { Edges } from "@react-three/drei";
 import * as THREE from "three";
 import {
   FLOOR_HEIGHT,
+  LIFT_DOOR_CYCLE_SEC,
+  LIFT_DOOR_SLIDE_SEC,
   TILE_SIZE,
   colToWorldX,
   floorToWorldY,
@@ -422,7 +424,9 @@ const LiftShaftMesh = React.memo(function LiftShaftMesh({
     if (carGroupRef.current) {
       carGroupRef.current.position.y = carY;
     }
-    const openProgress = car.doorTimer > 0 ? Math.min(1, car.doorTimer / 0.35) : 0;
+    const openProgress = THREE.MathUtils.clamp(
+      Math.min(car.doorTimer, LIFT_DOOR_CYCLE_SEC - car.doorTimer) / LIFT_DOOR_SLIDE_SEC, 0, 1,
+    );
     const slideOffset = openProgress * (carW * 0.26);
     if (leftDoorRef.current) {
       leftDoorRef.current.position.x = -carW * 0.23 - slideOffset;

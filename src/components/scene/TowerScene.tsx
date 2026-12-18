@@ -15,6 +15,7 @@ import {
 import type { CameraPreset, PlotBounds, Season, WeatherType } from "@/game/types";
 import { getMainEntranceLobby } from "@/game/simulation";
 import { stopDiegeticSoundscape, updateDiegeticSoundscape } from "@/game/audio";
+import { sampleTower } from "@/game/soundscape";
 import { useGameStore } from "@/store/useGameStore";
 import { getSkyPalette } from "./CartoonMaterials";
 import { EnvironmentBackdrop, getSunOrbPosition } from "./EnvironmentBackdrop";
@@ -181,7 +182,7 @@ function SceneAtmosphere() {
     heat: 0,
   });
 
-  useFrame((_, delta) => {
+  useFrame(({ controls }, delta) => {
     const state = useGameStore.getState();
     const sky = getSkyPalette(state.timeMinutes);
 
@@ -287,84 +288,21 @@ function SceneAtmosphere() {
     }
 
     // Throttled 4 Hz camera-responsive diegetic soundscape update
-    soundscapeAccumRef.current += Math.min(delta, 0.1);
-    if (soundscapeAccumRef.current >= 0.25) {
+    soundscapeAccumRef.current += delta;
+    if (soundscapeAccumRef.current >= 0.25 && document.visibilityState !== "hidden") {
       soundscapeAccumRef.current = 0;
-      const focusFloor = state.cutawayEnabled ? state.activeFloor : 0;
-      const footfallMap = state.metrics.floorFootfall ?? {};
-      let mallFootfall = footfallMap[focusFloor] ?? 0;
-      if (!state.cutawayEnabled) {
-        // Full-tower view: blend nearby floors so ground-floor lobby life still drives the bed
-        mallFootfall = Math.max(
-          mallFootfall,
-          footfallMap[0] ?? 0,
-          footfallMap[1] ?? 0,
-          footfallMap[-1] ?? 0,
-        );
-      }
-      let hasActiveStage = false;
-      let hasCafe = false;
-      let nearMetro = false;
-      let hasOffice = false;
-      let hasHotel = false;
-      for (let i = 0; i < state.rooms.length; i++) {
-        const r = state.rooms[i];
-        if (!r.connected) continue;
-        const floorDelta = Math.abs(r.floor - focusFloor);
-        const nearFocus = state.cutawayEnabled ? floorDelta <= 1 : floorDelta <= 3 || r.floor <= 2;
-        if (r.type === "stage" && nearFocus) hasActiveStage = true;
-        if ((r.type === "foodcourt" || r.type === "hotel_restaurant" || r.type === "mall") && nearFocus) {
-          hasCafe = true;
-        }
-        if (r.type === "metro" && focusFloor <= 0) nearMetro = true;
-        // Offices: nearby commercial desks, or any commercial tower when viewing full exterior
-        if (
-          r.type === "commercial" ||
-          r.type === "conference" ||
-          r.type === "security"
-        ) {
-          if (nearFocus || floorDelta <= 2 || !state.cutawayEnabled) hasOffice = true;
-        }
-        if (
-          (r.type === "hotel" ||
-            r.type === "hotel_single" ||
-            r.type === "hotel_counter" ||
-            r.type === "lobby") &&
-          nearFocus
-        ) {
-          hasHotel = true;
-        }
-      }
-      let walkers = 0;
-      let indoors = 0;
-      const people = state.people;
-      const sample = Math.min(people.length, 220);
-      for (let i = 0; i < sample; i++) {
-        const p = people[i];
-        const df = Math.abs(p.floor - focusFloor);
-        if (state.cutawayEnabled ? df > 1.25 : df > 4 && p.floor > 2) continue;
-        if (p.state === "walking" || p.state === "using_stairs" || p.state === "waiting_lift") walkers++;
-        if (p.state === "inside_room" || p.state === "walking" || p.state === "waiting_lift") indoors++;
-      }
+      const orbit = controls as ComponentRef<typeof OrbitControls> | null;
+      const distance = orbit?.getDistance() ?? camera.position.length();
+      // Normalize the telephoto presets and measure from the orbit target so
+      // switching to a higher floor doesn't make its sounds disappear.
+      const fov = camera instanceof THREE.PerspectiveCamera ? camera.fov : 35;
+      const camDist = distance * Math.tan(THREE.MathUtils.degToRad(fov / 2)) / Math.tan(THREE.MathUtils.degToRad(17.5));
       updateDiegeticSoundscape(
-        {
-          camDist: camera.position.length(),
-          focusFloor,
-          cutawayEnabled: state.cutawayEnabled,
-          weather: state.metrics.weather ?? "sunny",
-          hour: (state.timeMinutes % 1440) / 60,
-          mallFootfall,
-          hasActiveStage,
-          nearMetro,
-          hasCafe,
-          hasOffice,
-          hasHotel,
-          walkDensity: Math.min(1, walkers / 36),
-          indoorCrowd: Math.min(1, indoors / 48),
-        },
+        sampleTower(state, camDist),
         state.ambientEnabled && state.speed > 0,
         state.muted,
         state.masterVolume,
+        state.speed > 0,
       );
     }
   });
@@ -388,6 +326,7 @@ function SceneAtmosphere() {
         castShadow
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
+        shadow-radius={2}
         shadow-bias={-0.0006}
         shadow-normalBias={0.04}
         shadow-camera-near={5}
@@ -475,9 +414,13 @@ function CameraRig() {
     );
     const preset = CAMERA_PRESETS[cameraPreset] ?? CAMERA_PRESETS.iso_right;
     const fullHeight = (maxBuiltFloor + 1 - minBuiltFloor) * FLOOR_HEIGHT + 2.4;
+    // Leave space for the bottom dock when framing tall desktop landmarks.
+    const dockMargin = !cutawayEnabled && size.width >= 768
+      ? THREE.MathUtils.smoothstep(fullHeight, 14, 42) * Math.min(0.32, 230 / size.height)
+      : 0;
     const focusY = cutawayEnabled
       ? floorToWorldY(activeFloor) + 1.2
-      : floorToWorldY(minBuiltFloor) + fullHeight / 2;
+      : floorToWorldY(minBuiltFloor) + fullHeight * (0.5 - dockMargin * 0.22);
 
     const targetFovDeg = preset.fov;
     desiredFovRef.current = targetFovDeg;
@@ -496,7 +439,7 @@ function CameraRig() {
     } else if (cameraPreset === "front_2d") {
       // Exact flat 2D front elevation framing the full tower width & height cleanly
       const elevationHeight = cutawayEnabled ? FLOOR_HEIGHT * 3.5 : fullHeight + 2.5;
-      const distV = (elevationHeight / 2 + 1.8) / Math.tan(halfFovV);
+      const distV = (elevationHeight / 2 + 1.8) * (1 + dockMargin) / Math.tan(halfFovV);
       const distH = (TOWER_WIDTH / 2 + 3.2) / Math.tan(halfFovH);
       const dist = Math.max(distV, distH);
       desiredPosRef.current.set(frame.cx, focusY, frame.cz + dist);
@@ -505,7 +448,7 @@ function CameraRig() {
       const halfFov = Math.min(halfFovV, halfFovH);
       const radius = Math.hypot(TOWER_WIDTH, TOWER_DEPTH, cutawayEnabled ? FLOOR_HEIGHT : fullHeight) / 2;
       const offset = new THREE.Vector3(...preset.pos).sub(new THREE.Vector3(...preset.target));
-      offset.setLength(Math.max(offset.length(), (radius / Math.sin(halfFov)) * 1.04));
+      offset.setLength(Math.max(offset.length(), (radius / Math.sin(halfFov)) * (1.04 + dockMargin)));
       desiredPosRef.current.copy(offset).add(new THREE.Vector3(frame.cx, focusY, frame.cz));
       desiredTargetRef.current.set(preset.target[0] + frame.cx, focusY, preset.target[2] + frame.cz);
     }
@@ -1062,7 +1005,7 @@ export function TowerScene() {
       onPointerUp={handleRightPointerUp}
     >
       <Canvas
-        shadows={isCompactMobile ? false : "basic"}
+        shadows={isCompactMobile ? false : "percentage"}
         dpr={isCompactMobile ? [1, 1.25] : [1, 1.5]}
         camera={{
           position: CAMERA_PRESETS.iso_right.pos,

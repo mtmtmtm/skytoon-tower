@@ -6215,6 +6215,7 @@ function B1CarGatePortal({
  */
 function TowerStructureSlabs({
   rooms,
+  litRoomIds,
   lifts,
   maxBuiltFloor,
   activeFloor,
@@ -6225,6 +6226,7 @@ function TowerStructureSlabs({
   entranceRow,
 }: {
   rooms: RoomInstance[];
+  litRoomIds: ReadonlySet<string>;
   lifts: LiftShaft[];
   maxBuiltFloor: number;
   activeFloor: number;
@@ -6243,7 +6245,7 @@ function TowerStructureSlabs({
     }
   });
 
-  // Reflective sky-glass curtain wall: cool sky tint by day, warm amber interior glow at dusk/night.
+  // Unoccupied bays and outdoor rails reflect the sky even after sunset.
   const glassMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
@@ -6258,16 +6260,20 @@ function TowerStructureSlabs({
       }),
     [],
   );
+  const occupiedGlass = useMemo(() => glassMat.clone(), [glassMat]);
   useEffect(() => {
-    glassMat.color.set(nightGlow > 0.4 ? "#f6d9a2" : "#60a5fa");
-    glassMat.emissiveIntensity = nightGlow * 0.52;
-    glassMat.opacity = 0.13 + nightGlow * 0.11;
-  }, [glassMat, nightGlow]);
+    glassMat.color.set(nightGlow > 0.4 ? "#334b78" : "#60a5fa");
+    glassMat.opacity = 0.13 + nightGlow * 0.24;
+    occupiedGlass.color.set("#ffe9b0");
+    occupiedGlass.emissiveIntensity = nightGlow * 1.1;
+    occupiedGlass.opacity = 0.13 + nightGlow * 0.32;
+  }, [glassMat, occupiedGlass, nightGlow]);
   useEffect(
     () => () => {
       glassMat.dispose();
+      occupiedGlass.dispose();
     },
-    [glassMat],
+    [glassMat, occupiedGlass],
   );
 
   const frame = getPlotFrame(plotBounds);
@@ -6288,6 +6294,7 @@ function TowerStructureSlabs({
     kneeWalls,
     headRails,
     glassPanes,
+    paneOwners,
     cornerColumns,
     roofCaps,
     roofTrims,
@@ -6300,6 +6307,7 @@ function TowerStructureSlabs({
     const kw: BoxSpec[] = [];
     const hr: BoxSpec[] = [];
     const gl: BoxSpec[] = [];
+    const owners: string[] = [];
     const cc: BoxSpec[] = [];
     const rc: BoxSpec[] = [];
     const rt: BoxSpec[] = [];
@@ -6312,6 +6320,7 @@ function TowerStructureSlabs({
         kneeWalls: kw,
         headRails: hr,
         glassPanes: gl,
+        paneOwners: owners,
         cornerColumns: cc,
         roofCaps: rc,
         roofTrims: rt,
@@ -6321,6 +6330,7 @@ function TowerStructureSlabs({
     }
 
     const occByFloor = new Map<number, Set<string>>();
+    const ownerByTile = new Map<string, string>();
     const openAirByFloor = new Map<number, Set<string>>();
     const roofExemptByFloor = new Map<number, Set<string>>();
     const doorEdges = new Set<string>();
@@ -6342,6 +6352,7 @@ function TowerStructureSlabs({
           for (let dr = 0; dr < r.depth; dr++) {
             const k = `${r.col + dc},${r.row + dr}`;
             addToSet(occByFloor, f, k);
+            ownerByTile.set(`${f}:${k}`, r.id);
             if (r.type === "garden" || r.type === "helipad") {
               addToSet(openAirByFloor, f, k);
               addToSet(roofExemptByFloor, f, k);
@@ -6432,6 +6443,7 @@ function TowerStructureSlabs({
 
           if (tileOpenAir) {
             // Open-air Sky Garden or Helipad boundary: sleek low glass terrace balustrade + champagne rail
+            owners.push("");
             gl.push([ex, baseY + 0.28, ez, horiz ? TILE_SIZE - 0.04 : 0.04, 0.44, horiz ? 0.04 : TILE_SIZE - 0.04]);
             hr.push([ex, baseY + 0.52, ez, horiz ? span : 0.09, 0.05, horiz ? 0.09 : span]);
           } else if (!cutawayEnabled && f === 0) {
@@ -6459,6 +6471,7 @@ function TowerStructureSlabs({
             ml.push([ex, baseY + solidH * 0.55, ez, 0.07, solidH * 0.7, 0.07]);
           } else {
             // TRUE BUILDING BOUNDARY FOR FLOOR f -> ALWAYS HAS PANORAMIC WINDOWS!
+            owners.push(ownerByTile.get(`${f}:${k}`) ?? "");
             kw.push([ex, baseY + kneeH / 2, ez, horiz ? span : 0.12, kneeH, horiz ? 0.12 : span]);
             gl.push([
               ex,
@@ -6539,6 +6552,7 @@ function TowerStructureSlabs({
       kneeWalls: kw,
       headRails: hr,
       glassPanes: gl,
+      paneOwners: owners,
       cornerColumns: cc,
       roofCaps: rc,
       roofTrims: rt,
@@ -6546,6 +6560,18 @@ function TowerStructureSlabs({
       spirePos: spire,
     };
   }, [rooms, lifts, isBasementCut, cutawayEnabled, topFloor, entranceCol, entranceRow]);
+
+  // Only rebatch if the lights on a visible facade actually changed. Interior
+  // activity must not cause the structural window geometry to be rebuilt.
+  const lightMask = litRoomIds.size
+    ? paneOwners.map((id) => litRoomIds.has(id) ? "1" : "0").join("")
+    : "";
+  const panes = useMemo(() => {
+    const warm: BoxSpec[] = [];
+    const cool: BoxSpec[] = [];
+    glassPanes.forEach((box, i) => (lightMask[i] === "1" ? warm : cool).push(box));
+    return { warm, cool };
+  }, [glassPanes, lightMask]);
 
   const travertine = getTexturedSurfaceMaterial(CARTOON_PALETTE.travertine, "travertine");
   const basementConcrete = getTexturedSurfaceMaterial("#6b7380", "concrete");
@@ -6612,7 +6638,8 @@ function TowerStructureSlabs({
       <InstancedBoxes boxes={headRails} material={TITANIUM_MAT} />
       <InstancedBoxes boxes={mullions} material={CHAMPAGNE_MAT} />
       <InstancedBoxes boxes={cornerColumns} material={TITANIUM_MAT} receiveShadow />
-      <InstancedBoxes boxes={glassPanes} material={glassMat} />
+      <InstancedBoxes boxes={panes.cool} material={glassMat} />
+      <InstancedBoxes boxes={panes.warm} material={occupiedGlass} />
       <InstancedBoxes boxes={roofCaps} material={travertine} receiveShadow />
       <InstancedBoxes boxes={roofTrims} material={CHAMPAGNE_MAT} />
       <InstancedBoxes boxes={roofGlows} material={roofGlowMat} />
@@ -6646,14 +6673,23 @@ function TowerStructureSlabs({
         </mesh>
       </group>
 
-      {/* Cantilevered glass-and-gold entrance canopy */}
+      {/* A striped turquoise awning is visible from either isometric angle. */}
       {(!cutawayEnabled || activeFloor >= 1) && (
         <group position={[entranceWorldX, FLOOR_HEIGHT - 0.1, entranceWorldZ + 0.04]}>
-          <mesh position={[0, 0, 0.72]} material={ENTRANCE_GLASS_MAT}>
-            <boxGeometry args={[TILE_SIZE * 2.1, 0.05, 1.36]} />
+          <mesh castShadow position={[0, 0, 0.72]} material={getToonMaterial("#007f88")}>
+            <boxGeometry args={[TILE_SIZE * 2.1, 0.11, 1.36]} />
           </mesh>
-          <mesh position={[0, 0, 1.4]} material={CHAMPAGNE_MAT}>
-            <boxGeometry args={[TILE_SIZE * 2.14, 0.12, 0.06]} />
+          {[-1.5, -0.5, 0.5, 1.5].map((stripe) => (
+            <mesh
+              key={stripe}
+              geometry={UNIT_BOX_GEOM}
+              position={[stripe * 0.98, 0.06, 0.72]}
+              scale={[0.4, 0.025, 1.36]}
+              material={getToonMaterial("#fcf0cb")}
+            />
+          ))}
+          <mesh position={[0, -0.05, 1.4]} material={CHAMPAGNE_MAT}>
+            <boxGeometry args={[TILE_SIZE * 2.14, 0.22, 0.06]} />
           </mesh>
           {[-1, 1].map((side) => (
             <mesh key={`edge-${side}`} position={[side * TILE_SIZE * 1.05, 0, 0.7]} material={CHAMPAGNE_MAT}>
@@ -6662,8 +6698,8 @@ function TowerStructureSlabs({
           ))}
           <mesh
             geometry={UNIT_BOX_GEOM}
-            position={[0, -0.05, 1.26]}
-            scale={[TILE_SIZE * 1.85, 0.025, 0.05]}
+            position={[0, -0.12, 1.44]}
+            scale={[TILE_SIZE * 2.1, 0.065, 0.05]}
             material={getGlowMat("#fff7e0", "#fcd38d", 0.7 + nightGlow * 1.4)}
           />
         </group>
@@ -6720,9 +6756,11 @@ function FloorSlab({
   const holesKey = holes.sort().join(";");
   const { minCol, maxCol, minRow, maxRow } = plotBounds;
 
-  // Above-ground floors (0F+): emit instanced structural slab tiles ONLY under built rooms on this floor!
-  const aboveGroundBoxes = useMemo(() => {
-    if (floor < 0) return [] as BoxSpec[];
+  // Unbuilt ground lots cover the basement while retaining real shaft and ramp openings.
+  const { aboveGroundBoxes, lawn } = useMemo(() => {
+    const boxes: BoxSpec[] = [];
+    const lawn: BoxSpec[] = [];
+    if (floor < 0) return { aboveGroundBoxes: boxes, lawn };
     const voidSet = new Set<string>();
     for (const shaft of lifts) {
       if (shaft.minFloor <= floor && shaft.maxFloor >= floor) {
@@ -6757,13 +6795,22 @@ function FloorSlab({
       }
     }
     const y = floorToWorldY(floor) - 0.05;
-    const boxes: BoxSpec[] = [];
     for (const k of builtSet) {
       const [c, r] = k.split(",").map(Number);
       boxes.push([colToWorldX(c), y, rowToWorldZ(r), TILE_SIZE + 0.02, 0.1, TILE_SIZE + 0.02]);
     }
-    return boxes;
-  }, [floor, lifts, rooms]);
+    if (floor === 0) {
+      for (let c = minCol; c <= maxCol; c++) {
+        for (let r = minRow; r <= maxRow; r++) {
+          const key = `${c},${r}`;
+          if (!builtSet.has(key) && !voidSet.has(key)) {
+            lawn.push([colToWorldX(c), y - 0.01, rowToWorldZ(r), TILE_SIZE, 0.1, TILE_SIZE]);
+          }
+        }
+      }
+    }
+    return { aboveGroundBoxes: boxes, lawn };
+  }, [floor, lifts, rooms, minCol, maxCol, minRow, maxRow]);
 
   // Basement floors (B1/B2): full excavated concrete slab with real lift/ramp/metro cutouts
   const basementGeometry = useMemo(() => {
@@ -6800,11 +6847,18 @@ function FloorSlab({
 
   if (floor >= 0) {
     return (
-      <InstancedBoxes
-        boxes={aboveGroundBoxes}
-        receiveShadow
-        material={getTexturedSurfaceMaterial(floor === activeFloor ? "#efe9df" : "#d9d2c5", "travertine", 0.4)}
-      />
+      <>
+        <InstancedBoxes
+          boxes={aboveGroundBoxes}
+          receiveShadow
+          material={getTexturedSurfaceMaterial(floor === activeFloor ? "#efe9df" : "#d9d2c5", "travertine", 0.4)}
+        />
+        <InstancedBoxes
+          boxes={lawn}
+          receiveShadow
+          material={getTexturedSurfaceMaterial(CARTOON_PALETTE.grassMid, "grass")}
+        />
+      </>
     );
   }
 
@@ -7323,6 +7377,8 @@ export function RoomModels() {
     return map;
   }, [structRooms]);
 
+  // Collect from live occupants, never from the cached structural snapshot.
+  const litRoomIds = new Set<string>();
   return (
     <group>
       {/* RCT-style corridor litter (swept away by Cleaners) */}
@@ -7361,6 +7417,10 @@ export function RoomModels() {
       {visibleRooms.map((room) => {
         const attract = overlayMode === "zones" ? getAttractiveness(room) : null;
         const sched = getRoomLightSchedule(room, dayMinute, nightGlow, weather);
+        if (nightGlow > 0 && sched.glow > 0 && !sched.sleeping && room.connected &&
+            !room.vacant && room.occupants > 0) {
+          litRoomIds.add(room.id);
+        }
         const isLease = room.type === "mall" || room.type === "foodcourt" || room.type === "commercial";
         const lifeStage: "movein" | "thriving" | null =
           room.vacant
@@ -7412,6 +7472,7 @@ export function RoomModels() {
 
       <TowerStructureSlabs
         rooms={structRooms}
+        litRoomIds={litRoomIds}
         lifts={structLifts}
         maxBuiltFloor={maxBuiltFloor}
         activeFloor={activeFloor}

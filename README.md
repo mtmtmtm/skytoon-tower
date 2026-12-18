@@ -17,7 +17,9 @@ Design, expand, and optimize a bustling miniature skyscraper from underground ba
 - **Comic Ink Outlines & Full-Tower Glass Facade**: Stylized toon outlines and a reflective full-tower glass curtain wall when viewing the whole skyscraper, paired with crisp interior cutaway slicing (`C`).
 - **Clickable Commuter Inspector**: Click any 3D commuter or VIP directly in the scene to inspect their role, destination, stress, wait time, and active route.
 - **Multi-Slot Saves, Auto-Save & Share Codes**: Manage 3 manual slots (`slot-1`–`slot-3`) plus 60-second automatic `autosave`, export/import JSON tower share codes, migrate legacy v2/v3 saves automatically, and recover safely from WebGL errors via the built-in 3D Scene Error Boundary.
-- **Audio Mixer & Ambient Tower Hum**: Procedural Web Audio SFX (including a regal VIP fanfare) plus a toggleable low-pass filtered tower breeze ambient hum and master volume control.
+- **Audio controls** let you adjust master volume, music, ambience and effects. Music changes with the time of day. Occupied offices, walking pedestrians, shoppers, parking traffic and moving lifts drive the soundscape. Click or tap the game to start audio.
+- **Cloud recovery** loads the newest save for a signed-in player using durable storage. If recovery fails or another tab updates the autosave, open **Saves → Cloud** to load the latest tower or save your current work in a separate slot. The current tab also keeps a backup before sign-in or checkout.
+- **Traffic contracts** track continuous performance in game minutes. Keep all rooms connected for two hours with 20 people, or serve 15 visitors and then maintain 82% efficiency with at least 15 people for 90 minutes.
 
 ---
 
@@ -38,7 +40,7 @@ Design, expand, and optimize a bustling miniature skyscraper from underground ba
   - **Blueprints & Fast Authoring**: Rotate rooms (`R`), Clone an entire 10×10 floor up one story (`Clone ↑`), Undo (`Ctrl+Z`), and jump straight to jammed lifts (`B`).
   - **Live Telemetry & Management Contracts**: Track **Tower Efficiency Grade (`S`–`D`)**, live `pax/h` throughput, 24h Wait & Throughput sparklines, and bonus-paying Engineering Management Contracts.
 - **Physical FIFO Lift Queues & Full-Car Capacity**
-  - Crowds form spaced **FIFO lineups** outside lift doors; when a car hits `10/10` (`FULL`), overflow riders wait visibly in line and board first on the next trip.
+  - Passengers queue at a connected landing, then walk to their assigned door. Neighbouring cars can help when both stops connect to the route. A standard car starts with 10 seats and reaches 20 with both upgrades and Smart Dispatch.
 - **Bilingual UI (`EN` / `繁體中文`) & Zero-Dependency Web Audio**
   - One-click language switching across the HUD, modals, tooltips, inspector, and notifications.
 

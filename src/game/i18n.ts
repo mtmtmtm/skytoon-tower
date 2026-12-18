@@ -358,7 +358,7 @@ const DICT = {
     // v3.0 TopBar Audio Popover, VIP & Dashboard
     audioSettings: "Audio Controls",
     masterVolumeLabel: "Master Volume",
-    ambientHumLabel: "Tower Atmosphere (crowd / music)",
+    ambientHumLabel: "Tower ambience",
     callVipBtn: "Call VIP Inspector",
     vipInspectingPill: "VIP Inspecting!",
     vipInspectingHint: "Click to inspect the VIP Inspector",
@@ -1012,7 +1012,7 @@ const DICT = {
     // v3.0 TopBar Audio Popover, VIP & Dashboard
     audioSettings: "音效控制",
     masterVolumeLabel: "主音量",
-    ambientHumLabel: "大樓氛圍音效（人聲／音樂）",
+    ambientHumLabel: "大樓環境聲",
     callVipBtn: "邀請 VIP 評審",
     vipInspectingPill: "VIP 評鑑中！",
     vipInspectingHint: "點擊追蹤並檢視 VIP 評審員",

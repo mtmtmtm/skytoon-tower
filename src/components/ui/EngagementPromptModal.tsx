@@ -8,6 +8,7 @@ import {
   readLocalHasTipped,
 } from "@/lib/engagementPrompt";
 import { useAuthStore } from "@/store/useAuthStore";
+import { rememberGuestTower } from "@/lib/guestTower";
 import { useGameStore } from "@/store/useGameStore";
 
 function dismissEngagement() {
@@ -21,13 +22,14 @@ function dismissEngagement() {
 
 export function EngagementPromptModal() {
   const open = useAuthStore((s) => s.showEngagementPrompt);
+  const ready = useAuthStore(s => !s.loading && s.supporterStatusKnown);
   const user = useAuthStore((s) => s.user);
   const hasTippedAccount = useAuthStore((s) => s.hasTipped);
   const authConfigured = useAuthStore((s) => s.authConfigured);
   const setShowCoffeeModal = useAuthStore((s) => s.setShowCoffeeModal);
   const language = useGameStore((s) => s.language);
 
-  if (!open) return null;
+  if (!open || !ready) return null;
 
   const decision = decideEngagementPrompt({
     playMs: Number.MAX_SAFE_INTEGER,
@@ -36,10 +38,7 @@ export function EngagementPromptModal() {
     hasTipped: hasTippedAccount || readLocalHasTipped(),
   });
 
-  if (!decision.show) {
-    dismissEngagement();
-    return null;
-  }
+  if (!decision.show) return null;
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[2px]">
@@ -88,7 +87,10 @@ export function EngagementPromptModal() {
               {authConfigured ? (
                 <a
                   href="/api/auth/google"
-                  onClick={dismissEngagement}
+                  onClick={event => {
+                    rememberGuestTower(event);
+                    if (!event.defaultPrevented) dismissEngagement();
+                  }}
                   className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-3 py-2.5 text-sm font-medium text-white hover:bg-slate-800"
                 >
                   <LogIn className="h-4 w-4" />

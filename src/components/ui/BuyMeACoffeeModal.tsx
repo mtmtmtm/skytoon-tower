@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Coffee, ExternalLink, Heart, Loader2, Sparkles, X } from "lucide-react";
 import { t } from "@/game/i18n";
 import { writeLocalHasTipped } from "@/lib/engagementPrompt";
+import { readGuestTower, rememberGuestTower } from "@/lib/guestTower";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useGameStore } from "@/store/useGameStore";
 
@@ -60,21 +61,27 @@ export function BuyMeACoffeeModal() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("coffee") !== "thanks") return;
-
-    setClickedSupport(true);
-    setOpen(true);
-    writeLocalHasTipped();
-    useAuthStore.getState().setHasTipped(true);
+    const coffee = params.get("coffee");
+    if (coffee !== "thanks" && coffee !== "cancel") return;
+    const backup = readGuestTower();
+    if (backup && !params.has("visit")) useGameStore.getState().importTowerJson(backup);
+    if (coffee === "thanks") setOpen(true);
 
     const sessionId = params.get("session_id");
-    if (sessionId) {
+    if (coffee === "thanks" && sessionId) {
       void fetch("/api/tips/ack", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId }),
+      }).then(async response => {
+        if (!response.ok || !(await response.json()).tipped) throw new Error();
+        writeLocalHasTipped();
+        useAuthStore.getState().setHasTipped(true);
+        setClickedSupport(true);
       }).catch(() => {
-        // Local tip flag already set; server ack is best-effort.
+        setError(useGameStore.getState().language === "zh"
+          ? "暫時未能確認付款。請先查看收據，切勿重複付款。"
+          : "Payment confirmation is unavailable. Check your receipt before trying again.");
       });
     }
 
@@ -107,8 +114,7 @@ export function BuyMeACoffeeModal() {
         );
         return;
       }
-      setClickedSupport(true);
-      window.location.assign(data.url);
+      if (rememberGuestTower()) window.location.assign(data.url);
     } catch {
       setError(
         language === "zh"

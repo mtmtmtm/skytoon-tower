@@ -28,6 +28,7 @@ import { formatMoney, t } from "@/game/i18n";
 import { deleteTowerSlot, listSaveSlots, SAVE_SLOTS } from "@/game/storage";
 import type { Language, SaveSlotMeta } from "@/game/types";
 import { useAuthStore } from "@/store/useAuthStore";
+import { readGuestTower, rememberGuestTower } from "@/lib/guestTower";
 import { useGameStore } from "@/store/useGameStore";
 
 function GoogleGMark({ className = "w-4 h-4" }: { className?: string }) {
@@ -101,6 +102,8 @@ function SaveLoadModalBody() {
   const storageBackend = useAuthStore((s) => s.storageBackend);
   const cloudSlots = useAuthStore((s) => s.cloudSlots);
   const cloudBusy = useAuthStore((s) => s.cloudBusy);
+  const cloudPaused = useAuthStore(s => s.storageBackend === "upstash_kv" && s.autosaveRevision === undefined);
+  const [guestTower] = useState(readGuestTower);
   const cloudError = useAuthStore((s) => s.cloudError);
   const preferredSaveTab = useAuthStore((s) => s.preferredSaveTab);
   const setPreferredSaveTab = useAuthStore((s) => s.setPreferredSaveTab);
@@ -225,15 +228,7 @@ function SaveLoadModalBody() {
   };
 
   const handleLoadCloudSlot = async (slotId: string) => {
-    const json = await loadFromCloud(slotId);
-    if (!json) {
-      setStatusBanner({
-        kind: "error",
-        text: useAuthStore.getState().cloudError || t(language, "importError"),
-      });
-      return;
-    }
-    const ok = importTowerJson(json);
+    const ok = await loadFromCloud(slotId);
     if (ok) {
       setStatusBanner({ kind: "success", text: t(language, "cloudLoadedToast") });
       setShowSaveModal(false);
@@ -367,9 +362,6 @@ function SaveLoadModalBody() {
                 setActiveTab("cloud");
                 setPreferredSaveTab("cloud");
                 setStatusBanner(null);
-                if (authUser) {
-                  void refreshCloudSlots();
-                }
               }}
               className={`rounded-xl px-3.5 py-1.5 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                 activeTab === "cloud"
@@ -433,6 +425,17 @@ function SaveLoadModalBody() {
         <div className="p-5 overflow-y-auto space-y-3 text-xs text-slate-800">
           {activeTab === "slots" ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {guestTower && (
+                <button
+                  type="button"
+                  className="col-span-full rounded-xl bg-sky-50 p-3 font-bold text-sky-900 hover:bg-sky-100"
+                  onClick={() => {
+                    if (importTowerJson(guestTower)) setShowSaveModal(false);
+                  }}
+                >
+                  {language === "zh" ? "載入登入或付款前的大樓（此分頁）" : "Load tower from before sign-in or checkout (this tab)"}
+                </button>
+              )}
               {SAVE_SLOTS.map((slotId) => {
                 const meta = metaBySlot.get(slotId);
                 const isAutosave = slotId === "autosave";
@@ -583,6 +586,7 @@ function SaveLoadModalBody() {
                     <div className="flex flex-col items-center gap-2">
                       <a
                         href="/api/auth/google"
+                        onClick={rememberGuestTower}
                         className="toon-btn inline-flex items-center justify-center gap-2.5 rounded-2xl bg-white hover:bg-slate-50 border-2 border-slate-900/15 px-5 py-2.5 text-sm font-extrabold text-slate-900 shadow-sm cursor-pointer"
                       >
                         <GoogleGMark className="w-4 h-4 shrink-0" />
@@ -670,6 +674,21 @@ function SaveLoadModalBody() {
                     </div>
                   </div>
 
+                  {cloudPaused && !cloudBusy && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-amber-50 p-3 font-bold text-amber-950">
+                      {language === "zh" ? "已暫停自動儲存。請載入雲端存檔，或另存至其他欄位。" :
+                        "Autosave paused. Load a cloud save or keep your work in a separate slot."}
+                      <button
+                        type="button"
+                        className="shrink-0 rounded-lg bg-white px-3 py-2 shadow-sm"
+                        onClick={async () => {
+                          if (await useAuthStore.getState().restoreLatestCloudTower()) setShowSaveModal(false);
+                        }}
+                      >
+                        {language === "zh" ? "載入最新存檔" : "Load latest"}
+                      </button>
+                    </div>
+                  )}
                   {cloudError && (
                     <div className="rounded-xl border border-rose-500/25 bg-rose-50/90 px-3 py-2 text-[11px] font-bold text-rose-800 flex items-center gap-2">
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
@@ -765,7 +784,7 @@ function SaveLoadModalBody() {
                           <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-slate-900/8">
                             <button
                               type="button"
-                              disabled={cloudBusy}
+                              disabled={cloudBusy || (isAutosave && cloudPaused)}
                               onClick={() => void handleSaveCloudSlot(slotId)}
                               className="toon-btn rounded-xl py-1.5 px-2 bg-gradient-to-b from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-white font-bold text-[11px] flex items-center justify-center gap-1 shadow-xs cursor-pointer disabled:opacity-60"
                             >

@@ -126,27 +126,15 @@ export async function listCloudSaves(userSub: string): Promise<SaveSlotMeta[]> {
       | string[]
       | Record<string, string>
       | null;
-    const records: CloudSaveRecord[] = [];
-    if (Array.isArray(raw)) {
-      for (let i = 0; i + 1 < raw.length; i += 2) {
-        try {
-          const parsed = JSON.parse(raw[i + 1]) as CloudSaveRecord;
-          if (parsed?.meta) records.push(parsed);
-        } catch {
-          // Skip malformed entries
-        }
-      }
-    } else if (raw && typeof raw === "object") {
-      for (const val of Object.values(raw)) {
-        try {
-          const parsed = JSON.parse(val) as CloudSaveRecord;
-          if (parsed?.meta) records.push(parsed);
-        } catch {
-          // Skip
-        }
-      }
+    if (!raw || typeof raw !== "object" || (Array.isArray(raw) && raw.length % 2)) {
+      throw new Error("Invalid cloud slot list");
     }
-    return records.map((r) => r.meta).sort((a, b) => b.savedAt - a.savedAt);
+    const values = Array.isArray(raw) ? raw.filter((_, i) => i % 2) : Object.values(raw);
+    return values.map(value => {
+      const { meta } = JSON.parse(value) as CloudSaveRecord;
+      if (!meta?.slotId || !Number.isSafeInteger(meta.savedAt)) throw new Error("Invalid cloud record");
+      return meta;
+    }).sort((a, b) => b.savedAt - a.savedAt);
   }
 
   const map = await readLocalUserMap(userSub);
@@ -178,7 +166,8 @@ export async function putCloudSave(
   slotId: string,
   rawJson: string,
   name?: string,
-): Promise<{ ok: true; meta: SaveSlotMeta } | { ok: false; error: string }> {
+  expectedSavedAt?: number | null,
+): Promise<{ ok: true; meta: SaveSlotMeta } | { ok: false; error: string; conflict?: boolean }> {
   if (!isValidSlotId(slotId)) {
     return { ok: false, error: "Invalid slot ID." };
   }
@@ -190,13 +179,20 @@ export async function putCloudSave(
     return { ok: false, error: "Invalid or corrupted tower save payload." };
   }
 
-  const existing = await listCloudSaves(userSub);
-  const alreadyExists = existing.some((m) => m.slotId === slotId);
-  if (!alreadyExists && existing.length >= MAX_SLOTS_PER_USER) {
-    return { ok: false, error: `Maximum ${MAX_SLOTS_PER_USER} cloud slots reached.` };
-  }
+  const conflict = {
+    ok: false as const,
+    conflict: true,
+    error: "This cloud save changed. Load it again or save your tower in another slot.",
+  };
+  const kv = getKvConfig();
+  // A missing revision on an old client must never replace an existing autosave.
+  if (kv && slotId === "autosave" && expectedSavedAt === undefined) return conflict;
+  const full = { ok: false as const, error: `Maximum ${MAX_SLOTS_PER_USER} cloud slots reached.` };
+  const previous = expectedSavedAt === undefined
+    ? (await getCloudSave(userSub, slotId))?.meta.savedAt ?? null
+    : expectedSavedAt;
 
-  const now = Date.now();
+  const now = Math.max(Date.now(), (previous ?? 0) + 1);
   const stamped: SerializedTowerState = {
     ...validated,
     savedAt: now,
@@ -205,10 +201,25 @@ export async function putCloudSave(
   const meta = buildMeta(slotId, stamped.name, stamped);
   const record: CloudSaveRecord = { slotId, meta, data: stamped };
 
-  if (getKvConfig()) {
-    await kvCommand(["HSET", kvHashKey(userSub), slotId, JSON.stringify(record)]);
+  if (kv) {
+    // Check and write in one command so a stale tab cannot win a race.
+    const written = await kvCommand([
+      "EVAL",
+      `local current = redis.call('HGET', KEYS[1], ARGV[1])
+       if current then
+         if cjson.decode(current).meta.savedAt ~= tonumber(ARGV[2]) then return 0 end
+       elseif ARGV[2] ~= '' then return 0
+       elseif redis.call('HLEN', KEYS[1]) >= tonumber(ARGV[4]) then return -1 end
+       redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
+       return 1`,
+      1, kvHashKey(userSub), slotId, previous ?? "", JSON.stringify(record), MAX_SLOTS_PER_USER,
+    ]);
+    if (written === -1) return full;
+    if (written !== 1) return conflict;
   } else {
     const map = await readLocalUserMap(userSub);
+    if ((map[slotId]?.meta.savedAt ?? null) !== previous) return conflict;
+    if (previous === null && Object.keys(map).length >= MAX_SLOTS_PER_USER) return full;
     map[slotId] = record;
     await writeLocalUserMap(userSub, map);
   }

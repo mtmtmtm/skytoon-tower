@@ -241,7 +241,7 @@ interface CrowdSimCache {
   rooms: RoomInstance[] | null;
   lifts: LiftShaft[] | null;
   roomSlots: Map<string, RoomActivitySlot>;
-  passengerSeats: Map<string, { col: number; row: number }>;
+  passengerSeats: Map<string, { col: number; row: number; shaft: LiftShaft }>;
   shaftFacing: Map<string, LiftShaft["doorFacing"]>;
   pairBuddy: Map<string, string>;
   pairFirst: Map<string, string>;
@@ -993,7 +993,7 @@ export function AgentsRenderer() {
     [setSelected],
   );
 
-  useFrame(({ clock }, delta) => {
+  useFrame(({ clock, camera }, delta) => {
     const torsoMesh = torsoMeshRef.current;
     const shoulderMesh = shoulderMeshRef.current;
     const headMesh = headMeshRef.current;
@@ -1059,13 +1059,14 @@ export function AgentsRenderer() {
       for (let i = 0; i < lifts.length; i++) {
         const shaft = lifts[i];
         cache.shaftFacing.set(shaft.id, shaft.doorFacing);
-        const columns = shaft.car.capacity > 6 ? 4 : 3;
+        const columns = Math.ceil(Math.sqrt(shaft.car.capacity));
         const rows = Math.ceil(shaft.car.capacity / columns);
         const ids = shaft.car.passengerIds;
         for (let idx = 0; idx < ids.length; idx++) {
           cache.passengerSeats.set(ids[idx], {
-            col: ((idx % columns) - (columns - 1) / 2) * 0.17,
-            row: (Math.floor(idx / columns) - (rows - 1) / 2) * 0.2,
+            shaft,
+            col: ((idx % columns) - (columns - 1) / 2) * Math.min(0.2, 0.8 / columns),
+            row: (Math.floor(idx / columns) - (rows - 1) / 2) * Math.min(0.2, 0.8 / rows),
           });
         }
       }
@@ -1147,6 +1148,8 @@ export function AgentsRenderer() {
     let bubbleEntryCount = 0;
     let candidateCount = 0;
     const selectedPersonId = selected?.kind === "person" ? selected.id : null;
+    // Enlarge commuters in distant views without making them outgrow their seats.
+    const travelScale = 1 + clampNum((camera.position.length() - 18) * 0.006, 0, 0.2);
 
     for (let i = 0; i < people.length && instanceIdx < MAX_CROWD_INSTANCES; i++) {
       const p = people[i];
@@ -1188,7 +1191,8 @@ export function AgentsRenderer() {
         visMap.set(p.id, vis);
       }
       vis.lastFrame = frameId;
-      vis.bodyScale = p.bodyScale ?? 1;
+      const inTightSpace = p.state === "inside_room" || p.state === "riding_lift";
+      vis.bodyScale = (p.bodyScale ?? 1) * (inTightSpace ? 1 : travelScale);
       if (vis.speedFactor === undefined) vis.speedFactor = 0;
 
       const slot = p.state === "inside_room" ? cache.roomSlots.get(p.id) : undefined;
@@ -1247,8 +1251,12 @@ export function AgentsRenderer() {
         if (vis.speedFactor < 0.001) vis.speedFactor = 0;
       } else {
         const seatOffset = cache.passengerSeats.get(p.id);
-        const targetX = colToWorldX(p.col + (seatOffset?.col ?? 0));
-        const targetZ = rowToWorldZ(p.row + (seatOffset?.row ?? 0));
+        // Walk through the centre of the doors before spreading out inside the car.
+        const seatedFraction = seatOffset?.shaft.car.state === "doors_open"
+          ? clampNum(1 - Math.hypot(p.col - seatOffset.shaft.col, p.row - seatOffset.shaft.row), 0, 1)
+          : 1;
+        const targetX = colToWorldX(p.col + (seatOffset?.col ?? 0) * seatedFraction);
+        const targetZ = rowToWorldZ(p.row + (seatOffset?.row ?? 0) * seatedFraction);
         const baseY = floorToWorldY(p.floor) + (p.state === "riding_lift" ? 0.21 : 0.12);
 
         const jumpDist = Math.hypot(targetX - vis.x, targetZ - vis.z);

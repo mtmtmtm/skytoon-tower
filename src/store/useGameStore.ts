@@ -31,6 +31,7 @@ import {
   computeRoute,
   doesLiftServeFloor,
   getLiftDoorCell,
+  getNextQueueStep,
   getSkyLobbyFloors,
   getWalkableCells,
   roomContains,
@@ -204,13 +205,13 @@ function reconcile(
 ) {
   const lifts = assignLiftBanks(
     rawLifts.map((l) => {
-      const upgraded = getLiftUpgradedStats(l.type, l.upgradeLevel ?? 1);
+      const upgraded = getLiftUpgradedStats(l.type, l.upgradeLevel, state.unlockedTechs);
       return {
         ...l,
         speedFloorsPerSec: upgraded.speedFloorsPerSec,
         car: {
           ...l.car,
-          capacity: upgraded.capacity + (state.unlockedTechs.includes("smart_dispatch") ? 2 : 0),
+          capacity: upgraded.capacity,
           passengerIds: [...l.car.passengerIds],
         },
       };
@@ -263,9 +264,10 @@ function reconcile(
         );
         const source = getLiftDoorCell(shaft, first.fromFloor);
         if (
-          tail &&
+          tail && walkable.has(cellKey(landing.floor, landing.col, landing.row)) &&
           (p.state === "riding_lift" ||
-            walkable.has(cellKey(source.floor, source.col, source.row)))
+            (doesLiftServeFloor(shaft, source.floor, skyLobbyFloors) &&
+              getNextQueueStep(source.floor, p.col, p.row, source.col, source.row, rooms)))
         ) {
           p.route = [first, ...tail];
           return [p];
@@ -376,7 +378,7 @@ function hydrateTowerState(data: SerializedTowerState) {
   const plotBounds = data.plotBounds ?? { ...INITIAL_PLOT_BOUNDS };
   const lifts = assignLiftBanks(
     data.lifts.map((l) => {
-      const upgraded = getLiftUpgradedStats(l.type, l.upgradeLevel ?? 1);
+      const upgraded = getLiftUpgradedStats(l.type, l.upgradeLevel, data.unlockedTechs);
       return {
         ...l,
         upgradeLevel: l.upgradeLevel ?? 1,
@@ -386,7 +388,8 @@ function hydrateTowerState(data: SerializedTowerState) {
         utilizationPct: 0,
         car: {
           ...l.car,
-          capacity: upgraded.capacity + (data.unlockedTechs?.includes("smart_dispatch") ? 2 : 0),
+          capacity: upgraded.capacity,
+          boardingIds: [],
           currentFloor: Math.round(l.car.currentFloor),
           targetFloor: null,
           direction: 0 as const,
@@ -498,8 +501,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const tier = LIFT_UPGRADE_TIERS[nextLevel];
     const cost = s.sandboxMode ? 0 : tier.cost;
     if (!s.sandboxMode && s.funds < cost) return false;
-    const upgraded = getLiftUpgradedStats(lift.type, nextLevel);
-    const smartBonus = s.unlockedTechs.includes("smart_dispatch") ? 2 : 0;
+    const upgraded = getLiftUpgradedStats(lift.type, nextLevel, s.unlockedTechs);
     applyPermanentExpenseToUndoHistory(cost);
     const lifts = s.lifts.map((entry) =>
       entry.id === shaftId
@@ -509,8 +511,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             speedFloorsPerSec: upgraded.speedFloorsPerSec,
             car: {
               ...entry.car,
-              capacity: upgraded.capacity + smartBonus,
-              isFull: entry.car.passengerIds.length >= upgraded.capacity + smartBonus,
+              capacity: upgraded.capacity,
+              isFull: entry.car.passengerIds.length >= upgraded.capacity,
             },
           }
         : entry,
@@ -538,8 +540,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       notifications: [
         createNotification(
           "success",
-          `Upgraded ${LIFT_DEFS[lift.type].labelEn} to ${tier.nameEn} (${upgraded.speedFloorsPerSec.toFixed(1)} fl/s, ${upgraded.capacity + smartBonus} pax)!`,
-          `${LIFT_DEFS[lift.type].labelZh}已升級至 ${tier.nameZh}（${upgraded.speedFloorsPerSec.toFixed(1)} 層/秒、載重 ${upgraded.capacity + smartBonus} 人）！`,
+          `Upgraded ${LIFT_DEFS[lift.type].labelEn} to ${tier.nameEn} (${upgraded.speedFloorsPerSec.toFixed(1)} fl/s, ${upgraded.capacity} pax)!`,
+          `${LIFT_DEFS[lift.type].labelZh}已升級至 ${tier.nameZh}（${upgraded.speedFloorsPerSec.toFixed(1)} 層/秒、載重 ${upgraded.capacity} 人）！`,
         ),
         ...s.notifications,
       ].slice(0, 12),
@@ -778,6 +780,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         const step = Math.min(remaining, 0.25);
         const current = get();
         const next = stepSimulation(current, step);
+        // A contract stays completed when a build is undone. Its payout must also stay.
+        if (undoStack.length && next.contracts) {
+          const paid = next.contracts.reduce((sum, goal, index) =>
+            goal.completed && !current.contracts[index]?.completed ? sum + goal.reward : sum, 0);
+          if (paid) for (const snapshot of undoStack) snapshot.funds += paid;
+        }
         if (next.earnedAwards && next.earnedAwards !== current.earnedAwards) {
           const reward = TOWER_AWARDS.reduce((sum, award) =>
             next.earnedAwards?.includes(award.id) && !current.earnedAwards.includes(award.id)

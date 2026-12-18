@@ -54,7 +54,7 @@ export function ToastFeed() {
 
   return (
     <div
-      className={`fixed top-[calc(env(safe-area-inset-top,0px)+4rem)] md:top-28 xl:top-20 z-40 pointer-events-none flex flex-col gap-1.5 md:gap-2 w-[calc(100vw-1.5rem)] md:w-80 max-h-[22vh] md:max-h-[30vh] overflow-y-auto transition-all duration-200 ${
+      className={`tower-notices fixed top-[calc(env(safe-area-inset-top,0px)+4rem)] md:top-48 xl:top-28 z-20 pointer-events-none flex flex-col gap-1.5 md:gap-2 w-[calc(100vw-1.5rem)] md:w-80 max-h-[22vh] md:max-h-[30vh] overflow-y-auto transition-all duration-200 ${
         selected ? "right-3 md:right-[22rem]" : "right-3"
       }`}
     >

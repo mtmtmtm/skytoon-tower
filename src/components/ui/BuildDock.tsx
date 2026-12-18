@@ -509,6 +509,7 @@ export function BuildDock() {
   };
 
   const [hoveredTool, setHoveredTool] = useState<ToolItem | null>(null);
+  const [buildOpen, setBuildOpen] = useState(true);
   const [mobilePanel, setMobilePanel] = useState<"none" | "build" | "floor" | "view">("none");
   const [activeCategory, setActiveCategory] = useState<BuildCategory>("paths");
   const selected = useGameStore((s) => s.selected);
@@ -1207,7 +1208,7 @@ export function BuildDock() {
           <div className="pointer-events-auto w-full toon-panel animate-studio-in bg-white/88 backdrop-blur-xl border border-slate-900/10 rounded-3xl p-3 space-y-2.5 text-xs shadow-xl">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                {t(language, "overlayLabel")} &amp; Camera
+                {language === "zh" ? "圖層與視角" : "Overlays & camera"}
               </span>
               <button
                 type="button"
@@ -1447,12 +1448,9 @@ export function BuildDock() {
 
       {/* === DESKTOP ONLY (md+): Floating Frosted-Glass Build Studio === */}
       <div className="hidden md:flex fixed bottom-2.5 left-2.5 right-2.5 z-30 pointer-events-none flex-col items-center gap-2 safe-bottom safe-x">
-        {/* Row above dock: Floating Hover Card / Cell Status Pill (center) + Translucent Overlay & Camera Segmented Controls (right) */}
-        <div className="w-full flex flex-wrap items-end justify-between gap-1.5 sm:gap-2 px-0.5">
-          <div className="hidden lg:block lg:flex-1" />
-
-          {/* Center Floating Info Card */}
-          <div className="hidden sm:flex justify-center flex-1 min-w-[200px]">
+        {/* Tooltips float above the controls without shrinking or moving their hit areas. */}
+        <div className="relative max-w-full">
+          <div className="absolute bottom-full mb-2 inset-x-0 flex justify-center">
             {hoveredTip ? (
               <div className="pointer-events-none toon-panel bg-white/88 backdrop-blur-xl border border-slate-900/10 rounded-2xl px-4 py-2.5 max-w-md text-left shadow-[0_14px_34px_-10px_rgba(15,23,42,0.22)]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1478,11 +1476,10 @@ export function BuildDock() {
             )}
           </div>
 
-          {/* Right Floating Cluster: Overlay Mode + Camera Presets Segmented Controls */}
-          <div className="pointer-events-auto flex items-center justify-end gap-1.5 lg:flex-1 max-w-full overflow-x-auto mobile-scroll">
+          <div className="flex items-center justify-center gap-2 flex-wrap">
             {/* Overlay Mode Segmented Pill */}
-            <div className="toon-panel bg-white/82 backdrop-blur-xl border border-slate-900/10 rounded-2xl p-1 flex items-center gap-0.5 shadow-sm">
-              <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 pl-2 pr-1 hidden sm:inline">
+            <div role="group" aria-label={t(language, "overlayLabel")} className="pointer-events-auto toon-panel rounded-2xl p-1 flex items-center gap-0.5">
+              <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 pl-2 pr-1 hidden lg:inline">
                 {t(language, "overlayLabel")}
               </span>
               {OVERLAY_OPTIONS.map((opt) => {
@@ -1493,22 +1490,40 @@ export function BuildDock() {
                     type="button"
                     onClick={() => setOverlayMode(opt.mode)}
                     aria-label={t(language, opt.labelKey)}
+                    title={t(language, opt.labelKey)}
                     aria-pressed={active}
-                    className={`rounded-xl px-2 py-1 text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                    className={`rounded-xl h-7 px-2 text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
                       active
                         ? "bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-xs"
                         : "bg-transparent text-slate-600 hover:bg-slate-900/6 hover:text-slate-900"
                     }`}
                   >
                     {opt.icon}
-                    <span className="hidden md:inline">{t(language, opt.labelKey)}</span>
+                    <span className="hidden lg:inline">{t(language, opt.labelKey)}</span>
                   </button>
                 );
               })}
             </div>
 
+            <button
+              type="button"
+              aria-expanded={buildOpen}
+              aria-controls="desktop-build-tools"
+              onClick={() => {
+                if (buildOpen) {
+                  setHoveredTool(null);
+                  setTool("select");
+                }
+                setBuildOpen(!buildOpen);
+              }}
+              className="pointer-events-auto rounded-2xl px-4 h-9 flex items-center gap-1.5 text-xs font-extrabold shadow-md cursor-pointer bg-slate-900 text-white hover:bg-indigo-700"
+            >
+              <Building2 className="w-4 h-4" />
+              {language === "zh" ? "建造" : "Build"}
+              {buildOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+            </button>
             {/* Camera Presets Segmented Pill */}
-            <div className="toon-panel bg-white/82 backdrop-blur-xl border border-slate-900/10 rounded-2xl p-1 flex items-center gap-0.5 shadow-sm">
+            <div role="group" aria-label={language === "zh" ? "視角" : "Camera"} className="pointer-events-auto toon-panel rounded-2xl p-1 flex items-center gap-0.5">
               <Camera className="w-3.5 h-3.5 text-slate-400 ml-1.5 mr-0.5 hidden sm:block" />
               {CAMERA_OPTIONS.map((cam) => {
                 const active = cameraPreset === cam.preset;
@@ -1517,7 +1532,8 @@ export function BuildDock() {
                     key={cam.preset}
                     type="button"
                     onClick={() => setCameraPreset(cam.preset)}
-                    className={`rounded-xl px-2 py-1 text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer ${
+                    aria-pressed={active}
+                    className={`rounded-xl px-2 h-7 text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer ${
                       active
                         ? "bg-gradient-to-b from-sky-500 to-sky-600 text-white shadow-xs"
                         : "bg-transparent text-slate-600 hover:bg-slate-900/6 hover:text-slate-900"
@@ -1532,7 +1548,7 @@ export function BuildDock() {
         </div>
 
         {/* Main Frosted-Glass Architectural Build Studio Dock */}
-        <div className="pointer-events-auto toon-panel bg-white/84 backdrop-blur-xl border border-slate-900/10 rounded-3xl px-3 py-2 max-w-full flex flex-col gap-2 shadow-[0_18px_44px_-12px_rgba(15,23,42,0.22)]">
+        <div id="desktop-build-tools" className={`pointer-events-auto toon-panel rounded-3xl px-3 py-2 max-w-full flex-col gap-2 ${buildOpen ? "flex" : "hidden"}`}>
           {/* Sleek Pill Category Tabs */}
           <div className="flex items-center justify-center">
             <div className="inline-flex items-center justify-center gap-1 flex-wrap p-1 rounded-2xl bg-slate-900/5 border border-slate-900/6">
@@ -1572,7 +1588,7 @@ export function BuildDock() {
           </div>
 
           {/* Active Group Tiles + Pinned Core Actions (Select / Demolish / Rotate / Undo) */}
-          <div className="max-w-full overflow-x-auto mobile-scroll">
+          <div className="max-w-full overflow-x-auto">
             <div className="flex items-end gap-2.5 w-max mx-auto px-0.5">
               {renderGroup("catTools", toolsGroup)}
 

@@ -51,13 +51,21 @@ export async function PUT(
   }
 
   try {
-    const body = (await request.json()) as { name?: string; json?: string };
+    const body = (await request.json()) as {
+      name?: string; json?: string; expectedSavedAt?: number | null; account?: string;
+    };
     if (!body || typeof body.json !== "string") {
       return NextResponse.json({ error: "Missing save payload" }, { status: 400 });
     }
-    const result = await putCloudSave(user.sub, slotId, body.json, body.name);
+    if (body.account !== undefined && body.account !== user.sub) {
+      return NextResponse.json({ error: "Account changed. Reload before saving." }, { status: 409 });
+    }
+    if (body.expectedSavedAt != null && !Number.isSafeInteger(body.expectedSavedAt)) {
+      return NextResponse.json({ error: "Invalid save revision" }, { status: 400 });
+    }
+    const result = await putCloudSave(user.sub, slotId, body.json, body.name, body.expectedSavedAt);
     if (!result.ok) {
-      return NextResponse.json({ error: result.error }, { status: 400 });
+      return NextResponse.json({ error: result.error }, { status: result.conflict ? 409 : 400 });
     }
     return NextResponse.json({ ok: true, meta: result.meta });
   } catch {

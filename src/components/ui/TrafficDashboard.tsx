@@ -450,7 +450,7 @@ function TrafficDashboardBody() {
             </div>
             <div className="space-y-1.5">
               {contracts.map((c) => {
-                const pct = Math.min(100, Math.round((c.progress / Math.max(1, c.target)) * 100));
+                const pct = Math.min(100, Math.floor((c.progress / Math.max(1, c.target)) * 100));
                 return (
                   <div
                     key={c.id}
@@ -464,6 +464,12 @@ function TrafficDashboardBody() {
                       <span className="truncate">
                         {c.completed ? "✓ " : ""}
                         {language === "zh" ? c.titleZh : c.titleEn}
+                        {!c.completed && (
+                          <span className="ml-1.5 font-semibold tabular-nums text-slate-600">
+                            {Math.floor(c.progress)}/{c.target}
+                            {c.id !== "throughput_master" && (language === "zh" ? " 分鐘" : " min")}
+                          </span>
+                        )}
                       </span>
                       <span className="text-emerald-700 shrink-0 tabular-nums font-extrabold">
                         {c.completed ? t(language, "completed") : `+${formatMoney(c.reward)}`}

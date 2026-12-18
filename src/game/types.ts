@@ -243,6 +243,7 @@ export interface LiftCar {
   direction: -1 | 0 | 1;
   velocity?: number; // signed floors/sec for realistic acceleration & braking inertia
   doorTimer: number; // >0 means doors are open at floor
+  boardingIds?: string[]; // FIFO seat reservations for people still walking to the open door
   passengerIds: string[];
   capacity: number;
   state: "idle" | "moving" | "doors_open";

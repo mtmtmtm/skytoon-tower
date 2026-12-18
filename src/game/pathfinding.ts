@@ -155,6 +155,7 @@ interface BaseWalkableCache {
   baseEdges: Map<string, Edge[]>;
   skyLobbyFloors: Set<number>;
   queueSlots: Map<string, QueueSlot[]>;
+  floorWalks: Map<string, RouteStep[] | null>;
 }
 
 const roomsSigWeakCache = new WeakMap<RoomInstance[], string>();
@@ -253,6 +254,7 @@ function getBaseWalkableCache(rooms: RoomInstance[]): BaseWalkableCache {
     baseEdges,
     skyLobbyFloors,
     queueSlots: new Map(),
+    floorWalks: new Map(),
   };
   lastWalkableCache = cache;
 
@@ -723,7 +725,7 @@ function buildLiftEdges(
 ): Map<string, Edge[]> {
   const liftEdges = new Map<string, Edge[]>();
   for (const s of lifts) {
-    if (!staffOnly && s.type === "service") continue;
+    if (s.brokenDown || (!staffOnly && s.type === "service")) continue;
     const isService = s.type === "service";
     const stops = getLiftServedFloors(s, skyLobbyFloors).map((f) =>
       getLiftDoorCell(s, f),
@@ -1113,10 +1115,46 @@ export function computeRoute(
   return route;
 }
 
-/**
- * O(1) fast-path stepper for lift-queue waiters shuffling to their queue slot on the same floor.
- * Avoids rebuilding the tower graph or running Dijkstra for 100s of queued commuters per tick!
- */
+/** Exact door-to-door walks. A lift connection cannot use stairs or snap to a nearby room. */
+export function findFloorWalk(from: Cell, to: Cell, rooms: RoomInstance[]): RouteStep[] | null {
+  if (from.floor !== to.floor) return null;
+  const { cells, baseEdges, floorWalks } = getBaseWalkableCache(rooms);
+  const start = cellKey(from.floor, Math.round(from.col), Math.round(from.row));
+  const goal = cellKey(to.floor, Math.round(to.col), Math.round(to.row));
+  if (!cells.has(start) || !cells.has(goal)) return null;
+  if (start === goal) return [];
+
+  // Adjacent shafts and queues repeatedly ask for the same walks. Cache both
+  // reachable and disconnected pairs until a layout change rebuilds the graph.
+  const key = start + ">" + goal;
+  const cached = floorWalks.get(key);
+  if (cached !== undefined) return cached;
+  if (floorWalks.size >= 1024) floorWalks.clear();
+  const queue = [start];
+  const parent = new Map<string, { prev: string; step: RouteStep }>();
+  for (let i = 0; i < queue.length; i++) {
+    const cur = queue[i];
+    for (const edge of baseEdges.get(cur) ?? []) {
+      if (edge.step.kind !== "walk" || edge.to === start || parent.has(edge.to)) continue;
+      parent.set(edge.to, { prev: cur, step: edge.step });
+      if (edge.to === goal) {
+        const path: RouteStep[] = [];
+        for (let k = goal; k !== start;) {
+          const { prev, step } = parent.get(k)!;
+          path.push(step);
+          k = prev;
+        }
+        path.reverse();
+        floorWalks.set(key, path);
+        return path;
+      }
+      queue.push(edge.to);
+    }
+  }
+  floorWalks.set(key, null);
+  return null;
+}
+
 export function getNextQueueStep(
   floor: number,
   fromCol: number,
@@ -1125,40 +1163,13 @@ export function getNextQueueStep(
   toRow: number,
   rooms: RoomInstance[],
 ): { col: number; row: number } | null {
-  const base = getBaseWalkableCache(rooms);
-  const { cells, baseEdges } = base;
-  const fc = Math.round(fromCol);
-  const fr = Math.round(fromRow);
-  const tc = Math.round(toCol);
-  const tr = Math.round(toRow);
-  if (fc === tc && fr === tr) return { col: toCol, row: toRow };
-  if (Math.abs(fc - tc) + Math.abs(fr - tr) === 1 && cells.has(cellKey(floor, tc, tr))) {
-    return { col: toCol, row: toRow };
-  }
-  const startKey = cellKey(floor, fc, fr);
-  const goalKey = cellKey(floor, tc, tr);
-  if (!cells.has(startKey) || !cells.has(goalKey)) return { col: toCol, row: toRow };
-
-  // Tiny bounded same-floor BFS (max 48 cells)
-  const queue: string[] = [startKey];
-  const firstStep = new Map<string, Cell>();
-  const visited = new Set<string>([startKey]);
-  for (let i = 0; i < queue.length && visited.size < 48; i++) {
-    const cur = queue[i];
-    const edges = baseEdges.get(cur);
-    if (!edges) continue;
-    for (let j = 0; j < edges.length; j++) {
-      const e = edges[j];
-      if (e.step.kind !== "walk" || e.step.toFloor !== floor || visited.has(e.to)) continue;
-      visited.add(e.to);
-      const stepCell =
-        cur === startKey ? { floor, col: e.step.col, row: e.step.row } : firstStep.get(cur)!;
-      if (e.to === goalKey) return { col: stepCell.col, row: stepCell.row };
-      firstStep.set(e.to, stepCell);
-      queue.push(e.to);
-    }
-  }
-  return { col: toCol, row: toRow };
+  const walk = findFloorWalk(
+    { floor, col: fromCol, row: fromRow },
+    { floor, col: toCol, row: toRow },
+    rooms,
+  );
+  if (!walk) return null;
+  return walk.length <= 1 ? { col: toCol, row: toRow } : walk[0];
 }
 
 const QUEUE_DIRS: ReadonlyArray<readonly [number, number]> = [

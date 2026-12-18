@@ -35,6 +35,13 @@ body {
 .touch-canvas {
   touch-action: none;
 }
+/* Follow the changing height of the simulation strip as labels wrap. */
+@supports (top: anchor(bottom)) {
+  .tower-notices {
+    position-anchor: --tower-toolbar;
+    top: calc(anchor(bottom) + 0.5rem);
+  }
+}
 .mobile-scroll {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;

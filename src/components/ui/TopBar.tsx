@@ -28,7 +28,6 @@ import {
   Menu,
   Pause,
   Play,
-  Radio,
   Save,
   Smile,
   Sparkles,
@@ -57,9 +56,11 @@ import {
   t,
 } from "@/game/i18n";
 import { EXAMPLE_TOWERS } from "@/game/presets";
+import { rememberGuestTower } from "@/lib/guestTower";
 import type { RushPhase, Season, WeatherType } from "@/game/types";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useGameStore } from "@/store/useGameStore";
+import { AudioMixer } from "./AudioMixer";
 
 const WEATHER_PILL_META: Record<
   WeatherType,
@@ -128,8 +129,6 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
   const cutawayEnabled = useGameStore((s) => s.cutawayEnabled);
   const language = useGameStore((s) => s.language);
   const muted = useGameStore((s) => s.muted);
-  const masterVolume = useGameStore((s) => s.masterVolume);
-  const ambientEnabled = useGameStore((s) => s.ambientEnabled);
   const showDashboard = useGameStore((s) => s.showDashboard);
 
   const setSpeed = useGameStore((s) => s.setSpeed);
@@ -154,8 +153,6 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
   const visitSession = useGameStore((s) => s.visitSession);
   const exitVisitTower = useGameStore((s) => s.exitVisitTower);
   const toggleMute = useGameStore((s) => s.toggleMute);
-  const setMasterVolume = useGameStore((s) => s.setMasterVolume);
-  const toggleAmbient = useGameStore((s) => s.toggleAmbient);
   const setLanguage = useGameStore((s) => s.setLanguage);
   const setShowHelp = useGameStore((s) => s.setShowHelp);
 
@@ -296,7 +293,7 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
         : "text-rose-700";
 
   return (
-    <header className="fixed top-1.5 md:top-2.5 left-1.5 md:left-2.5 right-1.5 md:right-2.5 z-30 pointer-events-none flex flex-col gap-1.5 md:gap-2 safe-top safe-x">
+    <header className="fixed [anchor-name:--tower-toolbar] top-1.5 md:top-2.5 left-1.5 md:left-2.5 right-1.5 md:right-2.5 z-30 pointer-events-none flex flex-col gap-1.5 md:gap-2 safe-top safe-x">
       {visitSession && (
         <div className="pointer-events-auto glass-panel rounded-2xl px-3 py-2 flex items-center justify-between gap-2 border border-cyan-500/40 bg-cyan-50/95">
           <div className="min-w-0 text-[11px] md:text-xs font-extrabold text-cyan-950 truncate">
@@ -559,6 +556,11 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
               </button>
             </div>
 
+            <details className="rounded-xl bg-white/80 px-3 py-2">
+              <summary className="cursor-pointer text-xs font-extrabold">{t(language, "audioSettings")}</summary>
+              <div className="pt-2"><AudioMixer /></div>
+            </details>
+
             {/* Mobile Google Cloud Sync & Buy Me a Coffee Row */}
             <div className="grid grid-cols-2 gap-1.5">
               {authUser || !authConfigured ? (
@@ -579,6 +581,7 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
               ) : (
                 <a
                   href="/api/auth/google"
+                  onClick={rememberGuestTower}
                   className="toon-btn rounded-xl py-1.5 px-2.5 text-[11px] font-extrabold bg-white text-slate-900 flex items-center justify-center gap-1.5"
                 >
                   <LogIn className="w-3.5 h-3.5 text-sky-600 shrink-0" />
@@ -670,16 +673,16 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
         )}
       </div>
 
-      {/* === FULL DESKTOP TOPBAR (md+) — preserved intact! === */}
+      {/* Keep tower and account controls together above the live simulation strip. */}
       <div className="hidden md:flex w-full flex-wrap items-start justify-center gap-1.5">
       {/* Left Cluster: Brand, Stars, Cash */}
-      <div className="pointer-events-auto glass-panel rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-full">
+      <div className="relative z-10 pointer-events-auto glass-panel rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-full">
         {/* Brand Badge */}
         <div className="flex items-center gap-1.5 pr-1">
           <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-500 border border-slate-800/10 flex items-center justify-center text-white shadow-sm">
             <Building2 className="w-4 h-4" />
           </div>
-          <span className="font-extrabold text-sm tracking-tight text-slate-900 hidden sm:inline">
+          <span className="font-extrabold text-sm tracking-tight text-slate-900 hidden min-[1380px]:inline">
             {t(language, "gameTitle")}
           </span>
         </div>
@@ -960,7 +963,7 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
       </div>
 
       {/* Center Cluster: Active Floor, Vitals + Queue Tooltip, Day/Clock/Rush + Speed */}
-      <div className="pointer-events-auto glass-panel rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-full">
+      <div className="order-last pointer-events-auto glass-panel rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-1.5 max-w-full">
         {/* Active Floor & Cutaway Quick Badge */}
         <button
           type="button"
@@ -1208,7 +1211,7 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
       </div>
 
       {/* Right Cluster: Utility Actions */}
-      <div className="pointer-events-auto glass-panel rounded-2xl px-2 py-1.5 flex flex-wrap items-center gap-1.5 max-w-full">
+      <div className="relative z-10 pointer-events-auto glass-panel rounded-2xl px-2 py-1.5 flex flex-wrap items-center gap-1.5 max-w-full">
         {/* Strategy Hub (R&D Lab, Sky Museum Expeditions & Marketing) */}
         <button
           type="button"
@@ -1290,7 +1293,7 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
           }`}
         >
           <InfinityIcon className="w-3.5 h-3.5" />
-          <span className="hidden xl:inline">{t(language, "sandbox")}</span>
+          <span className="hidden 2xl:inline">{t(language, "sandbox")}</span>
         </button>
 
         {/* Multi-Slot Saves & Share Code Button */}
@@ -1337,6 +1340,7 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
         ) : authConfigured ? (
           <a
             href="/api/auth/google"
+            onClick={rememberGuestTower}
             title={t(language, "signInWithGoogle")}
             className="toon-btn rounded-xl px-2 py-1 text-xs font-extrabold bg-white hover:bg-sky-50 text-slate-900 flex items-center gap-1 whitespace-nowrap"
           >
@@ -1378,7 +1382,7 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
             className="toon-btn rounded-xl px-2 py-1 text-xs font-extrabold bg-gradient-to-r from-cyan-200 to-sky-200 hover:brightness-95 text-slate-950 flex items-center gap-1 whitespace-nowrap"
           >
             <Globe2 className="w-3.5 h-3.5 text-cyan-800" />
-            <span className="hidden md:inline">{t(language, "galleryBtn")}</span>
+            <span className="hidden 2xl:inline">{t(language, "galleryBtn")}</span>
           </button>
         )}
 
@@ -1391,7 +1395,7 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
             className="toon-btn rounded-xl px-2 py-1 text-xs font-extrabold bg-gradient-to-r from-sky-200 to-indigo-200 hover:brightness-95 text-slate-950 flex items-center gap-1 whitespace-nowrap"
           >
             <Camera className="w-3.5 h-3.5 text-indigo-700" />
-            <span className="hidden md:inline">{t(language, "shareBtn")}</span>
+            <span className="hidden 2xl:inline">{t(language, "shareBtn")}</span>
           </button>
         )}
 
@@ -1412,7 +1416,7 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
           </button>
 
           {towerMenuOpen && (
-            <div className="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-1.5rem)] glass-panel animate-studio-in rounded-2xl p-2 z-50 flex flex-col gap-1">
+            <div className="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-1.5rem)] max-h-[70dvh] overflow-y-auto glass-panel animate-studio-in rounded-2xl p-2 z-50 flex flex-col gap-1">
               <button
                 type="button"
                 onClick={() => {
@@ -1475,6 +1479,7 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
               setTowerMenuOpen(false);
             }}
             aria-expanded={audioPopoverOpen}
+            aria-label={t(language, "audioSettings")}
             title={t(language, "audioSettings")}
             className={`toon-btn rounded-xl p-1.5 ${
               muted
@@ -1488,7 +1493,7 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
           </button>
 
           {audioPopoverOpen && (
-            <div className="absolute right-0 top-full mt-2 w-60 max-w-[calc(100vw-2rem)] glass-panel animate-studio-in rounded-2xl p-3 z-50 space-y-2.5 text-xs text-slate-800">
+            <div className="absolute right-0 top-full mt-2 w-60 max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-11rem)] overflow-y-auto glass-panel animate-studio-in rounded-2xl p-3 z-50 space-y-2.5 text-xs text-slate-800">
               <div className="flex items-center justify-between">
                 <span className="font-extrabold text-slate-900">
                   {t(language, "audioSettings")}
@@ -1511,44 +1516,7 @@ export function TopBar({ onOpenShare, onOpenVisitGallery, onOpenStrategyHub }: T
                 </button>
               </div>
 
-              {/* Master Volume Slider */}
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
-                  <span>{t(language, "masterVolumeLabel")}</span>
-                  <span className="font-extrabold text-slate-900 tabular-nums">
-                    {muted ? "0%" : `${Math.round(masterVolume * 100)}%`}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={muted ? 0 : Math.round(masterVolume * 100)}
-                  onChange={(e) => setMasterVolume(Number(e.target.value) / 100)}
-                  aria-label={t(language, "masterVolumeLabel")}
-                  className="w-full accent-indigo-600 cursor-pointer"
-                />
-              </div>
-
-              {/* Ambient Tower Hum Toggle */}
-              <button
-                type="button"
-                onClick={toggleAmbient}
-                aria-pressed={ambientEnabled}
-                className={`toon-btn w-full rounded-xl px-2.5 py-1.5 flex items-center justify-between text-[11px] font-extrabold ${
-                  ambientEnabled
-                    ? "bg-sky-200 text-slate-950"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                }`}
-              >
-                <span className="flex items-center gap-1.5">
-                  <Radio className="w-3.5 h-3.5 text-indigo-700" />
-                  <span>{t(language, "ambientHumLabel")}</span>
-                </span>
-                <span className="px-1.5 py-0.5 rounded-md bg-slate-900 text-white text-[9px] font-black uppercase">
-                  {ambientEnabled ? "ON" : "OFF"}
-                </span>
-              </button>
+              <AudioMixer />
             </div>
           )}
         </div>

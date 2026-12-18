@@ -290,29 +290,31 @@ const FAR_CITY: CityBuildingSpec[] = (() => {
   return list;
 })();
 
-let cityWindowTex: THREE.CanvasTexture | null = null;
-function getCityWindowTexture(): THREE.CanvasTexture | null {
-  if (cityWindowTex) return cityWindowTex;
+const cityWindowTextures = new Map<boolean, THREE.CanvasTexture>();
+function getCityWindowTexture(lightsOnly = false): THREE.CanvasTexture | null {
+  const cached = cityWindowTextures.get(lightsOnly);
+  if (cached) return cached;
   if (typeof document === "undefined") return null;
-  const S = 64;
+  const S = 128;
   const canvas = document.createElement("canvas");
   canvas.width = S;
   canvas.height = S;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
   const rnd = seededRng(42);
-  ctx.fillStyle = "#1e293b";
+  ctx.fillStyle = lightsOnly ? "#000000" : "#f0f5fc";
   ctx.fillRect(0, 0, S, S);
-  // 4 × 4 crisp window panes with a varied lit/unlit pattern (warm glow multiplies at night)
+  // Separate night mask keeps the pale day frames from glowing after sunset.
   const n = 4;
   const cell = S / n;
   for (let r = 0; r < n; r++) {
     for (let c = 0; c < n; c++) {
       const v = rnd();
-      const lit = v > 0.32;
-      const l = lit ? 78 + v * 22 : 34 + v * 18;
-      ctx.fillStyle = `hsl(${lit ? 40 : 210}, ${lit ? 60 : 25}%, ${l}%)`;
-      ctx.fillRect(c * cell + 2, r * cell + 3, cell - 4, cell - 5);
+      if (lightsOnly && v < 0.63) continue;
+      ctx.fillStyle = lightsOnly ? "#fff5d6" : `hsl(201, 42%, ${69 + v * 12}%)`;
+      ctx.beginPath();
+      ctx.roundRect(c * cell + 3, r * cell + 4, cell - 6, cell - 8, 5);
+      ctx.fill();
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -320,7 +322,7 @@ function getCityWindowTexture(): THREE.CanvasTexture | null {
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
-  cityWindowTex = tex;
+  cityWindowTextures.set(lightsOnly, tex);
   return tex;
 }
 
@@ -340,14 +342,17 @@ function colorize(g: THREE.BufferGeometry, color: string): THREE.BufferGeometry 
 function windowPlane(w: number, h: number, pos: V3, rotY: number): THREE.BufferGeometry {
   const g = new THREE.PlaneGeometry(w, h);
   const uv = g.attributes.uv as THREE.BufferAttribute;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * w) / 1.6, (uv.getY(i) * h) / 1.8);
+  // Snap to whole rows so no building ends with a band of half cut windows.
+  const columns = Math.max(2, Math.round(w / 1.05));
+  const rows = Math.max(2, Math.round(h / 1.35));
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * columns / 4, uv.getY(i) * rows / 4);
   g.rotateY(rotY);
   g.translate(pos[0], pos[1], pos[2]);
   return colorize(g, "#ffffff");
 }
 
 /** Builds merged body / window / beacon geometries for one skyline layer. */
-function buildSkylineLayer(specs: CityBuildingSpec[]) {
+function buildSkylineLayer(specs: CityBuildingSpec[], waterfront = false) {
   const bodies: THREE.BufferGeometry[] = [];
   const windows: THREE.BufferGeometry[] = [];
   const beacons: THREE.BufferGeometry[] = [];
@@ -366,8 +371,17 @@ function buildSkylineLayer(specs: CityBuildingSpec[]) {
     }
   };
 
+  if (waterfront) {
+    // Back the distant skyline with a quayside across the blue harbour.
+    // Merge it into the same body geometry, preserving the skyline draw count.
+    addBox(176, 1.4, 26, 0, -0.72, -57, "#8eb5c1", false);
+    addBox(176, 0.16, 2.6, 0, 0.07, -46, "#bed5d9", false);
+    addBox(176, 0.24, 0.38, 0, 0.1, -44.2, trim, false);
+  }
+
   for (const b of specs) {
-    const { x, z, w, h, d, color } = b;
+    const { x, z, w, d, color } = b;
+    const h = b.h * (b.style === "slab" ? 0.58 : 0.78);
     if (b.style === "stepped") {
       // Art-deco setbacks
       const h1 = h * 0.58;
@@ -395,6 +409,10 @@ function buildSkylineLayer(specs: CityBuildingSpec[]) {
       bodies.push(colorize(cr, "#a7b4c4"));
     } else {
       addBox(w, h, d, x, h / 2, z, color, true);
+      // A low residential silhouette with wraparound balconies.
+      for (let y = h * 0.32; y < h; y += h * 0.28) {
+        addBox(w + 0.24, 0.16, d + 0.36, x, y, z, trim, false);
+      }
       addBox(w * 0.7, 0.9, d * 0.6, x, h + 0.45, z, trim, false);
     }
   }
@@ -534,13 +552,13 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
     });
     const winTex = getCityWindowTexture();
     const cityWindows = new THREE.MeshStandardMaterial({
-      color: "#dbe7f3",
+      color: "#edf6ff",
       map: winTex,
       emissive: "#ffcf87",
-      emissiveMap: winTex,
+      emissiveMap: getCityWindowTexture(true),
       emissiveIntensity: 0.05,
-      roughness: 0.25,
-      metalness: 0.2,
+      roughness: 0.84,
+      metalness: 0,
     });
     const cityFarWindows = cityWindows.clone();
     const beacon = new THREE.MeshBasicMaterial({ color: "#ef4444", fog: false });
@@ -643,7 +661,7 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
   );
   const treeParts = useMemo(() => buildTreeInstances(visibleTrees), [visibleTrees]);
 
-  const skyline = useMemo(() => ({ near: buildSkylineLayer(NEAR_CITY), far: buildSkylineLayer(FAR_CITY) }), []);
+  const skyline = useMemo(() => ({ near: buildSkylineLayer(NEAR_CITY), far: buildSkylineLayer(FAR_CITY, true) }), []);
 
   const starGeom = useMemo(() => {
     const rnd = seededRng(9301);
@@ -726,11 +744,15 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
     mats.water.emissiveIntensity = 0.05 + glow * 0.35;
 
     // City skyline: warm window bands glow at dusk/night; far layer hazes into the horizon
-    mats.cityWindows.emissiveIntensity = 0.04 + glow * 1.5;
-    mats.cityFarWindows.emissiveIntensity = 0.02 + glow * 0.9;
+    mats.cityWindows.emissiveIntensity = glow * 0.68;
+    mats.cityFarWindows.emissiveIntensity = glow * 0.34;
     _tint.set(sky.horizonColor).lerp(_instColor.set(sky.fogColor), 0.5);
+    // Keep the tower crystal clear while fading only the two skyline layers.
+    mats.cityBody.emissive.copy(_tint);
+    mats.cityBody.emissiveIntensity = 0.14 - glow * 0.1;
     mats.cityFar.emissive.copy(_tint);
-    mats.cityFar.emissiveIntensity = 0.42 - glow * 0.22;
+    mats.cityFar.emissiveIntensity = 0.38 - glow * 0.26;
+    mats.cityFarWindows.color.set("#edf6ff").lerp(_tint, 0.55);
     mats.beacon.color.set(Math.sin(clock.getElapsedTime() * 3.2) > 0.2 ? "#ef4444" : "#7f1d1d");
   });
 
@@ -888,6 +910,9 @@ export const EnvironmentBackdrop = React.memo(function EnvironmentBackdrop() {
       </mesh>
       <mesh position={[entranceX, 0.04, pitMaxZ + 0.95]} material={mats.travertine}>
         <boxGeometry args={[TILE_SIZE * 2 - 0.62, 0.02, 1.62]} />
+      </mesh>
+      <mesh position={[entranceX, 0.06, pitMaxZ + 0.96]} material={getToonMaterial("#007f88")} receiveShadow>
+        <boxGeometry args={[TILE_SIZE * 0.8, 0.018, 1.65]} />
       </mesh>
       {/* Travertine planter beds flanking the doorway */}
       {[-(TILE_SIZE + 0.45), TILE_SIZE + 0.45].map((px) => (
@@ -1209,7 +1234,7 @@ const SidewalkAndPlazaLife3D = React.memo(function SidewalkAndPlazaLife3D({
   const walkersRef = useRef(
     Array.from({ length: SIDEWALK_COUNT }, (_, i) => ({
       x: -36 + (i / SIDEWALK_COUNT) * 72,
-      zOff: 1.55 + (i % 4) * 0.42,
+      zOff: 1.58 + (i % 4) * 0.2,
       dir: i % 2 === 0 ? 1 : -1,
       speed: 1.25 + ((i * 37) % 10) * 0.12,
       scale: i % 9 === 0 ? 0.76 : i % 7 === 0 ? 0.92 : 1.0,
@@ -1309,7 +1334,7 @@ const SidewalkAndPlazaLife3D = React.memo(function SidewalkAndPlazaLife3D({
 
         const wz = frontZ + w.zOff;
         const bob = w.pauseTimer > 0 ? 0 : Math.abs(Math.sin(t * 7.5 + w.phase)) * 0.05;
-        const s = w.scale;
+        const s = w.scale * 1.16;
         _swDummy.position.set(w.x, 0.38 * s + bob, wz);
         _swDummy.rotation.set(0, facingYaw, 0);
         _swDummy.scale.set(s, s, s);

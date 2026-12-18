@@ -32,6 +32,7 @@ import {
   readLocalHasTipped,
 } from "@/lib/engagementPrompt";
 import { useAuthStore } from "@/store/useAuthStore";
+import { readGuestTower } from "@/lib/guestTower";
 import { StrategyHubModal } from "@/components/ui/StrategyHubModal";
 import { ToastFeed } from "@/components/ui/ToastFeed";
 import { TopBar } from "@/components/ui/TopBar";
@@ -215,6 +216,10 @@ export function GameRoot() {
   const ambientEnabled = useGameStore((s) => s.ambientEnabled);
   const speed = useGameStore((s) => s.speed);
   const language = useGameStore((s) => s.language);
+  const cloudPaused = useAuthStore(s =>
+    Boolean(s.user && s.storageBackend === "upstash_kv" && !s.cloudBusy &&
+      !s.loading && s.autosaveRevision === undefined));
+  const visiting = useGameStore(s => Boolean(s.visitSession));
   const lastPlayedSoundIdRef = useRef<number | null>(null);
   const lastPaIdRef = useRef<number | null>(null);
   const prevAwardCountRef = useRef<number>(earnedAwards?.length ?? 0);
@@ -247,6 +252,8 @@ export function GameRoot() {
         if (authStatus) {
           url.searchParams.delete("auth");
           window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+          const backup = readGuestTower();
+          if (backup && !visitId) useGameStore.getState().importTowerJson(backup);
         }
 
         // Prefer visit deep-links over auto cloud restore
@@ -281,14 +288,10 @@ export function GameRoot() {
         if (
           auth.user &&
           auth.storageBackend === "upstash_kv" &&
-          !auth.didAutoRestore &&
+          auth.autosaveRevision === undefined &&
           !useGameStore.getState().visitSession
         ) {
-          const restored = await auth.restoreLatestCloudTower();
-          if (!restored && (authStatus === "success" || authStatus === "unconfigured")) {
-            auth.setPreferredSaveTab("cloud");
-            // First login with empty cloud — keep playing; cloud autosave will create the slot
-          }
+          await auth.restoreLatestCloudTower();
         } else if (authStatus === "unconfigured") {
           auth.setPreferredSaveTab("cloud");
           useGameStore.getState().setShowSaveModal(true);
@@ -317,7 +320,7 @@ export function GameRoot() {
     const maybePrompt = () => {
       const auth = useAuthStore.getState();
       const game = useGameStore.getState();
-      if (auth.showEngagementPrompt || auth.showCoffeeModal) return;
+      if (auth.loading || !auth.supporterStatusKnown || auth.showEngagementPrompt || auth.showCoffeeModal) return;
       if (game.showSaveModal || game.showHelp || game.quarterlyReport) return;
 
       let dismissed = false;
@@ -393,7 +396,7 @@ export function GameRoot() {
       const auth = useAuthStore.getState();
       const game = useGameStore.getState();
       if (!auth.user || auth.storageBackend !== "upstash_kv") return;
-      if (game.visitSession || auth.cloudBusy) return;
+      if (game.visitSession || auth.cloudBusy || auth.autosaveRevision === undefined) return;
       void auth.saveToCloud("autosave", game.exportTowerJson(), "Cloud Auto-Save");
     };
 
@@ -455,7 +458,9 @@ export function GameRoot() {
 
   // Sync gentle procedural tower breeze ambient hum with audio & simulation state
   useEffect(() => {
-    setAmbientAudio(ambientEnabled && speed > 0, muted, masterVolume);
+    const playing = document.visibilityState !== "hidden" && speed > 0;
+    setAmbientAudio(ambientEnabled && playing, muted, masterVolume);
+    if (!playing || muted || !masterVolume) stopDiegeticSoundscape();
   }, [ambientEnabled, speed, muted, masterVolume]);
 
   useEffect(() => {
@@ -496,8 +501,14 @@ export function GameRoot() {
       lastTime = performance.now();
       simAccumulator = 0;
       if (document.visibilityState === "hidden") {
+        stopDiegeticSoundscape();
+        setAmbientAudio(false, true, 0);
         updateLiftMotorAudio(0, 0, true, 0);
         prevMovingCount = 0;
+      } else {
+        const state = useGameStore.getState();
+        setAmbientAudio(state.ambientEnabled && state.speed > 0, state.muted, state.masterVolume);
+        // The next visible scene frame restarts the music and floor recordings.
       }
     };
 
@@ -771,6 +782,18 @@ export function GameRoot() {
       />
       <PaRadioTicker />
       <ToastFeed />
+      {cloudPaused && !visiting && (
+        <button
+          type="button" aria-live="polite"
+          className="absolute left-1/2 top-[24%] z-30 -translate-x-1/2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-950 shadow-md"
+          onClick={() => {
+            useAuthStore.getState().setPreferredSaveTab("cloud");
+            useGameStore.getState().setShowSaveModal(true);
+          }}
+        >
+          {language === "zh" ? "雲端自動儲存已暫停。查看存檔" : "Cloud autosave paused. Review saves"}
+        </button>
+      )}
       <BuildDock />
       <HelpModal />
       <SaveLoadModal />

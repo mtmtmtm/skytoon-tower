@@ -69,22 +69,23 @@ export interface TipRecord {
   amountTotal?: number;
 }
 
-export async function hasUserTipped(userSub: string): Promise<boolean> {
+export async function hasUserTipped(userSub: string): Promise<boolean | null> {
   if (!isTrackableTipUser(userSub)) return false;
   const cfg = getKvConfig();
   if (cfg) {
     try {
       const raw = await kvCommand(["GET", tipKey(userSub)]);
-      return Boolean(raw);
+      return raw === undefined ? null : Boolean(raw);
     } catch {
-      return false;
+      // An unavailable supporter record must not trigger a tip request.
+      return null;
     }
   }
   try {
     await fs.access(getLocalTipPath(userSub));
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? false : null;
   }
 }
 

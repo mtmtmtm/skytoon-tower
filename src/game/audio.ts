@@ -1,4 +1,36 @@
-import type { SoundEvent, SoundscapeContext } from "./types";
+import type { SoundEvent } from "./types";
+import { roomLevels, type TowerSoundscape } from "./soundscape";
+import { TowerMusic } from "./towerMusic";
+
+const MIX_KEY = "skytoon:audioMix";
+const DEFAULT_MIX = { music: 0.28, ambience: 1, effects: 0.8 };
+export type AudioChannel = keyof typeof DEFAULT_MIX;
+
+function readMix() {
+  const levels = { ...DEFAULT_MIX };
+  if (typeof window === "undefined") return levels;
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(MIX_KEY) ?? "{}");
+    for (const channel of Object.keys(levels) as AudioChannel[]) {
+      if (Number.isFinite(saved?.[channel])) levels[channel] = Math.max(0, Math.min(1, saved[channel]));
+    }
+  } catch { /* SSR, restricted or corrupt storage */ }
+  return levels;
+}
+
+let mix = readMix();
+export function getAudioMix() {
+  return mix;
+}
+
+export function setAudioLevel(channel: AudioChannel, level: number) {
+  if (!Number.isFinite(level)) return;
+  mix = { ...mix, [channel]: Math.min(1, Math.max(0, level)) };
+  try { window.localStorage.setItem(MIX_KEY, JSON.stringify(mix)); } catch { /* Session only */ }
+  if (channel === "ambience") applyAmbientAudio();
+  if (channel === "effects") applyLiftMotorAudio();
+  if (channel === "music" && !mix.music) stopMusic();
+}
 
 type AudioContextCtor = typeof AudioContext;
 
@@ -113,7 +145,7 @@ async function ensureAmbienceSamplesLoaded(ctx: AudioContext): Promise<void> {
                 reject(err);
               }
             });
-            if (decoded && decoded.length > 0) {
+            if (decoded && decoded.length > 0 && ctx === ambienceSampleCtx) {
               ambienceSampleBuffers[key] = decoded;
               return;
             }
@@ -241,7 +273,7 @@ function teardownAmbientNow(): void {
 
 function applyAmbientAudio(): void {
   const { enabled, muted, volume } = desiredAmbient;
-  const safeVol = Math.max(0, Math.min(1, volume));
+  const safeVol = Math.max(0, Math.min(1, volume)) * mix.ambience;
   const shouldPlay = enabled && !muted && safeVol > 0.01;
 
   if (!shouldPlay) {
@@ -277,8 +309,8 @@ function applyAmbientAudio(): void {
   const ctx = getAudioContext();
   if (!ctx || ctx.state !== "running") return;
 
-  // Classic SimTower has no BGM — keep the HVAC bed barely-there under room loops.
-  const targetGain = Math.max(0.0002, safeVol * 0.016);
+  // Keep the sustained HVAC frequencies well below the room recordings.
+  const targetGain = safeVol * 0.002;
   const now = ctx.currentTime ?? 0;
 
   if (ambientNodes && ambientNodes.ctx === ctx) {
@@ -410,6 +442,8 @@ function playLiftDoorBlip(ctx: AudioContext, now: number, engaging: boolean, vol
 
   const prevVol = currentVolume;
   currentVolume = volume;
+  // Door track + latch, with a longer release when the doors open.
+  playNoiseBurst(ctx, now, engaging ? 0.22 : 0.36, engaging ? 880 : 630, 0.7, 0.065);
   playTone(ctx, {
     type: "sine",
     freqStart: engaging ? 420 : 360,
@@ -469,7 +503,7 @@ function teardownLiftMotorNow(): void {
 
 function applyLiftMotorAudio(): void {
   const { movingCount, avgNormSpeed, muted, volume } = desiredLiftMotor;
-  const safeVol = Math.max(0, Math.min(1, volume));
+  const safeVol = Math.max(0, Math.min(1, volume)) * mix.effects;
   const active = movingCount > 0 && !muted && safeVol > 0.01;
 
   // Avoid allocating Web Audio when lifts are silent and no motor graph exists.
@@ -481,7 +515,7 @@ function applyLiftMotorAudio(): void {
   const now = ctx.currentTime ?? 0;
   if (active !== wasLiftMotorActive) {
     try {
-      playLiftDoorBlip(ctx, now, active, safeVol);
+      if (!muted && safeVol > 0.01) playLiftDoorBlip(ctx, now, active, safeVol);
     } catch {
       // Ignore one-shot click failures on minimal Web Audio mocks
     }
@@ -489,7 +523,7 @@ function applyLiftMotorAudio(): void {
   }
 
   if (!active) {
-    if (!liftMotorNodes) return;
+    if (!liftMotorNodes || liftMotorStopTimer !== null) return;
     const nodes = liftMotorNodes;
     try {
       nodes.masterGain.gain.cancelScheduledValues?.(now);
@@ -515,12 +549,12 @@ function applyLiftMotorAudio(): void {
   }
 
   // Prefer real industrial/elevator hum sample; fall back to soft procedural whir.
-  const speed = Math.max(0.12, Math.min(1, avgNormSpeed || 0.45));
+  const speed = Math.max(0, Math.min(1, avgNormSpeed));
   const countBoost = Math.min(1.25, 0.7 + movingCount * 0.14);
   const sampleBuf = ambienceSampleBuffers.elevator;
   const targetGain = Math.max(
     0.0002,
-    safeVol * (sampleBuf ? 0.22 + speed * 0.18 : 0.038 + speed * 0.028) * countBoost,
+    safeVol * (sampleBuf ? 0.042 + speed * 0.085 : 0.003 + speed * 0.008) * countBoost,
   );
   const humFreq = 210 + speed * 70;
   const airLevel = 0.08 + speed * 0.1;
@@ -538,7 +572,8 @@ function applyLiftMotorAudio(): void {
         n.masterGain.gain.setValueAtTime(Math.max(0.0001, n.masterGain.gain.value || 0.0001), now);
         n.masterGain.gain.linearRampToValueAtTime(targetGain, now + 0.12);
         if (n.sampleSource) {
-          n.filter.frequency.setValueAtTime(1400 + speed * 800, now);
+          n.filter.frequency.setTargetAtTime(850 + speed * 1400, now, 0.06);
+          n.sampleSource.playbackRate.setTargetAtTime(0.75 + speed * 0.45, now, 0.09);
         } else if (n.humA && n.humB && n.tremolo && n.tremoloGain) {
           n.humA.frequency.setValueAtTime(humFreq, now);
           n.humB.frequency.setValueAtTime(humFreq * 2, now);
@@ -571,7 +606,7 @@ function applyLiftMotorAudio(): void {
       const sampleSource = ctx.createBufferSource();
       sampleSource.buffer = sampleBuf;
       sampleSource.loop = true;
-      sampleSource.playbackRate.setValueAtTime(0.92 + speed * 0.16, now);
+      sampleSource.playbackRate.setValueAtTime(0.75 + speed * 0.45, now);
       sampleSource.connect(filter);
       sampleSource.start(now);
       liftMotorNodes = { ctx, masterGain, filter, sampleSource };
@@ -703,9 +738,8 @@ export function resetAudioState(): void {
   lastCleanMs = -Infinity;
   lastSantaBellsMs = -Infinity;
   lastStagePluckMs = 0;
-  lastCrowdChirpMs = 0;
-  lastTypeClickMs = 0;
-  lastFootstepMs = 0;
+  lastReverseMs = -Infinity;
+  mix = readMix();
   stageNoteIdx = 0;
   currentVolume = 0.85;
   desiredAmbient = { enabled: false, muted: true, volume: 0.85 };
@@ -1594,8 +1628,8 @@ export function playSound(
   muted: boolean,
   volume = 0.85,
 ): void {
-  if (muted || volume <= 0.01) return;
-  currentVolume = Math.max(0, Math.min(1, volume));
+  if (muted || volume <= 0.01 || !mix.effects) return;
+  currentVolume = Math.max(0, Math.min(1, volume)) * mix.effects;
   const ctx = getAudioContext();
   if (!ctx || ctx.state !== "running") return;
 
@@ -1676,9 +1710,9 @@ function playMasteredCue(
   masterVolume: number,
   render: (ctx: AudioContext, now: number) => void,
 ): void {
-  if (muted || masterVolume <= 0.01) return;
+  if (muted || masterVolume <= 0.01 || !mix.effects) return;
   const previousVolume = currentVolume;
-  currentVolume = Math.max(0, Math.min(1, masterVolume));
+  currentVolume = Math.max(0, Math.min(1, masterVolume)) * mix.effects;
   try {
     const ctx = getAudioContext();
     if (!ctx || ctx.state !== "running") return;
@@ -1906,48 +1940,6 @@ export function playBreakdownAlert(muted: boolean, masterVolume = 1): void {
 // ---------------------------------------------------------------------------
 // Camera-Responsive Diegetic Soundscape (zero per-frame node allocations)
 // ---------------------------------------------------------------------------
-interface DiegeticSoundscapeNodes {
-  ctx: AudioContext;
-  masterGain: GainNode;
-  windSource: AudioBufferSourceNode;
-  windFilter: BiquadFilterNode;
-  windGain: GainNode;
-  crowdSource: AudioBufferSourceNode;
-  crowdFilter: BiquadFilterNode;
-  crowdGain: GainNode;
-  /** Second crowd layer: softer mid-band “voices” murmur. */
-  voiceSource: AudioBufferSourceNode;
-  voiceFilter: BiquadFilterNode;
-  voiceGain: GainNode;
-  /** Soft corridor/lobby footstep shuffle (gated pink noise). */
-  footSource: AudioBufferSourceNode;
-  footFilter: BiquadFilterNode;
-  footGain: GainNode;
-  footLfo: OscillatorNode;
-  footLfoGain: GainNode;
-  rainSource: AudioBufferSourceNode;
-  rainFilter: BiquadFilterNode;
-  rainGain: GainNode;
-  metroOsc: OscillatorNode;
-  metroGain: GainNode;
-  /** Office typing bed (very quiet high ticks via noise + gate). */
-  typeSource: AudioBufferSourceNode;
-  typeFilter: BiquadFilterNode;
-  typeGain: GainNode;
-  typeLfo: OscillatorNode;
-  typeLfoGain: GainNode;
-  /** True when crowd/office/foot/typing beds use Mixkit recordings. */
-  usedRealBeds: boolean;
-}
-
-let diegeticNodes: DiegeticSoundscapeNodes | null = null;
-let lastStagePluckMs = 0;
-let lastCrowdChirpMs = 0;
-let lastTypeClickMs = 0;
-let lastFootstepMs = 0;
-let stageNoteIdx = 0;
-const STAGE_PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5] as const;
-
 function createLoopedNoiseBuffer(ctx: AudioContext, durationSec: number, pink: boolean): AudioBuffer {
   const sampleRate = ctx.sampleRate || 44100;
   const len = Math.max(256, Math.floor(sampleRate * durationSec));
@@ -1966,437 +1958,193 @@ function createLoopedNoiseBuffer(ctx: AudioContext, durationSec: number, pink: b
   return buffer;
 }
 
-export function stopDiegeticSoundscape(): void {
-  const nodes = diegeticNodes;
-  diegeticNodes = null;
-  if (!nodes) return;
-  const stopSafe = (n?: { stop?: () => void; disconnect?: () => void }) => {
-    try { n?.stop?.(); } catch { /* ignore */ }
-    try { n?.disconnect?.(); } catch { /* ignore */ }
-  };
-  stopSafe(nodes.windSource);
-  stopSafe(nodes.crowdSource);
-  stopSafe(nodes.voiceSource);
-  stopSafe(nodes.footSource);
-  stopSafe(nodes.footLfo);
-  stopSafe(nodes.typeSource);
-  stopSafe(nodes.typeLfo);
-  stopSafe(nodes.rainSource);
-  stopSafe(nodes.metroOsc);
-  stopSafe(nodes.windFilter);
-  stopSafe(nodes.crowdFilter);
-  stopSafe(nodes.voiceFilter);
-  stopSafe(nodes.footFilter);
-  stopSafe(nodes.typeFilter);
-  stopSafe(nodes.rainFilter);
-  stopSafe(nodes.windGain);
-  stopSafe(nodes.crowdGain);
-  stopSafe(nodes.voiceGain);
-  stopSafe(nodes.footGain);
-  stopSafe(nodes.footLfoGain);
-  stopSafe(nodes.typeGain);
-  stopSafe(nodes.typeLfoGain);
-  stopSafe(nodes.rainGain);
-  stopSafe(nodes.metroGain);
-  stopSafe(nodes.masterGain);
+let music: TowerMusic | null = null;
+let lastStagePluckMs = 0;
+let lastReverseMs = -Infinity;
+let stageNoteIdx = 0;
+const STAGE_PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5] as const;
+
+function stopMusic() {
+  music?.stop();
+  music = null;
 }
 
-/**
- * Room ambience adapted to camera zoom & viewed floor.
- * Prefers real Mixkit loops (crowd / office / footsteps / typing); procedural noise is fallback.
- */
+function createRoomLoops(ctx: AudioContext) {
+  const master = ctx.createGain();
+  master.gain.setValueAtTime(0, ctx.currentTime);
+  master.connect(ctx.destination);
+  const sources: AudioScheduledSourceNode[] = [];
+  const bufferCount = Object.keys(ambienceSampleBuffers).length;
+  const dispose = () => {
+    master.disconnect();
+    for (const source of sources) {
+      source.stop();
+      source.disconnect();
+    }
+  };
+
+  function loop(
+    sample: AudioBuffer | undefined,
+    type: BiquadFilterType,
+    cutoff: number,
+    pink: boolean,
+    pulseHz?: number,
+  ) {
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.setValueAtTime(cutoff, ctx.currentTime);
+    filter.Q.setValueAtTime(0.6, ctx.currentTime);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, ctx.currentTime);
+    filter.connect(gain);
+    gain.connect(master);
+    const { source } = startLoopSource(ctx, sample, filter, pink);
+    sources.push(source);
+
+    // Recorded footsteps and keys have their own natural rhythms. Pulse
+    // quiet filtered noise only if the corresponding download failed.
+    const pulse = !sample && pulseHz ? ctx.createGain() : null;
+    if (pulse && pulseHz) {
+      pulse.gain.setValueAtTime(0, ctx.currentTime);
+      const gate = ctx.createOscillator();
+      gate.type = "square";
+      gate.frequency.setValueAtTime(pulseHz, ctx.currentTime);
+      gate.connect(pulse);
+      pulse.connect(gain.gain);
+      gate.start();
+      sources.push(gate);
+    }
+    return (level: number, frequency?: number) => {
+      const now = ctx.currentTime;
+      gain.gain.setTargetAtTime(level, now, 0.12);
+      pulse?.gain.setTargetAtTime(level * 0.85, now, 0.12);
+      if (frequency !== undefined) filter.frequency.setTargetAtTime(frequency, now, 0.18);
+    };
+  }
+
+  try {
+    // Snapshot the decoded recordings per graph. Each source independently
+    // falls back during slow or partial downloads.
+    const { crowd, crowdAlt, footsteps, office, typing } = ambienceSampleBuffers;
+    const lobby = loop(crowd ?? crowdAlt, "lowpass", 3000, true);
+    const mall = crowdAlt && crowd ? loop(crowdAlt, "lowpass", 2600, true) : null;
+    const officeRoom = office ? loop(office, "highpass", 130, true) : null;
+    const steps = loop(footsteps, "lowpass", footsteps ? 6500 : 350, true, 1.9);
+    const keys = loop(typing, "highpass", typing ? 140 : 3200, false, 8.5);
+    const wind = loop(undefined, "lowpass", 380, true);
+    const rain = loop(undefined, "bandpass", 2150, false);
+    const tyres = loop(undefined, "bandpass", 480, true);
+    const rumble = ctx.createOscillator();
+    rumble.type = "triangle";
+    const engine = ctx.createGain();
+    engine.gain.setValueAtTime(0, ctx.currentTime);
+    rumble.connect(engine);
+    engine.connect(master);
+    rumble.start();
+    sources.push(rumble);
+
+    function update(sc: TowerSoundscape, levels: ReturnType<typeof roomLevels>, volume: number) {
+      const now = ctx.currentTime;
+      master.gain.setTargetAtTime(volume, now, 0.06);
+      wind(levels.wind, levels.indoors ? 210 : 490);
+      rain(levels.rain, levels.indoors ? 680 : 2350);
+      lobby((levels.lobby + (mall ? 0 : levels.mall * 0.4)) * (crowd || crowdAlt ? 1 : 0.045),
+        levels.voiceCutoff);
+      mall?.(levels.mall);
+      steps(levels.steps * (footsteps ? 1 : 0.012));
+      officeRoom?.(levels.office);
+      keys(levels.typing * (typing ? 1 : 0.025));
+      tyres(levels.vehicles * levels.presence * 0.045);
+      rumble.frequency.setTargetAtTime(sc.nearMetro ? 58 : 78 + levels.vehicles * 36, now, 0.22);
+      engine.gain.setTargetAtTime((sc.nearMetro ? 0.021 : levels.vehicles * 0.016) * levels.presence, now, 0.12);
+    }
+
+    return { ctx, bufferCount, update, dispose };
+  } catch (err) {
+    dispose();
+    throw err;
+  }
+}
+
+let roomLoops: ReturnType<typeof createRoomLoops> | null = null;
+let lastShopSample: { floor: number; revenue: number } | null = null;
+let lastCheckout = -Infinity;
+let nextMouseClick = 0;
+function stopRoomLoops() {
+  roomLoops?.dispose();
+  roomLoops = null;
+  lastShopSample = null;
+  lastCheckout = -Infinity;
+  nextMouseClick = 0;
+}
+
+export function stopDiegeticSoundscape(): void {
+  stopMusic();
+  stopRoomLoops();
+}
+
 export function updateDiegeticSoundscape(
-  sc: SoundscapeContext,
+  sc: TowerSoundscape,
   enabled: boolean,
   muted: boolean,
   volume = 0.85,
+  musicEnabled = enabled,
 ): void {
-  const safeVol = Math.max(0, Math.min(1, volume));
-  if (!enabled || muted || safeVol <= 0.01) {
-    if (diegeticNodes) stopDiegeticSoundscape();
-    return;
-  }
+  const master = muted || volume <= 0.01 ? 0 : Math.min(1, volume);
+  const ambience = enabled ? master * mix.ambience : 0;
+  const score = musicEnabled ? master * mix.music : 0;
+  if (!ambience) stopRoomLoops();
+  if (!score) stopMusic();
+  if (!ambience && !score) return;
 
   const ctx = getAudioContext();
   if (!ctx || ctx.state !== "running") return;
+  const levels = roomLevels(sc);
+  if (score) {
+    music ??= new TowerMusic(ctx, sc.hour);
+    music.update(sc.hour, score * (levels.night ? 0.65 : 1));
+  }
+  if (!ambience) return;
 
-  void ensureAmbienceSamplesLoaded(ctx).then(() => {
-    // Samples often finish after the first graph build — rebuild once so real beds kick in.
-    if (
-      diegeticNodes &&
-      !diegeticNodes.usedRealBeds &&
-      (ambienceSampleBuffers.crowd ||
-        ambienceSampleBuffers.typing ||
-        ambienceSampleBuffers.footsteps ||
-        ambienceSampleBuffers.office)
-    ) {
-      stopDiegeticSoundscape();
-    }
-  });
-
-  const haveRealBeds = Boolean(
-    ambienceSampleBuffers.crowd ||
-      ambienceSampleBuffers.typing ||
-      ambienceSampleBuffers.footsteps ||
-      ambienceSampleBuffers.office,
-  );
-  if (diegeticNodes && diegeticNodes.ctx === ctx && !diegeticNodes.usedRealBeds && haveRealBeds) {
-    stopDiegeticSoundscape();
+  void ensureAmbienceSamplesLoaded(ctx);
+  if (roomLoops && (roomLoops.ctx !== ctx || roomLoops.bufferCount !== Object.keys(ambienceSampleBuffers).length)) {
+    stopRoomLoops();
+  }
+  try {
+    roomLoops ??= createRoomLoops(ctx);
+    roomLoops.update(sc, levels, ambience);
+  } catch {
+    // Some hosts provide only a subset of the Web Audio API.
+    stopRoomLoops();
+    return;
   }
 
-  if (!diegeticNodes || diegeticNodes.ctx !== ctx) {
-    stopDiegeticSoundscape();
-    try {
-      const t0 = ctx.currentTime ?? 0;
-      const masterGain = ctx.createGain();
-      masterGain.gain.setValueAtTime(0.0001, t0);
-      masterGain.connect(ctx.destination);
-
-      const pinkBuf = createLoopedNoiseBuffer(ctx, 2.2, true);
-      const whiteBuf = createLoopedNoiseBuffer(ctx, 1.8, false);
-      const usedRealBeds = haveRealBeds;
-
-      const windSource = ctx.createBufferSource();
-      windSource.buffer = pinkBuf;
-      windSource.loop = true;
-      const windFilter = ctx.createBiquadFilter();
-      windFilter.type = "lowpass";
-      windFilter.frequency.setValueAtTime(340, t0);
-      const windGain = ctx.createGain();
-      windGain.gain.setValueAtTime(0.0001, t0);
-      windSource.connect(windFilter);
-      windFilter.connect(windGain);
-      windGain.connect(masterGain);
-      windSource.start();
-
-      const crowdFilter = ctx.createBiquadFilter();
-      crowdFilter.type = usedRealBeds ? "lowpass" : "bandpass";
-      // Keep murmur dull — brighter cutoffs make talking beds read as cheers.
-      crowdFilter.frequency.setValueAtTime(usedRealBeds ? 2800 : 920, t0);
-      if (crowdFilter.Q?.setValueAtTime) crowdFilter.Q.setValueAtTime(usedRealBeds ? 0.55 : 1.5, t0);
-      const crowdGain = ctx.createGain();
-      crowdGain.gain.setValueAtTime(0.0001, t0);
-      const { source: crowdSource } = startLoopSource(
-        ctx,
-        ambienceSampleBuffers.crowd ?? ambienceSampleBuffers.crowdAlt,
-        crowdFilter,
-        false,
-      );
-      crowdFilter.connect(crowdGain);
-      crowdGain.connect(masterGain);
-
-      const voiceFilter = ctx.createBiquadFilter();
-      voiceFilter.type = usedRealBeds ? "lowpass" : "bandpass";
-      voiceFilter.frequency.setValueAtTime(usedRealBeds ? 2400 : 480, t0);
-      if (voiceFilter.Q?.setValueAtTime) voiceFilter.Q.setValueAtTime(usedRealBeds ? 0.55 : 2.4, t0);
-      const voiceGain = ctx.createGain();
-      voiceGain.gain.setValueAtTime(0.0001, t0);
-      const { source: voiceSource } = startLoopSource(
-        ctx,
-        ambienceSampleBuffers.crowdAlt ?? ambienceSampleBuffers.office ?? ambienceSampleBuffers.crowd,
-        voiceFilter,
-        true,
-      );
-      voiceFilter.connect(voiceGain);
-      voiceGain.connect(masterGain);
-
-      const footFilter = ctx.createBiquadFilter();
-      footFilter.type = "lowpass";
-      footFilter.frequency.setValueAtTime(usedRealBeds ? 4200 : 420, t0);
-      const footGain = ctx.createGain();
-      footGain.gain.setValueAtTime(0.0001, t0);
-      const footLfo = ctx.createOscillator();
-      footLfo.type = "square";
-      footLfo.frequency.setValueAtTime(2.15, t0);
-      const footLfoGain = ctx.createGain();
-      footLfoGain.gain.setValueAtTime(0.0001, t0);
-      const { source: footSource } = startLoopSource(
-        ctx,
-        ambienceSampleBuffers.footsteps,
-        footFilter,
-        true,
-      );
-      footFilter.connect(footGain);
-      footGain.connect(masterGain);
-      // LFO gate only for procedural shuffle; real footsteps already have cadence
-      if (!ambienceSampleBuffers.footsteps) {
-        footLfo.connect(footLfoGain);
-        footLfoGain.connect(footGain.gain);
-        footLfo.start();
-      }
-
-      const typeFilter = ctx.createBiquadFilter();
-      typeFilter.type = usedRealBeds ? "highpass" : "highpass";
-      typeFilter.frequency.setValueAtTime(usedRealBeds ? 180 : 2800, t0);
-      const typeGain = ctx.createGain();
-      typeGain.gain.setValueAtTime(0.0001, t0);
-      const typeLfo = ctx.createOscillator();
-      typeLfo.type = "square";
-      typeLfo.frequency.setValueAtTime(8.5, t0);
-      const typeLfoGain = ctx.createGain();
-      typeLfoGain.gain.setValueAtTime(0.0001, t0);
-      const { source: typeSource } = startLoopSource(
-        ctx,
-        ambienceSampleBuffers.typing ?? ambienceSampleBuffers.office,
-        typeFilter,
-        false,
-      );
-      typeFilter.connect(typeGain);
-      typeGain.connect(masterGain);
-      if (!ambienceSampleBuffers.typing && !ambienceSampleBuffers.office) {
-        typeLfo.connect(typeLfoGain);
-        typeLfoGain.connect(typeGain.gain);
-        typeLfo.start();
-      }
-
-      const rainSource = ctx.createBufferSource();
-      rainSource.buffer = whiteBuf;
-      rainSource.loop = true;
-      const rainFilter = ctx.createBiquadFilter();
-      rainFilter.type = "bandpass";
-      rainFilter.frequency.setValueAtTime(2200, t0);
-      rainFilter.Q.setValueAtTime(0.85, t0);
-      const rainGain = ctx.createGain();
-      rainGain.gain.setValueAtTime(0.0001, t0);
-      rainSource.connect(rainFilter);
-      rainFilter.connect(rainGain);
-      rainGain.connect(masterGain);
-      rainSource.start();
-
-      const metroOsc = ctx.createOscillator();
-      metroOsc.type = "triangle";
-      metroOsc.frequency.setValueAtTime(58, t0);
-      const metroGain = ctx.createGain();
-      metroGain.gain.setValueAtTime(0.0001, t0);
-      metroOsc.connect(metroGain);
-      metroGain.connect(masterGain);
-      metroOsc.start();
-
-      diegeticNodes = {
-        ctx,
-        masterGain,
-        windSource,
-        windFilter,
-        windGain,
-        crowdSource,
-        crowdFilter,
-        crowdGain,
-        voiceSource,
-        voiceFilter,
-        voiceGain,
-        footSource,
-        footFilter,
-        footGain,
-        footLfo,
-        footLfoGain,
-        rainSource,
-        rainFilter,
-        rainGain,
-        metroOsc,
-        metroGain,
-        typeSource,
-        typeFilter,
-        typeGain,
-        typeLfo,
-        typeLfoGain,
-        usedRealBeds,
-      };
-    } catch {
-      stopDiegeticSoundscape();
-      return;
-    }
-  }
-
-  const n = diegeticNodes;
-  if (!n) return;
-  const now = ctx.currentTime ?? 0;
-  currentVolume = safeVol;
-  const ramp = (param: AudioParam, value: number) => {
-    try {
-      if (typeof param.setTargetAtTime === "function") {
-        param.setTargetAtTime(Math.max(0.0001, value), now, 0.25);
-      } else {
-        param.setValueAtTime(Math.max(0.0001, value), now);
-      }
-    } catch {
-      // Ignore on minimal mocks
-    }
-  };
-
-  // Classic SimTower: room loops by viewed floor — no BGM, soft Crowd / Office beds.
-  const zoomOut = Math.max(0, Math.min(1, (sc.camDist - 18) / 90));
-  const closeUp = Math.max(0.48, 1 - zoomOut);
-  const nightDuck = sc.hour >= 23 || sc.hour < 6 ? 0.4 : 1.0;
-  const workHours = sc.hour >= 8.5 && sc.hour <= 18.5 ? 1 : sc.hour >= 7 && sc.hour < 21 ? 0.65 : 0.2;
-  const footNorm = Math.max(0.15, Math.min(1, sc.mallFootfall / 60));
-  const walk = Math.max(0.18, Math.min(1, sc.walkDensity ?? footNorm * 0.8));
-  const indoor = Math.max(0.18, Math.min(1, sc.indoorCrowd ?? footNorm));
-  const isIndoors = sc.cutawayEnabled || closeUp > 0.35;
-  const lobbyFocus = Boolean(sc.hasCafe || sc.hasHotel || footNorm > 0.35);
-  const real = n.usedRealBeds;
-  const bedScale = real ? 2.6 : 1;
-
-  // 1. Soft exterior hush when zoomed out (classic has almost no outdoor bed)
-  const windLevel = (0.006 + zoomOut * 0.02) * (sc.weather === "rainy" ? 1.3 : 1);
-  ramp(n.windGain.gain, windLevel);
-  ramp(n.windFilter.frequency, 240 + zoomOut * 220);
-
-  // 2. Lobby murmur (restaurant / talking loops — not ovation)
-  const crowdPresence = lobbyFocus ? 1 : 0.55;
-  const crowdBed =
-    closeUp *
-    Math.max(footNorm, indoor * 0.75, lobbyFocus ? 0.45 : 0.22) *
-    (sc.hasCafe ? 0.11 : 0.085) *
-    crowdPresence *
-    nightDuck *
-    bedScale;
-  ramp(n.crowdGain.gain, crowdBed);
-  ramp(n.crowdFilter.frequency, real ? (sc.hasCafe ? 3000 : 2600) : sc.hasCafe ? 980 : 780);
-
-  // 2b. Secondary talking wash under the lobby bed
-  const voiceBed =
-    closeUp *
-    Math.max(footNorm * 0.7, indoor * 0.85, lobbyFocus ? 0.32 : 0.15) *
-    (sc.hasCafe || sc.hasHotel ? 0.055 : 0.04) *
-    nightDuck *
-    (real ? 1.7 : 1);
-  ramp(n.voiceGain.gain, voiceBed);
-  ramp(n.voiceFilter.frequency, real ? 2200 : 460);
-
-  // 3. Indoor corridor footsteps
-  const footBed = closeUp * walk * (isIndoors ? 0.07 : 0.035) * nightDuck * (real ? 3.2 : 0.85);
-  ramp(n.footGain.gain, Math.max(0.0001, footBed * (real ? 0.85 : 0.5)));
-  if (!real) {
-    ramp(n.footLfoGain.gain, Math.max(0.0001, footBed * 0.45));
-    try {
-      n.footLfo.frequency.setTargetAtTime(1.6 + walk * 1.2, now, 0.35);
-    } catch {
-      // ignore
-    }
-  }
-  ramp(n.footFilter.frequency, real ? 4500 : isIndoors ? 340 : 480);
-
-  // 4. Office keyboard / office ambience on commercial floors
-  const typingOn = Boolean(sc.hasOffice) && workHours > 0.25;
-  const typeBed = typingOn
-    ? closeUp * workHours * (0.055 + indoor * 0.04) * (real ? 3.4 : 1)
-    : 0.0001;
-  ramp(n.typeGain.gain, Math.max(0.0001, typeBed * (real ? 0.8 : 0.35)));
-  if (!real) {
-    ramp(n.typeLfoGain.gain, Math.max(0.0001, typeBed * 0.7));
-    try {
-      n.typeLfo.frequency.setTargetAtTime(5.5 + indoor * 4.5 + Math.random() * 0.4, now, 0.4);
-    } catch {
-      // ignore
-    }
-  }
-  ramp(n.typeFilter.frequency, real ? 120 : 2800);
-
-  // 5. Rain outdoors / rain-on-glass indoors
-  const rainLevel = sc.weather === "rainy" ? (isIndoors ? 0.035 : 0.06) : 0.0001;
-  ramp(n.rainGain.gain, rainLevel);
-  ramp(n.rainFilter.frequency, isIndoors ? 680 : 2350);
-
-  // 6. Metro hum on B1/B2
-  const metroLevel = sc.nearMetro && closeUp > 0.15 ? 0.04 * closeUp : 0.0001;
-  ramp(n.metroGain.gain, metroLevel);
-
-  ramp(n.masterGain.gain, safeVol);
-
+  const now = ctx.currentTime;
   const perfNow = typeof performance !== "undefined" ? performance.now() : Date.now();
-
-  // Procedural one-shots only when real Mixkit beds are unavailable
-  if (!real) {
-    if (
-      lobbyFocus &&
-      nightDuck > 0.45 &&
-      Math.max(footNorm, indoor) > 0.25 &&
-      perfNow - lastCrowdChirpMs > 1800 + Math.random() * 2400
-    ) {
-      lastCrowdChirpMs = perfNow;
-      try {
-        const base = 190 + Math.random() * 160;
-        playTone(ctx, {
-          type: "sine",
-          freqStart: base,
-          freqEnd: base * (0.94 + Math.random() * 0.12),
-          startTime: now + 0.01,
-          duration: 0.1 + Math.random() * 0.1,
-          peakGain: 0.04 * closeUp * nightDuck,
-          attack: 0.02,
-          filterFreq: 1200,
-        });
-      } catch {
-        // ignore
-      }
-    }
-
-    if (walk > 0.25 && nightDuck > 0.4 && perfNow - lastFootstepMs > 280 + (1 - walk) * 220) {
-      lastFootstepMs = perfNow;
-      try {
-        const thud = 110 + Math.random() * 40;
-        playTone(ctx, {
-          type: "sine",
-          freqStart: thud,
-          freqEnd: thud * 0.6,
-          startTime: now,
-          duration: 0.055,
-          peakGain: 0.038 * closeUp * walk,
-          attack: 0.002,
-          filterFreq: 320,
-        });
-      } catch {
-        // ignore
-      }
-    }
-
-    if (typingOn && perfNow - lastTypeClickMs > 70 + Math.random() * 220) {
-      lastTypeClickMs = perfNow;
-      try {
-        const burst = 1 + (Math.random() > 0.55 ? 1 : 0) + (Math.random() > 0.8 ? 1 : 0);
-        for (let i = 0; i < burst; i++) {
-          playTone(ctx, {
-            type: "triangle",
-            freqStart: 1800 + Math.random() * 2400,
-            startTime: now + i * 0.028,
-            duration: 0.024,
-            peakGain: 0.048 * closeUp * workHours,
-            attack: 0.001,
-            filterFreq: 4800,
-          });
-        }
-      } catch {
-        // ignore
-      }
-    }
+  currentVolume = ambience * levels.presence;
+  // Trigger the scanner and bag rustle only on a sale on the currently audible floor.
+  const revenue = sc.shopRevenue ?? 0;
+  if (levels.indoors && sc.hasCafe && lastShopSample?.floor === sc.focusFloor &&
+      revenue > lastShopSample.revenue && now - lastCheckout > 4) {
+    lastCheckout = now;
+    playTone(ctx, { type: "sine", freqStart: 1150, startTime: now, duration: 0.095, peakGain: 0.023 });
+    playNoiseBurst(ctx, now + 0.12, 0.26, 3300, 0.6, 0.044);
+    playNoiseBurst(ctx, now + 0.2, 0.18, 2500, 0.75, 0.036);
   }
-
-  // 9. Stage piano shimmer
-  if (sc.hasActiveStage && closeUp > 0.28 && nightDuck > 0.4 && perfNow - lastStagePluckMs > 1800) {
+  lastShopSample = { floor: sc.focusFloor, revenue };
+  if (levels.typing > 0 && now >= nextMouseClick) {
+    nextMouseClick = now + 2.6 + Math.random() * 4;
+    playNoiseBurst(ctx, now, 0.035, 2400, 1.6, 0.14 * levels.typing);
+    playNoiseBurst(ctx, now + 0.085, 0.028, 3100, 1.8, 0.1 * levels.typing);
+  }
+  if (sc.reversing && sc.cutawayEnabled && perfNow - lastReverseMs > 820) {
+    lastReverseMs = perfNow;
+    playTone(ctx, { type: "sine", freqStart: 900, startTime: now, duration: 0.16, peakGain: 0.028 });
+  }
+  if (score && sc.hasActiveStage && !levels.night && perfNow - lastStagePluckMs > 1800) {
     lastStagePluckMs = perfNow;
-    const freq = STAGE_PENTATONIC[stageNoteIdx % STAGE_PENTATONIC.length];
-    stageNoteIdx++;
-    try {
-      playTone(ctx, {
-        type: "triangle",
-        freqStart: freq,
-        startTime: now + 0.02,
-        duration: 0.5,
-        peakGain: 0.06 * closeUp,
-        attack: 0.012,
-        filterFreq: 1800,
-      });
-      playTone(ctx, {
-        type: "sine",
-        freqStart: freq * 2,
-        startTime: now + 0.03,
-        duration: 0.28,
-        peakGain: 0.025 * closeUp,
-        attack: 0.01,
-        filterFreq: 3200,
-      });
-    } catch {
-      // Ignore on minimal mocks
-    }
+    const freq = STAGE_PENTATONIC[stageNoteIdx++ % STAGE_PENTATONIC.length];
+    playTone(ctx, { type: "triangle", freqStart: freq, startTime: now, duration: 0.5, peakGain: 0.06 * mix.music, filterFreq: 1800 });
+    playTone(ctx, { type: "sine", freqStart: freq * 2, startTime: now + 0.01, duration: 0.28, peakGain: 0.025 * mix.music });
   }
 }
